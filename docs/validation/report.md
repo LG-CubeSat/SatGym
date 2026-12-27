@@ -21,6 +21,15 @@ Written by `cubesat-adcs validate`. Every reference is independent of the simula
 | Drag force and torque | 0.017 % | 1 % | pass | hand formula |
 | Solar pressure force and torque | 0.51 % | 1 % | pass | hand formula |
 | Start position from a TLE | 0.61 m | 20 m | pass | sgp4 and astropy frames |
+| Star image position, worst of 606 | 0.0013 px | 0.05 px | pass | astropy WCS |
+| Camera gain | 0.049 % | 5 % | pass | photon transfer curve |
+| Camera read noise | 0.097 % | 5 % | pass | photon transfer curve |
+| Moon radius in the image | 0.37 % | 1 % | pass | geometry |
+| Full Moon brightness | 0.017 mag | 0.15 mag | pass | Allen's tables |
+| Earth horizon, equator and pole | 0.006 px | 0.5 px | pass | tangent to an ellipse |
+| Sunlight in the camera's band | 2.7 % | 10 % | pass | solar constant |
+| CPU and GPU frames without noise | 1 counts | 1 counts | pass | each other |
+| Time per 512x512 frame on the GPU | 0.18 ms | 0.2 ms | pass | target 5,000 frames/s; got 5,539 |
 
 ![gyro allan](gyro_allan.png)
 
@@ -29,3 +38,7 @@ Written by `cubesat-adcs validate`. Every reference is independent of the simula
 ![magnetic field](magnetic_field.png)
 
 ![nodal regression](nodal_regression.png)
+
+![photon transfer](photon_transfer.png)
+
+![star positions](star_positions.png)

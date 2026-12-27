@@ -26,6 +26,7 @@ def until(ws, kind, limit=400):
         m = ws.receive_json()
         if m["type"] == kind:
             return m
+        assert m["type"] != "error", m["text"]
     raise AssertionError(f"no {kind} message")
 
 

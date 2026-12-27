@@ -170,7 +170,7 @@ class Renderer:
 
     def _blend(self, size: int, nodes: int) -> Tensor:
         """Weights [size, nodes] for linear interpolation between evenly spaced nodes."""
-        at = torch.linspace(0, nodes - 1, size, device=self.device)[:, None]
+        at = torch.linspace(0, nodes - 1, size, dtype=torch.float32, device=self.device)[:, None]
         return (1 - (at - torch.arange(nodes, device=self.device)).abs()).clamp_min(0)
 
     @staticmethod
@@ -292,7 +292,7 @@ class Renderer:
         sigma = self.sigma[cameras[frame]].float()
         radius = math.ceil(4 * float(self.sigma.max()) + 0.5)
         step = torch.arange(-radius, radius + 1, device=self.device)
-        edges = torch.arange(-radius, radius + 2, device=self.device) - 0.5
+        edges = torch.arange(-radius, radius + 2, dtype=torch.float32, device=self.device) - 0.5
 
         def along(p: Tensor) -> tuple[Tensor, Tensor]:
             near = p.round()
@@ -428,7 +428,7 @@ class Renderer:
                 charge += self._radiation(camera, generator)
         charge = torch.minimum(charge, each(self.full_well))
         if generator is not None:
-            normal = torch.randn(charge.shape, generator=generator, device=self.device)
+            normal = torch.randn_like(charge, generator=generator)
             charge += normal.mul_(each(self.read_noise))
         counts = charge.div_(each(self.gain)).add_(each(self.black)).round_()
         return counts.clamp_(0, self.top).to(torch.uint16)
@@ -442,7 +442,7 @@ class Renderer:
         bright = many.flatten(1).any(1).nonzero()[:, 0]
         if len(bright):
             m = mean[bright]
-            normal = torch.randn(m.shape, generator=generator, device=self.device)
+            normal = torch.randn_like(m, generator=generator)
             normal = normal.mul_(m.sqrt()).add_(m)
             noisy[bright] = torch.where(many[bright], normal, noisy[bright])
         if self.shot.all():

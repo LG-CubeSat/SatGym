@@ -320,6 +320,18 @@ def test_noise_repeats_with_the_seed(make):
     assert a.int().max() <= 4095
 
 
+def test_frames_do_not_depend_on_the_default_precision(make):
+    scenarios = crew(make, ghosts=[{"scale": -0.6, "radius_px": 14, "fraction": 1e-5}])
+    truth, frames = record(scenarios, 0.3), []
+    try:
+        for dtype in (torch.float32, torch.float64):
+            torch.set_default_dtype(dtype)
+            frames.append(SensorBank(scenarios).run(truth)["s"].value)
+    finally:
+        torch.set_default_dtype(torch.float32)
+    assert torch.equal(*frames)
+
+
 @pytest.mark.parametrize(
     "bad",
     [

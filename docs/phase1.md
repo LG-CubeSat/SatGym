@@ -1,8 +1,8 @@
 # Phase 1: physics, conventional sensors, actuators, configuration
 
 Everything in section 5 of the specification except the raw star camera, plus actuators and a
-first controller. Results are in the [validation report](validation/report.md): 17 of 17 checks
-pass.
+first controller. Results are in the [validation report](validation/report.md), which also
+covers later phases.
 
 ## Use
 

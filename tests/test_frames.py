@@ -1,9 +1,17 @@
+import pytest
 import torch
 from Basilisk.utilities import RigidBodyKinematics as rbk
 
 from cubesat_adcs import frames as F
 
-torch.set_default_dtype(torch.float64)
+
+@pytest.fixture(autouse=True)
+def double_precision():
+    torch.set_default_dtype(torch.float64)
+    yield
+    torch.set_default_dtype(torch.float32)
+
+
 G = torch.Generator().manual_seed(0)
 
 
