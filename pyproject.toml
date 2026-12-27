@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cubesat-adcs"
+version = "0.1.0.dev0"
+description = "CubeSat simulation and learning environment for attitude determination and control"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    # 2.13 changes the state registration API; move up deliberately, not by accident.
+    "bsk>=2.12,<2.13",
+    "numpy>=2.0",
+    "torch>=2.8",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+# Independent references used only to check the simulator.
+validation = ["astropy>=6.1", "ppigrf>=2.0", "matplotlib>=3.8"]
+# bsk-rl hard-pins pytest==7.3.1, so it cannot share an environment with [dev].
+bskrl = ["bsk-rl>=1.4"]
+
+[project.scripts]
+cubesat-adcs = "cubesat_adcs.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "gpu: needs a CUDA device",
+    "slow: takes more than a few seconds",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]

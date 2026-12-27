@@ -1,0 +1,147 @@
+{
+  "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+  "logical_cpus": 32,
+  "bsk": "2.12.2",
+  "dyn_hz": 100.0,
+  "ctrl_hz": 50.0,
+  "window_s": 2.0,
+  "spice": {
+    "bit_identical": true,
+    "max_abs_diff": 0.0,
+    "epochs_differ": true
+  },
+  "rows": [
+    {
+      "test": "open",
+      "procs": 1,
+      "sims_per_proc": 1,
+      "env_hz": 100,
+      "steps_per_s": 37060.94702706981,
+      "x_realtime": 370.60947027069807
+    },
+    {
+      "test": "closed",
+      "procs": 1,
+      "sims_per_proc": 1,
+      "env_hz": 100,
+      "steps_per_s": 6644.318610101949,
+      "x_realtime": 132.88637220203898
+    },
+    {
+      "test": "build",
+      "procs": 1,
+      "sims_per_proc": 1,
+      "env_hz": 100,
+      "seconds_per_sim": 0.025881299999980456
+    },
+    {
+      "test": "open",
+      "procs": 32,
+      "sims_per_proc": 1,
+      "env_hz": 100,
+      "steps_per_s": 630952.2890032295,
+      "x_realtime": 6309.5228900322945
+    },
+    {
+      "test": "closed",
+      "procs": 32,
+      "sims_per_proc": 1,
+      "env_hz": 100,
+      "steps_per_s": 114970.19142377166,
+      "x_realtime": 2299.4038284754333
+    },
+    {
+      "test": "open",
+      "procs": 1,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "steps_per_s": 55272.5571753626,
+      "x_realtime": 552.725571753626
+    },
+    {
+      "test": "closed",
+      "procs": 1,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "steps_per_s": 7930.093582704011,
+      "x_realtime": 158.6018716540802
+    },
+    {
+      "test": "build",
+      "procs": 1,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "seconds_per_sim": 0.009155700000007982
+    },
+    {
+      "test": "open",
+      "procs": 8,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "steps_per_s": 288271.8923684019,
+      "x_realtime": 2882.7189236840195
+    },
+    {
+      "test": "closed",
+      "procs": 8,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "steps_per_s": 42114.03656968629,
+      "x_realtime": 842.2807313937258
+    },
+    {
+      "test": "open",
+      "procs": 16,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "steps_per_s": 529129.8993015366,
+      "x_realtime": 5291.298993015366
+    },
+    {
+      "test": "closed",
+      "procs": 16,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "steps_per_s": 71594.21521033434,
+      "x_realtime": 1431.884304206687
+    },
+    {
+      "test": "open",
+      "procs": 32,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "steps_per_s": 897608.4933670415,
+      "x_realtime": 8976.084933670414
+    },
+    {
+      "test": "closed",
+      "procs": 32,
+      "sims_per_proc": 1,
+      "env_hz": 10,
+      "steps_per_s": 142025.9592993469,
+      "x_realtime": 2840.519185986938
+    },
+    {
+      "test": "lockstep",
+      "procs": 32,
+      "sims_per_proc": 2,
+      "env_hz": 10,
+      "spacecraft": 64,
+      "batch_steps_per_s": 1117.964057455542,
+      "env_steps_per_s": 71549.69967715468,
+      "x_realtime_each": 22.35928114911084,
+      "rss_mb_per_proc": 184.3265380859375
+    },
+    {
+      "test": "lockstep",
+      "procs": 32,
+      "sims_per_proc": 8,
+      "env_hz": 10,
+      "spacecraft": 256,
+      "batch_steps_per_s": 329.0867000134565,
+      "env_steps_per_s": 84246.19520344486,
+      "x_realtime_each": 6.58173400026913,
+      "rss_mb_per_proc": 184.7313232421875
+    }
+  ]
+}
