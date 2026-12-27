@@ -17,6 +17,8 @@ from cubesat_adcs.physics.layout import TruthLayout
 from cubesat_adcs.physics.spacecraft_sim import SpacecraftSim, layout_for
 from cubesat_adcs.physics.support_data import prefetch
 
+RECYCLE_AFTER = 5000  # spacecraft
+
 
 class WorkerError(RuntimeError):
     """A worker failed. The message holds its traceback."""
@@ -25,7 +27,7 @@ class WorkerError(RuntimeError):
 def _worker(conn, shm_name: str, n: int, max_ticks: int, layout: TruthLayout) -> None:
     os.environ["OMP_NUM_THREADS"] = "1"
     shm = shared_memory.SharedMemory(shm_name)
-    rows, commands = _views(shm, n, max_ticks, layout)
+    rows, commands, health = _views(shm, n, max_ticks, layout)
     sims: dict[int, SpacecraftSim] = {}
     try:
         while True:
@@ -39,7 +41,7 @@ def _worker(conn, shm_name: str, n: int, max_ticks: int, layout: TruthLayout) ->
                         rows[i, 0] = sims[i].initial[0]
                 else:
                     for i, sim in sims.items():
-                        rows[i, :arg] = sim.step(commands[i], arg)
+                        rows[i, :arg] = sim.step(commands[i], arg, health[i])
                 conn.send(None)
             except (BrokenPipeError, ConnectionResetError):
                 return
@@ -48,16 +50,18 @@ def _worker(conn, shm_name: str, n: int, max_ticks: int, layout: TruthLayout) ->
     except (OSError, EOFError, KeyboardInterrupt):
         pass  # the parent is gone
     finally:
-        del rows, commands
+        del rows, commands, health
         shm.close()
         # A normal exit can hang in Windows library cleanup and leave the process behind.
         os.kill(os.getpid(), signal.SIGTERM)
 
 
-def _views(shm, n: int, max_ticks: int, layout: TruthLayout) -> tuple[np.ndarray, np.ndarray]:
+def _views(shm, n: int, max_ticks: int, layout: TruthLayout) -> tuple[np.ndarray, ...]:
     rows = np.ndarray((n, max_ticks, layout.width), np.float64, shm.buf)
-    commands = np.ndarray((n, layout.command_width), np.float64, shm.buf, rows.nbytes)
-    return rows, commands
+    shape = n, layout.command_width
+    commands = np.ndarray(shape, np.float64, shm.buf, rows.nbytes)
+    health = np.ndarray(shape, np.float64, shm.buf, rows.nbytes + commands.nbytes)
+    return rows, commands, health
 
 
 class SimPool:
@@ -95,22 +99,51 @@ class SimPool:
         self.workers, self._viz_file = 0 if viz_file else min(workers, self.n), viz_file
         self._sims: list[SpacecraftSim] = []
         self._procs, self._conns, self._shm = [], [], None
+        self._built = [0] * self.workers  # spacecraft each worker has built
         if self.workers:
-            size = 8 * self.n * (self.max_ticks * self.layout.width + self.layout.command_width)
+            size = 8 * self.n * (self.max_ticks * self.layout.width + 2 * self.layout.command_width)
             self._shm = shared_memory.SharedMemory(create=True, size=size)
-            self._rows, self._commands = _views(self._shm, self.n, self.max_ticks, self.layout)
-            ctx = mp.get_context("spawn")
-            for _ in range(self.workers):
-                ours, theirs = ctx.Pipe()
-                args = (theirs, self._shm.name, self.n, self.max_ticks, self.layout)
-                p = ctx.Process(target=_worker, args=args, daemon=True)
-                p.start()
-                theirs.close()
-                self._procs.append(p)
-                self._conns.append(ours)
+            self._rows, self._commands, self._health = _views(
+                self._shm, self.n, self.max_ticks, self.layout
+            )
+            self._procs, self._conns = [None] * self.workers, [None] * self.workers
+            for w in range(self.workers):
+                self._start_worker(w)
         else:
             self._sims = [None] * self.n
         self.initial = self.reset(dict(enumerate(scenarios)))[None]
+
+    def _start_worker(self, w: int) -> None:
+        ctx = mp.get_context("spawn")
+        ours, theirs = ctx.Pipe()
+        args = (theirs, self._shm.name, self.n, self.max_ticks, self.layout)
+        self._procs[w] = ctx.Process(target=_worker, args=args, daemon=True)
+        self._procs[w].start()
+        theirs.close()
+        self._conns[w] = ours
+        self._built[w] = 0
+
+    def _recycle(self, scenarios: Mapping[int, Scenario]) -> None:
+        """Replace workers that have built many spacecraft, when all of theirs restart anyway.
+
+        Basilisk keeps about 13 kB of every spacecraft it ever built.
+        """
+        for w in range(self.workers):
+            mine = range(w, self.n, self.workers)
+            if self._built[w] > RECYCLE_AFTER and all(i in scenarios for i in mine):
+                self._stop_worker(w)
+                self._start_worker(w)
+            self._built[w] += sum(i in scenarios for i in mine)
+
+    def _stop_worker(self, w: int) -> None:
+        try:
+            self._conns[w].send(("stop", None))
+        except OSError:
+            pass
+        self._procs[w].join(5)
+        if self._procs[w].is_alive():
+            self._procs[w].terminate()
+        self._conns[w].close()
 
     def reset(self, scenarios: Mapping[int, Scenario]) -> np.ndarray:
         """Restart the given spacecraft. Returns their first truth rows, in the order given."""
@@ -124,6 +157,7 @@ class SimPool:
             for i, s in scenarios.items():
                 self._sims[i] = SpacecraftSim(s, self._viz_file)
             return np.stack([self._sims[i].initial[0] for i in scenarios])
+        self._recycle(scenarios)
         self._ask(
             "reset",
             [
@@ -133,20 +167,28 @@ class SimPool:
         )
         return self._rows[list(scenarios), 0].copy()
 
-    def step(self, commands: np.ndarray | None = None, ticks: int = 1) -> np.ndarray:
-        """Hold ``commands`` [n, command_width] for ``ticks``. Returns rows [ticks, n, width]."""
+    def step(
+        self,
+        commands: np.ndarray | None = None,
+        ticks: int = 1,
+        health: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """Hold ``commands`` [n, command_width] for ``ticks``. Returns rows [ticks, n, width].
+
+        ``health`` is the fraction of its output that each actuator still delivers.
+        """
         if commands is None:
             commands = np.zeros((self.n, self.layout.command_width))
         commands = np.asarray(commands, float)
         if commands.shape != (self.n, self.layout.command_width):
             raise ValueError(f"expected commands of shape {(self.n, self.layout.command_width)}")
+        health = np.ones(commands.shape) if health is None else health
         if not self.workers:
-            return np.stack(
-                [s.step(c, ticks) for s, c in zip(self._sims, commands, strict=True)], 1
-            )
+            every = zip(self._sims, commands, health, strict=True)
+            return np.stack([s.step(c, ticks, h) for s, c, h in every], 1)
         if ticks > self.max_ticks:
             raise ValueError(f"at most {self.max_ticks} ticks per step")
-        self._commands[:] = commands
+        self._commands[:], self._health[:] = commands, health
         self._ask("step", [ticks] * self.workers)
         return self._rows[:, :ticks].swapaxes(0, 1).copy()
 
@@ -168,16 +210,14 @@ class SimPool:
     def close(self) -> None:
         if self._shm is None:
             return
-        for conn in self._conns:
+        for conn in self._conns:  # tell all first, then wait
             try:
                 conn.send(("stop", None))
             except OSError:
                 pass
-        for p in self._procs:
-            p.join(5)
-            if p.is_alive():
-                p.terminate()
-        del self._rows, self._commands
+        for w in range(self.workers):
+            self._stop_worker(w)
+        del self._rows, self._commands, self._health
         self._shm.close()
         self._shm.unlink()
         self._shm = None

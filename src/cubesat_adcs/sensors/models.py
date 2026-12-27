@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import math
+import zlib
 
 import numpy as np
 import torch
 from torch import Tensor
 
 from cubesat_adcs import frames as F
+from cubesat_adcs.batching import put
 from cubesat_adcs.optics.bodies import earthshine
 from cubesat_adcs.optics.catalog import YEAR, years_since_catalog
 from cubesat_adcs.optics.renderer import Renderer
 from cubesat_adcs.optics.scene import Scene
-from cubesat_adcs.sensors.base import SensorModel, VectorErrorModel, quantize
+from cubesat_adcs.sensors.base import DTYPE, SensorModel, VectorErrorModel, quantize
 from cubesat_adcs.truth import Truth
 
 AU = 1.495978707e11
@@ -45,18 +47,20 @@ def perturb(d: Tensor, error: Tensor) -> Tensor:
 
 
 class Gyroscope(SensorModel):
-    dim = 3
+    dim, normals = 3, VectorErrorModel.normals
+    garbage = 40.0  # rad/s
 
     def __init__(self, *args):
         super().__init__(*args)
         self.errors = VectorErrorModel(self)
 
     def measure(self, truth):
-        return self.errors(self.to_sensor(truth.omega_B)), yes(truth)
+        return self.errors(self, self.to_sensor(truth.omega_B)), yes(truth)
 
 
 class Accelerometer(SensorModel):
-    dim = 3
+    dim, normals = 3, VectorErrorModel.normals
+    garbage = 20.0  # m/s^2
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -65,11 +69,12 @@ class Accelerometer(SensorModel):
     def measure(self, truth):
         w, arm = truth.omega_B, self.position
         force = truth.accel_B + F.cross(truth.omega_dot_B, arm) + F.cross(w, F.cross(w, arm))
-        return self.errors(self.to_sensor(force)), yes(truth)
+        return self.errors(self, self.to_sensor(force)), yes(truth)
 
 
 class Magnetometer(SensorModel):
-    dim = 3
+    dim, normals = 3, VectorErrorModel.normals
+    garbage = 1e-3  # T
 
     def __init__(self, name, scenarios, *args):
         super().__init__(name, scenarios, *args)
@@ -97,8 +102,11 @@ class Magnetometer(SensorModel):
     def measure(self, truth):
         field = truth.field_B
         if self.interference is not None:
-            field = field + F.matvec(self.interference, truth.dipole)
-        return self.errors(self.to_sensor(field)), yes(truth)
+            coils = F.matvec(self.interference, truth.dipole)
+            if self.faults is not None and self.faults.coupling is not None:
+                coils = coils * (1 + self.faults.coupling)[..., None]
+            field = field + coils
+        return self.errors(self, self.to_sensor(field)), yes(truth)
 
 
 def earth_albedo(
@@ -126,8 +134,8 @@ class CoarseSunSensors(SensorModel):
         super().__init__(*args)
         if len({len(c.normals) for c in self.configs}) > 1:
             raise ValueError(f"sensor '{self.name}' must have the same number of heads")
-        self.normals = F.normalize(self.param("normals"))
-        self.dim = self.normals.shape[1]
+        self.heads = F.normalize(self.param("normals"))
+        self.dim = self.normals = self.heads.shape[1]
         gains = [c.gain_error or [0.0] * self.dim for c in self.configs]
         self.gain = 1 + self.tensor(gains)
         self.cos_fov = torch.cos(torch.deg2rad(self.param("half_angle_deg")))
@@ -139,19 +147,33 @@ class CoarseSunSensors(SensorModel):
     def measure(self, truth):
         offset = truth.sun_offset_N
         (sun,) = self.directions(truth, offset)
-        cosine = F.matvec(self.normals, sun)
+        cosine = F.matvec(self.heads, sun)
         direct = torch.where(cosine > self.cos_fov[:, None], cosine.clamp_min(0), 0.0)
         direct = direct * (truth.illumination * (AU / offset.norm(dim=-1)) ** 2)[..., None]
-        glow = earth_albedo(truth, self.normals, self.C_SB, self.albedo, self.cos_fov)
-        y = self.gain * (direct + glow) + self.bias + self.sigma * self.randn(*direct.shape)
+        glow = earth_albedo(truth, self.heads, self.C_SB, self.albedo, self.cos_fov)
+        light, bias, step, e = self.gain * (direct + glow), self.bias, self.step, self.faults
+        noise = self.sigma * self.z
+        if e is not None:
+            if e.passed is not None:
+                light = light * e.passed[..., None]
+            if e.scale is not None:
+                light = light * (1 + e.scale)
+            if e.bias is not None:
+                bias = bias + e.bias
+            if e.noise is not None:
+                noise = noise + e.noise[..., None] * self.random("noise", self.dim)[0]
+            if e.step is not None:
+                step = torch.maximum(step, e.step[..., None])
+        self.bias_now = bias.expand_as(light)
+        y = light + bias + noise
         zero = torch.zeros((), dtype=y.dtype, device=y.device)
-        return quantize(torch.minimum(torch.maximum(y, zero), self.top), self.step), yes(truth)
+        return quantize(torch.minimum(torch.maximum(y, zero), self.top), step), yes(truth)
 
 
 class DirectionSensor(SensorModel):
     """Common parts of sensors that report a unit vector inside a cone about +z."""
 
-    dim = 3
+    dim, normals = 3, 2
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -160,9 +182,19 @@ class DirectionSensor(SensorModel):
         self.bias = torch.deg2rad(self.param("bias_deg"))
 
     def report(self, direction: Tensor, valid: Tensor) -> tuple[Tensor, Tensor]:
-        error = self.bias + self.sigma * self.randn(*direction.shape[:-1], 2)
+        bias, noise, e = self.bias, self.sigma * self.z, self.faults
+        if e is not None and e.bias is not None:
+            bias = bias + e.bias
+        if e is not None and e.noise is not None:
+            noise = noise + e.noise[..., None] * self.random("noise", 2)[0]
+        self.bias_now = bias.expand_as(noise)
+        error = bias + noise
         valid = valid & (direction[..., 2] >= self.cos_fov)
         return blank(perturb(direction, error), valid), valid
+
+    def corrupted(self, value, hit):
+        junk = F.normalize(self.random("junk", 3)[0])
+        return torch.where(hit[..., None], junk, value)
 
 
 class FineSunSensor(DirectionSensor):
@@ -187,27 +219,40 @@ class HorizonSensor(DirectionSensor):
 
 
 class Gnss(SensorModel):
-    dim = 7
+    dim, normals = 7, 7
+    garbage = 1e7
 
     def __init__(self, *args):
         super().__init__(*args)
         sigma = [self.param(k) for k in ("position_noise_m", "velocity_noise_m_s", "clock_noise_s")]
         self.sigma = torch.stack([sigma[0]] * 3 + [sigma[1]] * 3 + [sigma[2]], -1)
+        # Faults are sized in metres. Velocity suffers a thousandth as much, and time not at all.
+        self.per_metre = self.tensor([1.0] * 3 + [1e-3] * 3 + [0.0])
 
     def measure(self, truth):
         r = F.matvec(truth.dcm_PN, truth.position_N)
         v = F.matvec(truth.dcm_PN, truth.velocity_N)
         spin = torch.stack([-r[..., 1], r[..., 0], torch.zeros_like(r[..., 0])], -1)
         value = torch.cat([r, v - EARTH_RATE * spin, truth.time[..., None]], -1)
-        return value + self.sigma * self.randn(*value.shape), yes(truth)
+        value, e = value + self.sigma * self.z, self.faults
+        if e is not None:
+            if e.bias is not None:
+                value = value + e.bias
+                self.bias_now = e.bias
+            if e.noise is not None:
+                extra = self.random("noise", 6)[0] * self.per_metre[:6]
+                value[..., :6] += e.noise[..., None] * extra
+            if e.step is not None:
+                value = quantize(value, e.step[..., None] * self.per_metre)
+        return value, yes(truth)
 
 
 class StarTracker(SensorModel):
-    dim = 4
+    dim, normals = 4, 3
 
     def __init__(self, *args):
         super().__init__(*args)
-        self.q_SB = F.from_dcm(self.C_SB)
+        self.q_SB = F.from_dcm(self._C_SB)
         cross, roll = self.param("cross_noise_arcsec"), self.param("roll_noise_arcsec")
         self.sigma = torch.stack([cross, cross, roll], -1) * ARCSEC
         for body in ("sun", "earth", "moon"):
@@ -226,56 +271,137 @@ class StarTracker(SensorModel):
             & (limb > self.earth)
             & (truth.omega_B.norm(dim=-1) < self.max_rate)
         )
-        noise = F.from_rotvec(self.sigma * self.randn(*truth.shape, 3))
-        q = F.canonical(F.mul(F.mul(truth.q_BN, self.q_SB), noise))
+        turn, e, q_SB = self.sigma * self.z, self.faults, self.q_SB
+        if e is not None:
+            if e.tilt is not None:
+                q_SB = F.mul(q_SB, F.from_rotvec(e.tilt))
+            if e.noise is not None:
+                turn = turn + e.noise[..., None] * self.random("noise", 3)[0]
+            if e.bias is not None:
+                turn = turn + e.bias
+                self.bias_now = e.bias
+        q = F.canonical(F.mul(F.mul(truth.q_BN, q_SB), F.from_rotvec(turn)))
         return blank(q, valid), valid
+
+    def corrupted(self, value, hit):
+        junk = F.canonical(F.normalize(self.random("junk", 4)[0]))
+        return torch.where(hit[..., None], junk, value)
 
 
 class StarCamera(SensorModel):
-    """Raw frames from :class:`cubesat_adcs.optics.renderer.Renderer`."""
+    """Raw frames from :class:`cubesat_adcs.optics.renderer.Renderer`.
+
+    With ``draw`` off, samples keep their times and flags but the images are empty.
+    """
 
     dtype = torch.uint16
+    draw = True
 
-    def __init__(self, name, scenarios, device, seed):
-        super().__init__(name, scenarios, device, seed)
-        self.renderer = Renderer(self.configs, [s.seed for s in scenarios], device)
-        exposure = self.param("exposure_s")
-        self.ticks = exposure * self.dynamics_hz  # exposure length in dynamics steps
-        self.history = math.ceil(float(self.ticks.max()) - 1e-9)
-        self.lag = exposure / 2
-        self.q_SB = F.from_dcm(self.C_SB)
+    def __init__(self, name, scenarios, device):
+        super().__init__(name, scenarios, device)
+        self.exposure = self.param("exposure_s")
+        self.first = np.ceil(self.exposure.cpu().numpy() * self.dynamics_hz - 1e-9).astype(np.int64)
+        self.history = int(self.first.max())
+        self.lag = self.exposure / 2
+        self.q_SB = F.from_dcm(self._C_SB)
         self.epoch = self.tensor([years_since_catalog(s.epoch) for s in scenarios])
+        self.renderer = Renderer(self.configs, self.seeds, device)
+        # Pixel noise comes from one generator per batch. A stream per camera would be far slower.
+        seed = np.random.SeedSequence([zlib.crc32(name.encode()), *self.seeds])
+        state = int(seed.generate_state(1, np.uint64)[0] >> np.uint64(1))
+        self.generator = torch.Generator(self.device).manual_seed(state)
 
     @property
     def shape(self):
-        return self.renderer.height, self.renderer.width
+        return (self.renderer.height, self.renderer.width) if self.draw else (0, 0)
 
-    def scene(self, truth: Truth) -> Scene:
-        """Exposures ending at the last of the truth rows [K, H + 1, N], as K * N frames."""
-        q = F.mul(truth.q_BN, self.q_SB).transpose(1, 2).flatten(0, 1)
-        end = truth[:, -1]
-        k = len(end.data)
-
-        def each(x: Tensor) -> Tensor:
-            return x.expand(k, self.n).flatten()
-
+    def scene(self, rows: Truth, camera: Tensor, tilt: Tensor | None = None) -> Scene:
+        """Exposures of cameras [B] that end at the last of the truth rows [B, T]."""
+        q_SB = self.q_SB[camera]
+        if tilt is not None:
+            q_SB = F.mul(q_SB, F.from_rotvec(tilt))
+        end = rows[:, -1]
         return Scene(
-            camera=each(torch.arange(self.n, device=self.device)),
-            q_SN=q,
-            span=each(self.ticks),
-            years=(self.epoch + end.time / YEAR).flatten(),
-            position=end.position_N.flatten(0, 1),
-            velocity=(end.velocity_N - end.sun_velocity_N).flatten(0, 1),
-            sun=end.sun_N.flatten(0, 1),
-            moon=end.moon_N.flatten(0, 1),
-            pole=end.dcm_PN[..., 2, :].flatten(0, 1),
-            illumination=end.illumination.flatten(),
+            camera=camera,
+            q_SN=F.mul(rows.q_BN, q_SB[:, None]),
+            span=self.exposure[camera] * self.dynamics_hz,
+            years=self.epoch[camera] + end.time / YEAR,
+            position=end.position_N,
+            velocity=end.velocity_N - end.sun_velocity_N,
+            sun=end.sun_N,
+            moon=end.moon_N,
+            pole=end.dcm_PN[..., 2, :],
+            illumination=end.illumination,
         )
 
+    def frames(
+        self,
+        rows: Truth,
+        camera: Tensor,
+        generator: torch.Generator | None,
+        faults: dict[str, Tensor] | None = None,
+        temperature: Tensor | None = None,
+    ) -> Tensor:
+        """Images [B, H, W] for truth rows [B, T]. ``faults`` holds fields of ``Effects`` [B]."""
+        e = faults or {}
+        scene = self.scene(rows, camera, e.get("tilt"))
+        frames = self.renderer.render(scene, generator, e.get("passed"), temperature)
+        if generator is not None and any(k in e for k in ("bias", "noise", "step", "corrupt")):
+            frames = self._disturb(frames, e, generator)
+        return frames
+
+    def _disturb(self, frames: Tensor, e: dict[str, Tensor], generator) -> Tensor:
+        def each(name: str) -> Tensor:
+            return e[name].reshape(-1, 1, 1).float()
+
+        x = frames.float()
+        if "bias" in e:
+            x += each("bias")
+        if "noise" in e:
+            x += each("noise") * torch.randn_like(x, generator=generator)
+        if "step" in e:
+            x = quantize(x, each("step"))
+        out = x.round_().clamp_(0, self.renderer.top).to(torch.uint16)
+        if "corrupt" in e:  # a band of rows holds random counts
+            u = torch.rand(3, len(x), generator=generator, dtype=DTYPE, device=x.device)
+            for i in (u[0] < e["corrupt"]).nonzero()[:, 0].tolist():
+                first = int(u[1, i] * x.shape[1])
+                last = first + 1 + int(u[2, i] * x.shape[1] / 2)
+                band = out[i, first:last]
+                band.copy_(
+                    torch.randint(
+                        0, self.renderer.top + 1, band.shape, generator=generator, device=x.device
+                    ).to(torch.uint16)
+                )
+        return out
+
+    def corrupted(self, value, hit):
+        return value  # already done in frames()
+
     def measure(self, truth):
-        frames = self.renderer.render(self.scene(truth), self.generator)
         shape = truth.shape[0], self.n
-        return frames.unflatten(0, shape), torch.ones(shape, dtype=torch.bool, device=self.device)
+        valid = torch.ones(shape, dtype=torch.bool, device=self.device)
+        if not self.draw:
+            return torch.zeros(*shape, 0, 0, dtype=self.dtype, device=self.device), valid
+        wanted = torch.ones_like(valid) if self.now.due is None else self.now.due
+        sample, camera = wanted.nonzero(as_tuple=True)
+        rows = Truth(truth.data[sample, :, camera], truth.layout)
+        e, faults = self.faults, {}
+        if e is not None:
+            chosen = {
+                k: getattr(e, k) for k in ("tilt", "passed", "bias", "noise", "step", "corrupt")
+            }
+            faults = {k: v[sample, camera] for k, v in chosen.items() if v is not None}
+        warm = self.temperature().expand(shape)[sample, camera] if self.warm_at.size else None
+        frames = self.frames(rows, camera, self.generator, faults, warm)
+        if self.now.due is None:
+            return frames.unflatten(0, shape), valid
+        out = torch.zeros(*shape, *self.shape, dtype=self.dtype, device=self.device)
+        return put(out, (sample, camera), frames), valid
+
+    def absorb(self, index, other):
+        super().absorb(index, other)
+        self.history = max(self.history, other.history)
 
 
 MODELS: dict[str, type[SensorModel]] = {

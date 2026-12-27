@@ -1,5 +1,6 @@
 import math
 
+import numpy as np
 import pytest
 import torch
 
@@ -49,7 +50,7 @@ def test_sample_times_latency_and_hold(make):
         seen = []
         for _ in range(30):
             r = sim.step()["s"]
-            seen.append((round(sim.observation.time, 6), round(r.timestamp.item(), 6)))
+            seen.append((round(sim.observation.time.item(), 6), round(r.timestamp.item(), 6)))
     for now, stamp in seen:
         # Samples every 0.05 s, each usable 0.07 s later.
         newest = math.floor((now - 0.07) / 0.05 + 1e-6) * 0.05
@@ -58,8 +59,10 @@ def test_sample_times_latency_and_hold(make):
 
 def test_rates_that_do_not_divide_the_dynamics_rate(make):
     bank = SensorBank(one(make, {"type": "gyroscope", "rate_hz": 30}))
-    ticks = bank.sensors["s"].due(0, 1000)
-    assert len(ticks) == 300 and set(torch.tensor(ticks).diff().tolist()) == {3, 4}
+    due, number = bank.sensors["s"].due(np.arange(1000)[:, None])
+    ticks = np.flatnonzero(due)
+    assert len(ticks) == 300 and set(np.diff(ticks)) == {3, 4}
+    assert (number[ticks, 0] == np.arange(300)).all()
 
 
 def test_live_and_offline_sampling_agree(make):
@@ -293,8 +296,8 @@ def test_gnss_is_earth_fixed(make):
 
 def test_batches_must_match(make):
     a = one(make, {"type": "gyroscope"})[0]
-    b = one(make, {"type": "gyroscope", "rate_hz": 50})[0]
-    with pytest.raises(ValueError, match="same rate_hz"):
+    b = one(make, {"type": "accelerometer"})[0]
+    with pytest.raises(ValueError, match="same type"):
         SensorBank([a, b])
     with pytest.raises(ValueError, match="same sensors"):
         SensorBank([a, make()])

@@ -55,4 +55,7 @@ class Scene:
         """Angle turned during each exposure (rad)."""
         if self.q_SN.shape[1] == 1:
             return torch.zeros_like(self.span)
-        return F.error_angle(self.q_SN[:, :-1], self.q_SN[:, 1:]).mean(1) * self.span
+        steps = F.error_angle(self.q_SN[:, :-1], self.q_SN[:, 1:])
+        # Rows can reach back further than this exposure, if another camera's is longer.
+        ago = torch.arange(steps.shape[1] - 1, -1, -1, device=self.span.device)
+        return (steps * (self.span[:, None] - ago).clamp(0, 1)).sum(1)

@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -100,6 +101,10 @@ class StarCatalog:
 
     @classmethod
     def load(cls, faintest: float = 9.0, device="cpu") -> StarCatalog:
+        return _load(faintest, str(device))
+
+    @classmethod
+    def _read(cls, faintest: float, device: str) -> StarCatalog:
         columns = dict(zip(FIELDS, np.load(fetch_catalog()).T, strict=True))
         keep = columns["magnitude"] <= faintest
         order = np.flatnonzero(keep)[np.argsort(columns["magnitude"][keep], kind="stable")]
@@ -133,3 +138,8 @@ class StarCatalog:
 
 def years_since_catalog(epoch: datetime) -> float:
     return (epoch - EPOCH).total_seconds() / YEAR
+
+
+@lru_cache(maxsize=8)
+def _load(faintest: float, device: str) -> StarCatalog:
+    return StarCatalog._read(faintest, device)

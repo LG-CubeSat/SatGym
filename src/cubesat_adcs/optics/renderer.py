@@ -14,6 +14,7 @@ import torch
 from torch import Tensor
 
 from cubesat_adcs import frames as F
+from cubesat_adcs.batching import splice
 from cubesat_adcs.config.schema import StarCamera
 from cubesat_adcs.optics import bodies
 from cubesat_adcs.optics.catalog import StarCatalog
@@ -26,6 +27,8 @@ FIXED = 128  # fixed-point steps per electron
 BRIGHTEST = 5e5  # e- per pixel from one star, beyond any full well
 SPLATS = 200_000  # star images drawn at once, to bound memory
 ARCSEC2 = (math.pi / 180 / 3600) ** 2
+
+MAPS = 512  # cameras whose pixel maps are kept, about 7 MB each at 512x512
 
 Layer = Callable[[bodies.View], Tensor]
 
@@ -58,7 +61,7 @@ class Renderer:
         for name in ("band_nm", "bit_depth"):
             if len({str(getattr(c, name)) for c in configs}) > 1:
                 raise ValueError(f"cameras in a batch must share {name}")
-        self.configs, self.device = list(configs), torch.device(device)
+        self.configs, self.device, self.n = list(configs), torch.device(device), len(configs)
         self.batch = batch or (512 if self.device.type == "cuda" else 32)
         self.layers = list(layers)
         self.lens = Lens(configs, device)
@@ -97,7 +100,6 @@ class Renderer:
                 c.stray_light.floor,
             ]
         )
-        self.has_ghosts = any(c.ghosts for c in configs)
         most = max(len(c.ghosts) for c in configs)
         none = [0.0, 1.0, 0.0]
         self.ghosts = param(
@@ -110,7 +112,18 @@ class Renderer:
         self.pixel_e = pixel_area * param(lambda c: c.quantum_efficiency) * self.exposure
         self.false_stars = param(lambda c: c.false_stars)
         self.false_range = param(lambda c: c.false_star_magnitudes)
-        self._build_maps()
+        self.base_temperature = param(lambda c: c.temperature_c)
+        self.dark_doubling = param(lambda c: c.dark_doubling_c)
+        self.blend_rows, self.blend_columns = (
+            self._blend(size, 9) for size in (self.height, self.width)
+        )
+        rows, columns = (
+            torch.linspace(0, size - 1, 9, dtype=torch.float64, device=device)
+            for size in (self.height, self.width)
+        )
+        self.coarse_rays = self.lens.rays(torch.arange(self.n, device=device), rows, columns)
+        self.coarse_rays = self.coarse_rays.double()
+        self._allocate_maps()
 
         self.shot = param(lambda c: float(c.shot_noise)) > 0
         self.read_noise = param(lambda c: c.read_noise_e).float()
@@ -124,58 +137,129 @@ class Renderer:
 
     # ------------------------------------------------------------ fixed properties of a detector
 
-    def _build_maps(self) -> None:
-        """Per-pixel response, darkness and lens shading, from each camera's own seed."""
+    def _allocate_maps(self) -> None:
+        """Pixel maps are made when first needed. One row serves all cameras that are alike."""
+        c = self.configs
+        self.shared = {
+            "rays": self.lens.identical,
+            "shade": all(
+                (x.vignetting, x.obstructions) == (c[0].vignetting, c[0].obstructions) for x in c
+            ),
+            "response": not any(x.prnu or x.dead_pixel_fraction for x in c),
+            "dark": len({x.dark_rate_e_s * x.exposure_s for x in c}) == 1
+            and not any(x.dsnu or x.hot_pixel_fraction * x.hot_pixel_e_s for x in c),
+        }
+        self.shared["falloff"] = self.shared["rays"]
+        rows = min(self.n, max(MAPS, self.batch))
+        self.maps: dict[str, Tensor] = {}
+        self._slot = torch.full((self.n,), -1, device=self.device)  # camera -> row
+        self._owner = torch.full((rows,), -1, device=self.device)  # row -> camera
+        self._complete = False
+
+    def _prepare(self, camera: Tensor) -> None:
+        """Make the pixel maps of these cameras, replacing ones not needed now if space is short."""
+        if self._complete:
+            return
+        needed = camera.unique()
+        missing = needed[self._slot[needed] < 0]
+        for part in missing.split(64):
+            idle = ~torch.isin(self._owner, needed)
+            # Empty rows first, then rows of cameras that this batch does not use.
+            free = torch.argsort((self._owner >= 0).int() + 2 * (~idle).int(), stable=True)
+            row = free[: len(part)]
+            old = self._owner[row]
+            self._slot[old[old >= 0]] = -1
+            for name, new in self._make_maps(part).items():
+                if name not in self.maps:
+                    size = 1 if self.shared[name] else len(self._owner)
+                    self.maps[name] = new.new_zeros(size, *new.shape[1:])
+                if self.shared[name]:
+                    self.maps[name][0] = new[0]
+                else:
+                    self.maps[name][row] = new
+            self._owner[row], self._slot[part] = part, row
+        self._complete = bool((self._slot >= 0).all())
+
+    def _make_maps(self, camera: Tensor) -> dict[str, Tensor]:
+        """Per-pixel response, darkness and lens shading [C, H, W], from each camera's own seed."""
         h, w = self.height, self.width
-        every = torch.arange(len(self.configs), device=self.device)
-        shade, response, dark = [], [], []
-        y, x = torch.meshgrid(torch.linspace(-1, 1, h), torch.linspace(-1, 1, w), indexing="ij")
-        for c, seed in zip(self.configs, self.seeds.tolist(), strict=True):
-            mask = 1 - c.vignetting * (x * x + y * y) / 2
+        configs = [self.configs[i] for i in camera.tolist()]
+
+        def param(read) -> Tensor:
+            values = [float(read(c)) for c in configs]
+            return torch.tensor(values, dtype=torch.float32, device=self.device)[:, None, None]
+
+        y, x = torch.meshgrid(
+            torch.linspace(-1, 1, h, device=self.device),
+            torch.linspace(-1, 1, w, device=self.device),
+            indexing="ij",
+        )
+        shade = 1 - param(lambda c: c.vignetting) * (x * x + y * y) / 2
+        for k, c in enumerate(configs):
             for o in c.obstructions:
                 edge = torch.hypot(x - o.center[0], y - o.center[1]) - o.radius
-                mask = mask * (1 - o.opacity * (0.5 - edge / o.softness).clamp(0, 1))
-            shade.append(mask.float())
-            rng = np.random.default_rng([seed, 0x5EED])
-            gain = np.ones((h, w), np.float32)
-            rate = np.full((h, w), c.dark_rate_e_s, np.float32)
-            if c.prnu:
-                gain *= 1 + c.prnu * rng.standard_normal((h, w), np.float32)
-            if c.dsnu:
-                rate *= np.exp(c.dsnu * rng.standard_normal((h, w), np.float32))
-            hot, dead = (
-                rng.integers(0, h * w, rng.poisson(fraction * h * w))
-                for fraction in (c.hot_pixel_fraction, c.dead_pixel_fraction)
-            )
-            rate.flat[hot] += rng.exponential(c.hot_pixel_e_s, len(hot)).astype(np.float32)
-            gain.flat[dead] = 0
-            response.append(torch.from_numpy(gain.clip(0)))
-            dark.append(torch.from_numpy(rate * np.float32(c.exposure_s)))
+                shade[k] *= 1 - o.opacity * (0.5 - edge / o.softness).clamp(0, 1)
 
-        def join(maps: list[Tensor]) -> Tensor:
-            same = all(torch.equal(m, maps[0]) for m in maps[1:])
-            return torch.stack(maps[:1] if same else maps).to(self.device)
-
-        self.shade, self.response, self.dark = join(shade), join(response), join(dark)
-        self.rays = self.lens.rays(every[:1] if self.lens.identical else every)
-        self.blend_rows, self.blend_columns = (self._blend(size, 9) for size in (h, w))
-        rows, columns = (
-            torch.linspace(0, size - 1, 9, dtype=torch.float64, device=self.device)
-            for size in (h, w)
-        )
-        self.coarse_rays = self.lens.rays(every, rows, columns).double()
-        self.falloff = (
-            self.rays[..., 2] ** 4
-        )  # brightness of an even scene towards the edge of the lens
+        pixel = torch.arange(h * w, device=self.device).view(h, w)
+        seed = self.seeds[camera][:, None, None]
+        u = [scatter(pixel + k * h * w, seed) for k in range(3)]
+        radius, angle = torch.sqrt(-2 * torch.log1p(-u[0])), 2 * math.pi * u[1]
+        normals = (radius * torch.cos(angle)).float(), (radius * torch.sin(angle)).float()
+        response = 1 + param(lambda c: c.prnu) * normals[0]
+        rate = param(lambda c: c.dark_rate_e_s) * torch.exp(param(lambda c: c.dsnu) * normals[1])
+        share, chance = u[2].float(), param(lambda c: c.hot_pixel_fraction)
+        # Among hot pixels, share / chance is again uniform, so it can set how hot each one is.
+        excess = -torch.log1p(-(share / chance.clamp_min(1e-30)).clamp(max=1 - 1e-6))
+        rate += torch.where(share < chance, excess * param(lambda c: c.hot_pixel_e_s), 0.0)
+        dead = 1 - u[2] < param(lambda c: c.dead_pixel_fraction).double()
+        rays = self.lens.rays(camera)
+        return {
+            "shade": shade,
+            "response": response.clamp_min(0).masked_fill(dead, 0),
+            "dark": rate * param(lambda c: c.exposure_s),
+            "rays": rays,
+            "falloff": rays[..., 2] ** 4,  # brightness of an even scene towards the edge
+        }
 
     def _blend(self, size: int, nodes: int) -> Tensor:
         """Weights [size, nodes] for linear interpolation between evenly spaced nodes."""
         at = torch.linspace(0, nodes - 1, size, dtype=torch.float32, device=self.device)[:, None]
         return (1 - (at - torch.arange(nodes, device=self.device)).abs()).clamp_min(0)
 
-    @staticmethod
-    def _pick(maps: Tensor, camera: Tensor) -> Tensor:
-        return maps if len(maps) == 1 else maps[camera]
+    def map(self, name: str, camera: Tensor) -> Tensor:
+        """One pixel map for each of the given cameras, or a single one if all are alike."""
+        self._prepare(camera)
+        return self.maps[name] if self.shared[name] else self.maps[name][self._slot[camera]]
+
+    def absorb(self, index: np.ndarray, other: Renderer) -> None:
+        """Replace the cameras at ``index`` with those of ``other``."""
+        for name in ("height", "width", "top"):
+            if getattr(self, name) != getattr(other, name):
+                raise ValueError("cameras in a batch must share a resolution and bit depth")
+        if self.configs[0].band_nm != other.configs[0].band_nm:
+            raise ValueError("cameras in a batch must share band_nm")
+        if len(other.magnitude) > len(self.magnitude):  # it sees fainter stars
+            self.catalog, self.star_flux = other.catalog, other.star_flux
+            self.magnitude = other.magnitude
+        for i, c in zip(index, other.configs, strict=True):
+            self.configs[i] = c
+        most = max(self.ghosts.shape[1], other.ghosts.shape[1])
+        for r in (self, other):
+            empty = self.ghosts.new_tensor([0.0, 1.0, 0.0]).expand(r.n, most, 3).clone()
+            empty[:, : r.ghosts.shape[1]] = r.ghosts
+            r.ghosts = empty
+        splice(self.lens, index, other.lens)
+        self.lens.identical = all(c.lens_key == self.configs[0].lens_key for c in self.configs)
+        slot, owner, maps, shared = self._slot, self._owner, self.maps, self.shared
+        splice(self, index, other)
+        self._allocate_maps()
+        if self.shared == shared:
+            # Keep the maps of the cameras that stay.
+            at = torch.from_numpy(index).to(self.device)
+            gone = slot[at]
+            owner[gone[gone >= 0]] = -1
+            slot[at] = -1
+            self._slot, self._owner, self.maps = slot, owner, maps
 
     # ------------------------------------------------------------ light
 
@@ -185,13 +269,13 @@ class Renderer:
         Everything here is certain except false stars, which need a generator.
         """
         camera = scene.camera
-        even = self.sky[camera].float()[:, None, None] * self._pick(self.falloff, camera)
+        even = self.sky[camera].float()[:, None, None] * self.map("falloff", camera)
         focused = self._stars(scene, generator) + even
         self._add_bodies(scene, focused)
-        focused *= self._pick(self.shade, camera)
-        if (self.stray[:, 0] + self.stray[:, 2]).any() or self.has_ghosts:
+        focused *= self.map("shade", camera)
+        if (self.stray[:, 0] + self.stray[:, 2]).any() or self.ghosts.numel():
             focused += self._stray(scene)
-        return focused * self._pick(self.response, camera)
+        return focused * self.map("response", camera)
 
     def _stars(self, scene: Scene, generator) -> Tensor:
         total = torch.zeros(
@@ -341,7 +425,7 @@ class Renderer:
                     view = self._view(scene, now, (j + 0.5) / n)
                     camera = scene.camera[now]
                     scale = (self.white[camera] / n).float()[:, None, None]
-                    seen = layer(view).mul_(self._pick(self.falloff, camera)).mul_(scale)
+                    seen = layer(view).mul_(self.map("falloff", camera)).mul_(scale)
                     image.index_add_(0, now, seen)
 
     def _view(self, scene: Scene, frame: Tensor, s: Tensor) -> bodies.View:
@@ -351,7 +435,7 @@ class Renderer:
             return F.rotate(q, v).float()
 
         return bodies.View(
-            rays=self._pick(self.rays, camera),
+            rays=self.map("rays", camera),
             focal=self.lens.focal[camera].float(),
             to_earth=turn(-r),
             to_sun=turn(scene.sun[frame] - r),
@@ -392,7 +476,7 @@ class Renderer:
 
     def _add_ghosts(self, scene: Scene, sources, image: Tensor) -> None:
         """Even discs of light, each a reflection of a bright body in or near the field."""
-        if not self.has_ghosts:
+        if not self.ghosts.numel():
             return
         row = torch.arange(self.height, device=self.device)[:, None]
         column = torch.arange(self.width, device=self.device)
@@ -415,13 +499,26 @@ class Renderer:
 
     # ------------------------------------------------------------ detector
 
-    def expose(self, light: Tensor, camera: Tensor, generator: torch.Generator | None) -> Tensor:
-        """Turn expected photoelectrons into raw counts. Without a generator there is no noise."""
+    def expose(
+        self,
+        light: Tensor,
+        camera: Tensor,
+        generator: torch.Generator | None,
+        temperature: Tensor | None = None,
+    ) -> Tensor:
+        """Turn expected photoelectrons into raw counts. Without a generator there is no noise.
+
+        ``temperature`` [B] replaces the configured one, which only affects dark current.
+        """
 
         def each(x: Tensor) -> Tensor:
             return x[camera][:, None, None]
 
-        charge = light + self._pick(self.dark, camera)
+        dark = self.map("dark", camera)
+        if temperature is not None:
+            warmer = (temperature - self.base_temperature[camera]) / self.dark_doubling[camera]
+            dark = dark * torch.exp2(warmer).float()[:, None, None]
+        charge = light + dark
         if generator is not None:
             charge = self._shot_noise(charge, camera, generator)
             if self.hits.any():
@@ -474,10 +571,21 @@ class Renderer:
         fixed.index_add_(0, index[inside], (charge[inside].clamp(max=BRIGHTEST) * FIXED).int())
         return (fixed.float() / FIXED).view(len(camera), self.height, self.width)
 
-    def render(self, scene: Scene, generator: torch.Generator | None = None) -> Tensor:
+    def render(
+        self,
+        scene: Scene,
+        generator: torch.Generator | None = None,
+        passed: Tensor | None = None,  # [B], fraction of the light that a worn camera still sees
+        temperature: Tensor | None = None,  # [B], degC
+    ) -> Tensor:
         """Raw frames [B, H, W], uint16."""
-        parts = []
+        parts = [torch.empty(0, self.height, self.width, dtype=torch.uint16, device=self.device)]
         for i in range(0, len(scene), self.batch):
-            part = scene[slice(i, i + self.batch)]
-            parts.append(self.expose(self.light(part, generator), part.camera, generator))
+            at = slice(i, i + self.batch)
+            part = scene[at]
+            light = self.light(part, generator)
+            if passed is not None:
+                light *= passed[at, None, None].float()
+            warm = None if temperature is None else temperature[at]
+            parts.append(self.expose(light, part.camera, generator, warm))
         return torch.cat(parts)

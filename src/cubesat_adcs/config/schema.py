@@ -6,22 +6,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from cubesat_adcs.config.base import VARIES, Fraction, Model, NonNegative, Positive, Vec3
+from cubesat_adcs.config.faults import Fault, expand_targets
 
 EARTH_RADIUS_KM = 6378.1366
 MIN_ALTITUDE_KM, MAX_ALTITUDE_KM = 150.0, 2000.0
 # WMM2025, the bundled field model, is only valid in this window.
 FIELD_MODEL_START = datetime(2025, 1, 1, tzinfo=UTC)
 FIELD_MODEL_END = datetime(2030, 1, 1, tzinfo=UTC)
-
-Vec3 = Annotated[list[float], Field(min_length=3, max_length=3)]
-Fraction = Annotated[float, Field(ge=0, le=1)]
-NonNegative = Annotated[float, Field(ge=0)]
-Positive = Annotated[float, Field(gt=0)]
-
-
-class Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 def unit(v) -> np.ndarray:
@@ -118,11 +112,11 @@ class InitialAttitude(Model):
 
 
 class Atmosphere(Model):
-    """NRLMSISE-00 with constant solar and geomagnetic activity."""
+    """NRLMSISE-00 driven by solar and geomagnetic activity."""
 
-    f107: Positive = 150.0
+    f107: Annotated[Positive, VARIES] = 150.0
     f107_average: Positive = 150.0
-    ap: NonNegative = 15.0
+    ap: Annotated[NonNegative, VARIES] = 15.0
     density_scale: NonNegative = 1.0
 
 
@@ -134,6 +128,9 @@ class Environment(Model):
     solar_pressure: bool = True
     gravity_gradient: bool = True
     residual_dipole: bool = True
+    # How far the true field is from the published model, rms at the Earth's surface. Flight
+    # software only knows the published one. The model's own stated uncertainty is about 130 nT.
+    magnetic_error_nt: NonNegative = 0.0
     atmosphere: Atmosphere = Atmosphere()
 
 
@@ -181,7 +178,7 @@ class SensorBase(Model):
     rate_hz: Positive
     latency_s: NonNegative = 0.0
     dropout_probability: Fraction = 0.0  # chance that any one sample never arrives
-    temperature_c: float = 20.0
+    temperature_c: Annotated[float, VARIES] = 20.0
     power_w: NonNegative = 0.0
     mounting: Mounting = Mounting()
 
@@ -560,12 +557,14 @@ class Spacecraft(Model):
     size_m: Vec3
     center_of_mass_m: Vec3 = [0.0, 0.0, 0.0]
     inertia_kg_m2: list[Vec3] | Vec3 | None = None  # about the centre of mass; None: uniform box
+    inertia_scale: Vec3 = [1.0, 1.0, 1.0]  # multiplies the moments, to model an uncertain estimate
     drag_coefficient: NonNegative = 2.2
     specular: Fraction = 0.2
     diffuse: Fraction = 0.3
     extra_facets: list[Facet] = []  # panels beyond the box itself
-    residual_dipole_a_m2: Vec3 = [0.0, 0.0, 0.0]
+    residual_dipole_a_m2: Annotated[Vec3, VARIES] = [0.0, 0.0, 0.0]
     sensors: dict[str, Sensor] = {}
+    groups: dict[str, list[str]] = {}  # names for sets of sensors or actuators, used by faults
     actuators: Actuators = Actuators()
 
     @model_validator(mode="after")
@@ -585,9 +584,14 @@ class Spacecraft(Model):
     def inertia(self) -> np.ndarray:
         if self.inertia_kg_m2 is None:
             x, y, z = np.square(self.size_m)
-            return np.diag([y + z, x + z, x + y]) * self.mass_kg / 12
-        i = np.asarray(self.inertia_kg_m2, float)
-        return np.diag(i) if i.ndim == 1 else i
+            i = np.array([y + z, x + z, x + y]) * self.mass_kg / 12
+        else:
+            i = np.asarray(self.inertia_kg_m2, float)
+        i = np.diag(i) if i.ndim == 1 else i
+        if min(self.inertia_scale) <= 0:
+            raise ValueError("inertia_scale must be positive")
+        root = np.sqrt(self.inertia_scale)
+        return i * np.outer(root, root)
 
     def facets(self) -> list[Facet]:
         out = []
@@ -601,6 +605,25 @@ class Spacecraft(Model):
         return out + self.extra_facets
 
 
+class Change(Model):
+    """A new value from ``time_s`` on, for a field marked with ``VARIES``."""
+
+    time_s: Positive
+    path: str
+    value: float | Vec3
+
+
+def find(root: BaseModel, path: str):
+    """The model that holds the last part of a dotted path, and that part's name."""
+    *parents, last = path.split(".")
+    node = root
+    for key in parents:
+        node = node.get(key) if isinstance(node, dict) else getattr(node, key, None)
+    if not isinstance(node, BaseModel) or last not in type(node).model_fields:
+        raise ValueError(f"'{path}' is not in the scenario")
+    return node, last
+
+
 class Scenario(Model):
     name: str = "scenario"
     seed: int = 0
@@ -611,6 +634,8 @@ class Scenario(Model):
     attitude: InitialAttitude = InitialAttitude()
     environment: Environment = Environment()
     spacecraft: Spacecraft
+    faults: list[Fault] = []
+    changes: list[Change] = []
 
     @field_validator("epoch")
     @classmethod
@@ -625,4 +650,12 @@ class Scenario(Model):
         for name, s in self.spacecraft.sensors.items():
             if s.rate_hz > self.timing.dynamics_hz * (1 + 1e-9):
                 raise ValueError(f"sensor '{name}' samples faster than the dynamics rate")
+        for fault in self.faults:
+            expand_targets(fault, self.spacecraft)
+        for change in self.changes:
+            node, last = find(self, change.path)
+            extra = type(node).model_fields[last].json_schema_extra
+            if not extra or "varies_within_episode" not in extra:
+                raise ValueError(f"'{change.path}' does not change during an episode")
+            type(node).model_validate(node.model_dump() | {last: change.value})
         return self

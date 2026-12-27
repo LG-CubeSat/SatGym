@@ -1,0 +1,32 @@
+# Orbit, date, attitude, mass properties and disturbances drawn anew for every episode.
+epoch: {dist: time, low: 2025-06-01T00:00:00Z, high: 2028-12-31T00:00:00Z}
+duration_s: 600
+orbit:
+  type: keplerian
+  altitude_km: {dist: uniform, low: 400, high: 650}
+  eccentricity: {dist: uniform, low: 0.0, high: 0.005}
+  inclination_deg: {dist: uniform, low: 40, high: 98}
+  raan_deg: {dist: uniform, low: 0, high: 360}
+  arg_perigee_deg: {dist: uniform, low: 0, high: 360}
+  true_anomaly_deg: {dist: uniform, low: 0, high: 360}
+attitude:
+  q_BN: {dist: attitude}
+environment:
+  magnetic_error_nt: 130
+  atmosphere:
+    f107: {dist: uniform, low: 80, high: 220}
+    f107_average: {dist: uniform, low: 80, high: 220}
+    ap: {dist: loguniform, low: 4, high: 60}
+    density_scale: {dist: loguniform, low: 0.7, high: 1.4}
+spacecraft:
+  inertia_scale: {dist: uniform, low: 0.93, high: 1.07, size: 3}
+  center_of_mass_m: {dist: normal, std: 0.005, size: 3, low: -0.02, high: 0.02}
+  drag_coefficient: {dist: uniform, low: 2.0, high: 2.6}
+  residual_dipole_a_m2: {dist: normal, std: 0.005, size: 3}
+within_episode:
+  - path: spacecraft.sensors.gyro.temperature_c
+    every_s: 120
+    value: {dist: uniform, low: -10, high: 40}
+  - path: environment.atmosphere.ap
+    every_s: 300
+    value: {dist: loguniform, low: 4, high: 60}

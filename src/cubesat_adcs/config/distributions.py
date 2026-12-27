@@ -13,6 +13,14 @@ Values that must vary together go in a top-level ``correlated`` list::
         std: [0.2, 0.1]
         corr: [[1.0, 0.5], [0.5, 1.0]]     # or give ``cov`` instead of std and corr
 
+A ``choice`` may pick whole mappings, which can hold further random values. Two lists are special:
+
+- Each entry of ``faults`` may have a ``probability``. The fault is left out if it does not occur.
+- ``within_episode`` changes a value during the episode. It needs a field marked as varying::
+
+    within_episode:
+      - {path: spacecraft.sensors.gyro.temperature_c, every_s: 60, value: {dist: uniform, ...}}
+
 Each value draws from its own stream, keyed by the seed and its path. Adding or removing one
 random value therefore leaves all the others unchanged.
 """
@@ -60,8 +68,10 @@ def _draw(spec: dict, rng: np.random.Generator, path: str) -> Any:
             else:
                 raise DistributionError(f"{path}: limits exclude almost all of the distribution")
         elif kind == "choice":
-            values = spec.pop("values")
-            return values[int(rng.choice(len(values), p=spec.pop("weights", None)))]
+            values, weights = spec.pop("values"), spec.pop("weights", None)
+            if spec:
+                raise DistributionError(f"{path}: 'choice' does not take {sorted(spec)}")
+            return values[int(rng.choice(len(values), p=weights))]
         elif kind == "attitude":  # uniform over all rotations, scalar first
             q = rng.normal(size=4)
             out = q / np.linalg.norm(q) * (1 if q[0] >= 0 else -1)
@@ -102,14 +112,19 @@ def resolve(tree: dict, seed: int) -> dict:
     def walk(node: Any, path: str) -> Any:
         if isinstance(node, dict):
             if "dist" in node:
-                return _draw(node, _rng(seed, path), path)
+                value = _draw(node, _rng(seed, path), path)
+                return walk(value, f"{path}.chosen") if node["dist"] == "choice" else value
             return {k: walk(v, f"{path}.{k}" if path else str(k)) for k, v in node.items()}
         if isinstance(node, list):
             return [walk(v, f"{path}.{i}") for i, v in enumerate(node)]
         return node
 
-    groups = tree.get("correlated") or []
-    out = walk({k: v for k, v in tree.items() if k != "correlated"}, "")
+    groups, varying = tree.get("correlated") or [], tree.get("within_episode") or []
+    tree = {k: v for k, v in tree.items() if k not in ("correlated", "within_episode")}
+    faults = tree.get("faults") or []
+    if faults:  # a fault may itself be a random choice, so take its probability out first
+        tree["faults"] = [{k: v for k, v in f.items() if k != "probability"} for f in faults]
+    out = walk(tree, "")
     for g in groups:
         paths, mean = g["paths"], np.asarray(g["mean"], float)
         if "cov" in g:
@@ -124,4 +139,23 @@ def resolve(tree: dict, seed: int) -> dict:
         draw = _rng(seed, "|".join(paths)).multivariate_normal(mean, cov, method="eigh")
         for path, value in zip(paths, draw, strict=True):
             _set(out, path, float(value))
+    if faults:
+        chance = [
+            walk(f.get("probability", 1.0), f"faults.{i}.chance") for i, f in enumerate(faults)
+        ]
+        happens = [_rng(seed, f"faults.{i}.happens").random() < p for i, p in enumerate(chance)]
+        out["faults"] = [f for f, yes in zip(out["faults"], happens, strict=True) if yes]
+    for i, entry in enumerate(varying):
+        unknown = set(entry) ^ {"path", "every_s", "value"}
+        if unknown:
+            raise DistributionError("within_episode entries need path, every_s and value only")
+        times = np.arange(1, 1 + int(out.get("duration_s", 60.0) / entry["every_s"]))
+        out.setdefault("changes", []).extend(
+            {
+                "time_s": float(k * entry["every_s"]),
+                "path": entry["path"],
+                "value": walk(entry["value"], f"within_episode.{i}.{k}"),
+            }
+            for k in times
+        )
     return out

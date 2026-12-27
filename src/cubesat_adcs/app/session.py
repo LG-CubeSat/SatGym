@@ -133,7 +133,7 @@ class Session:
         self.publish(self.state())
 
     def _now(self) -> float:
-        return self.sim.observation.time if self.sim else 0.0
+        return float(self.sim.observation.time[0]) if self.sim else 0.0
 
     def _handle(self, c: dict) -> None:
         kind = c.get("cmd")
@@ -301,9 +301,10 @@ class Session:
         ticks = torch.arange(end - sensor.history, end + 1)
         if self.sim.sensors.tick - int(ticks[0]) >= len(self.rows):
             return []
-        rows = self.rows[ticks % len(self.rows)][None, :, None]
+        rows = self.rows[ticks % len(self.rows)][None]
         renderer = sensor.renderer
-        scene = sensor.scene(Truth(rows, self.sim.pool.layout))
+        camera = torch.zeros(1, dtype=torch.long)
+        scene = sensor.scene(Truth(rows, self.sim.pool.layout), camera)
         frame, star, u = renderer.visible_stars(scene)
         bright = renderer.magnitude[star] <= faintest
         frame, star, u = frame[bright], star[bright], u[bright]

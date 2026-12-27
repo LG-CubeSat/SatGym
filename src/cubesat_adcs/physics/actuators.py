@@ -25,9 +25,12 @@ class TorquerDriver:
             return np.sign(u) * c.max_dipole
         return np.clip(u, -c.max_dipole, c.max_dipole)
 
-    def step(self, command: np.ndarray, times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def step(
+        self, command: np.ndarray, times: np.ndarray, health: np.ndarray | float = 1.0
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Dipoles at ``times`` (s after the command), and their mean over the whole step."""
-        target, start, tau = self.target(command), self.dipole, self.cfg.time_constant_s
+        target, start = self.target(command) * health, self.dipole
+        tau = self.cfg.time_constant_s
         if tau == 0:
             history = np.broadcast_to(target, (len(times), len(target))).copy()
             mean = target

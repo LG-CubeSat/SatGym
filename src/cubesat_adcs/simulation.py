@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Self
 
@@ -11,6 +11,7 @@ import torch
 from PIL import Image
 from torch import Tensor
 
+from cubesat_adcs.config.faults import Fault
 from cubesat_adcs.config.schema import Scenario
 from cubesat_adcs.physics.pool import SimPool
 from cubesat_adcs.sensors.bank import Observation, Reading, SensorBank
@@ -32,7 +33,7 @@ class ObservationLog:
         self.readings: dict[str, list] = {}
 
     def __call__(self, obs: Observation) -> Tensor | None:
-        self.times.append(obs.time)
+        self.times.append(obs.time.cpu().numpy())
         for name, r in obs.items():
             image, kept = r.value.ndim > 2, self.readings.setdefault(name, [])
             if image and self.frames:
@@ -52,7 +53,7 @@ class ObservationLog:
             image.save(folder / f"{round(float(r.timestamp[i]) * 1e3):09d}.png")
 
     def save(self, path: str | Path) -> None:
-        """Arrays ``time`` [steps] and, per sensor, ``name.value`` [steps, spacecraft, dim],
+        """Arrays ``time`` [steps, spacecraft] and, per sensor, ``name.value`` [steps, spacecraft, dim],
         ``name.timestamp`` and ``name.valid`` [steps, spacecraft]. Cameras have no values."""
         arrays = {"time": np.array(self.times)}
         for name, rows in self.readings.items():
@@ -75,15 +76,22 @@ class Simulation:
         workers: int | None = None,
         device="cpu",
         viz_file: str | None = None,
+        draw: bool = True,  # False leaves camera images empty
     ):
-        self.scenarios, self.device = list(scenarios), device
-        self.pool = SimPool(self.scenarios, workers, viz_file)
-        timing = self.scenarios[0].timing
+        self.device = device
+        self.pool = SimPool(scenarios, workers, viz_file)
+        timing = scenarios[0].timing
         self.ticks = round(timing.dynamics_hz / timing.control_hz)
         self.dt = 1 / timing.control_hz
-        self.sensors = SensorBank(self.scenarios, device)
+        self.sensors = SensorBank(scenarios, device, draw)
+        self._stuck: np.ndarray | None = None  # commands that frozen actuators repeat
         self.truth = Truth.from_numpy(self.pool.initial, self.pool.layout, device)
         self.observation = self.sensors.step(self.truth)
+
+    @property
+    def scenarios(self) -> list[Scenario]:
+        """What each spacecraft is flying now, including faults injected on the way."""
+        return self.sensors.scenarios
 
     @property
     def command_width(self) -> int:
@@ -92,10 +100,54 @@ class Simulation:
     def step(self, command: Tensor | np.ndarray | None = None) -> Observation:
         if isinstance(command, Tensor):
             command = command.detach().cpu().numpy()
-        rows = self.pool.step(command, self.ticks)
+        command, health = self._break_actuators(command)
+        rows = self.pool.step(command, self.ticks, health)
         self.truth = Truth.from_numpy(rows, self.pool.layout, self.device)
-        self.observation = self.sensors.step(self.truth)
+        self.observation = self.sensors.step(self.truth, rows)
         return self.observation
+
+    def _break_actuators(self, command):
+        """Apply actuator faults to a command."""
+        state = self.sensors.faults.actuators()
+        if state is None:
+            self._stuck = None
+            return command, None
+        health, stuck = state
+        command = np.zeros(health.shape) if command is None else np.asarray(command, float)
+        if self._stuck is not None:
+            command = np.where(stuck & np.isfinite(self._stuck), self._stuck, command)
+        self._stuck = np.where(stuck, command, np.nan)
+        return command, health
+
+    def reset(self, scenarios: Mapping[int, Scenario]) -> Observation:
+        """Restart some spacecraft with new scenarios while the others carry on."""
+        rows = self.pool.reset(scenarios)
+        self.observation = self.sensors.reset(
+            scenarios, Truth.from_numpy(rows, self.pool.layout, self.device)
+        )
+        if self._stuck is not None:
+            self._stuck[list(scenarios)] = np.nan
+        last = self.truth.data.clone()
+        last[-1, list(scenarios)] = torch.as_tensor(rows, dtype=last.dtype, device=last.device)
+        self.truth = Truth(last, self.pool.layout)
+        return self.observation
+
+    def inject(self, fault: Fault, craft: int = 0) -> None:
+        """Add a fault to a running spacecraft. It starts now unless ``start_s`` is later."""
+        now = float(self.sensors.time[craft])
+        self.sensors.faults.inject(craft, fault, now + self.sensors.dt)
+        self.sensors.scenarios[craft] = self.sensors.faults.scenarios[craft]
+
+    def clear_faults(self, craft: int = 0) -> None:
+        """End all faults of one spacecraft."""
+        now = float(self.sensors.time[craft])
+        self.sensors.faults.clear(craft, now + self.sensors.dt)
+        self.sensors.scenarios[craft] = self.sensors.faults.scenarios[craft]
+
+    @property
+    def fault_log(self) -> list[dict]:
+        """Every fault that has started, when, and when it ended. Ground truth."""
+        return self.sensors.faults.events
 
     def run(
         self,

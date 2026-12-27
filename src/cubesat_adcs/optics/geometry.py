@@ -22,6 +22,7 @@ class Lens:
         if len(sizes) > 1:
             raise ValueError("cameras in a batch must share a resolution")
         self.width, self.height = sizes.pop()
+        self.n = len(configs)
 
         def stack(values) -> Tensor:
             return torch.tensor(values, dtype=torch.float64, device=device)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 
@@ -32,6 +33,25 @@ def reference_radius(position: np.ndarray, pole: np.ndarray) -> float:
     s, c = math.sin(lat), math.cos(lat)
     height = rho * c + z * s - _ELLIPSOID_A * math.sqrt(1 - _ELLIPSOID_E2 * s * s)
     return r - height
+
+
+def perturbed_field(model: Path, error_nt: float, rng: np.random.Generator) -> str:
+    """The WMM coefficient file with random errors added, ``error_nt`` rms at the surface.
+
+    Changing coefficients keeps the field physical, which adding noise to it would not. The error
+    is spread evenly over degrees 1 to 6, using the Lowes spectrum (n + 1)(g^2 + h^2).
+    """
+    out = []
+    for line in model.read_text().splitlines():
+        part = line.split()
+        if len(part) == 6 and int(part[0]) <= 6:
+            n, m = int(part[0]), int(part[1])
+            sigma = error_nt / math.sqrt(6 * (n + 1) * (2 * n + 1))
+            g, h = float(part[2]) + sigma * rng.normal(), float(part[3])
+            h += sigma * rng.normal() if m else 0.0
+            line = f"{n:3d}{m:3d} {g:12.4f} {h:12.4f} {part[4]:>10} {part[5]:>10}"
+        out.append(line)
+    return "\n".join(out) + "\n"
 
 
 def spice_time(t: datetime) -> str:
@@ -120,6 +140,8 @@ class SpacecraftSim:
         self._env_ticks = round(scenario.timing.dynamics_hz / scenario.timing.environment_hz)
         self._radius_ticks = max(1, round(scenario.timing.dynamics_hz))  # once a second
         self.tick = 0
+        self._changes = sorted(scenario.changes, key=lambda c: c.time_s)
+        self._scratch: Path | None = None
         self._sensor_power = sum(s.power_w for s in craft.sensors.values())
 
         sim = self._sim = SimulationBaseClass.SimBaseClass()
@@ -154,6 +176,8 @@ class SpacecraftSim:
         sim.InitializeSimulation()
         sim.ConfigureStopTime(0)
         sim.ExecuteSimulation()
+        if self._scratch:
+            self._scratch.unlink()
         self.initial = self._collect(
             1, np.zeros((1, self.layout.n_torquers)), np.zeros(self.layout.n_thrusters)
         )
@@ -211,16 +235,22 @@ class SpacecraftSim:
         )
 
         field = self._field = magneticFieldWMM.MagneticFieldWMM()
-        field.configureWMMFile(str(get_path(DataFile.MagneticFieldData.WMM)))
+        coefficients = Path(get_path(DataFile.MagneticFieldData.WMM))
+        if env.magnetic_error_nt:
+            rng = np.random.default_rng([self.scenario.seed, 0x3A6])
+            with NamedTemporaryFile("w", suffix=".COF", delete=False) as f:
+                f.write(perturbed_field(coefficients, env.magnetic_error_nt, rng))
+            coefficients = self._scratch = Path(f.name)  # deleted once Basilisk has read it
+        field.configureWMMFile(str(coefficients))
         shadow = self._shadow = eclipse.Eclipse()
         shadow.sunInMsg.subscribeTo(self._sun_msg)
         shadow.addPlanetToModel(self._earth_msg)
         air = self._air = msisAtmosphere.MsisAtmosphere()
-        activity = [env.atmosphere.ap] * 21 + [env.atmosphere.f107_average, env.atmosphere.f107]
-        for i, value in enumerate(activity):
-            msg = self._msg.SwDataMsg().write(self._msg.SwDataMsgPayload(dataValue=value))
+        self._air_now = env.atmosphere
+        self._activity = [self._msg.SwDataMsg() for _ in range(23)]
+        self._write_activity(env.atmosphere)
+        for i, msg in enumerate(self._activity):
             air.swDataInMsgs[i].subscribeTo(msg)
-            self._keep.append(msg)
         wind = zeroWindModel.ZeroWindModel()
         for m in (field, air):
             m.epochInMsg.subscribeTo(epoch_msg)
@@ -275,7 +305,8 @@ class SpacecraftSim:
         # One effector carries the net dipole: residual plus all coils, already in body axes.
         self._residual = np.array(craft.residual_dipole_a_m2) * float(env.residual_dipole)
         self._torquers = TorquerDriver(act.magnetorquers) if act.magnetorquers else None
-        if self._torquers or self._residual.any():
+        varies = any(c.path == "spacecraft.residual_dipole_a_m2" for c in self._changes)
+        if self._torquers or self._residual.any() or varies:
             bars = msg.MTBArrayConfigMsgPayload()
             bars.numMTB = 3
             bars.GtMatrix_B = np.eye(3).ravel().tolist()
@@ -366,7 +397,31 @@ class SpacecraftSim:
         p.mtbDipoleCmds = (coils_B + self._residual).tolist()
         self._dipole_msg.write(p, self.tick * self._dt_ns)
 
-    def step(self, command: np.ndarray | None = None, ticks: int = 1) -> np.ndarray:
+    def _write_activity(self, air) -> None:
+        for i, value in enumerate([air.ap] * 21 + [air.f107_average, air.f107]):
+            payload = self._msg.SwDataMsgPayload(dataValue=value)
+            self._activity[i].write(payload, self.tick * self._dt_ns)
+
+    def _apply_changes(self) -> None:
+        """Values that change during the episode, once their time has come."""
+        env = self.scenario.environment
+        while self._changes and self._changes[0].time_s <= self.tick * self.dt + 1e-9:
+            c = self._changes.pop(0)
+            if c.path == "spacecraft.residual_dipole_a_m2":
+                self._residual = np.array(c.value) * float(env.residual_dipole)
+            elif c.path.startswith("environment.atmosphere."):
+                self._air_now = self._air_now.model_copy(update={c.path.split(".")[-1]: c.value})
+                self._write_activity(self._air_now)
+            # Anything else, such as a sensor temperature, is not part of the physics.
+
+    def step(
+        self,
+        command: np.ndarray | None = None,
+        ticks: int = 1,
+        health: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """Hold a command for ``ticks``. ``health`` is the fraction of its output that each
+        actuator still delivers."""
         n_m, n_w, _ = counts = (
             self.layout.n_torquers,
             self.layout.n_wheels,
@@ -375,21 +430,27 @@ class SpacecraftSim:
         command = np.zeros(sum(counts)) if command is None else np.asarray(command, float)
         if command.shape != (sum(counts),) or not np.isfinite(command).all():
             raise ValueError(f"expected {sum(counts)} finite command values")
+        health = np.ones(sum(counts)) if health is None else health
         now = self.tick * self._dt_ns
+        self._apply_changes()
 
         dipoles = np.zeros((ticks, 0))
         if self._torquers:
             times = self.dt * np.arange(1, ticks + 1)
-            dipoles, mean = self._torquers.step(command[:n_m], times)
+            dipoles, mean = self._torquers.step(command[:n_m], times, health[:n_m])
             self._write_dipole(self._torquers.body_dipole(mean))
+        elif self._residual.any():
+            self._write_dipole(np.zeros(3))
         if self._wheels:
             p = self._msg.ArrayMotorTorqueMsgPayload()
-            p.motorTorque = (command[n_m : n_m + n_w] * self._wheel_gains).tolist()
+            p.motorTorque = ((command * health)[n_m : n_m + n_w] * self._wheel_gains).tolist()
             self._wheel_msg.write(p, now)
         open_times = np.zeros(0)
         if self._thrusters:
             t = self._thrusters
-            open_times = valve_times(command[n_m + n_w :], t.min_on_time_s, ticks * self.dt)
+            open_times = valve_times(
+                (command * health)[n_m + n_w :], t.min_on_time_s, ticks * self.dt
+            )
             p = self._msg.THRArrayOnTimeCmdMsgPayload()
             p.OnTimeRequest = open_times.tolist()
             # Thrusters only act on a message whose timestamp changed. The startup message is

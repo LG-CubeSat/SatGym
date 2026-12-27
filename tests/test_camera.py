@@ -53,8 +53,8 @@ def scene_at(scenarios, seconds=0.3, device="cpu"):
     """The camera and the exposure that ends at ``seconds``."""
     truth = record(scenarios, seconds)
     camera = SensorBank(scenarios, device).sensors["s"]
-    rows = Truth(truth.data[-camera.history - 1 :][None].to(device), truth.layout)
-    return camera, camera.scene(rows)
+    rows = Truth(truth.data[-camera.history - 1 :].transpose(0, 1).to(device), truth.layout)
+    return camera, camera.scene(rows, torch.arange(len(scenarios), device=device))
 
 
 def test_lens_distortion_round_trip():
@@ -187,7 +187,7 @@ def test_each_detector_has_its_own_lasting_defects(make):
     hot_a, hot_b = (x > x.float().median() + 20 for x in (a, b))
     assert 20 < hot_a.sum() < 80 and 20 < hot_b.sum() < 80
     assert (hot_a & hot_b).sum() < 5
-    assert 40 < (camera.renderer.response[0] == 0).sum() < 95
+    assert 40 < (camera.renderer.maps["response"][0] == 0).sum() < 95
 
 
 def test_missing_and_false_stars(make):
@@ -371,3 +371,75 @@ def test_cuda_and_cpu_draw_the_same_moving_scene(make):
         camera, scene = scene_at(scenarios, device=device)
         frames.append(camera.renderer.render(scene).cpu().long())
     assert (frames[0] - frames[1]).abs().max() <= 1
+
+
+def test_restarting_one_spacecraft_swaps_only_its_camera(make):
+    """Noiseless, so each camera must draw what it draws alone."""
+
+    def one(seed, **camera):
+        camera = (
+            NO_NOISE | {"hot_pixel_fraction": 1e-3, "prnu": 0.02, "dark_current_e_s": 50} | camera
+        )
+        ghosts = [{"scale": -0.6, "radius_px": 9, "fraction": 1e-5}] * (seed % 3)
+        return crew(make, rate=(0.01, 0.02, 0), ghosts=ghosts, **camera)[0].model_copy(
+            update={"seed": seed}
+        )
+
+    def images(sim, i, steps):
+        out = {}
+        for _ in range(steps):
+            r = sim.step()["s"]
+            if r.valid[i]:
+                out[round(r.timestamp[i].item(), 6)] = r.value[i].clone()
+        return out
+
+    old, new = one(1), one(2, exposure_s=0.15, focal_length_mm=20, faintest_magnitude=8.8)
+    steps = 40
+    with Simulation([old], workers=0) as sim:
+        alone_old = images(sim, 0, 2 * steps)
+    with Simulation([new], workers=0) as sim:
+        alone_new = images(sim, 0, steps)
+    with Simulation([one(3), old, one(4)], workers=0) as sim:
+        both = images(sim, 1, steps)
+        sim.reset({2: new})
+        for _ in range(steps):
+            r = sim.step()["s"]
+            both[round(r.timestamp[1].item(), 6)] = r.value[1].clone()
+            if r.valid[2]:
+                stamp = round(r.timestamp[2].item(), 6)
+                assert torch.equal(r.value[2], alone_new[stamp]), stamp
+    assert both.keys() == alone_old.keys() and len(both) >= 3 and len(alone_new) >= 2
+    for stamp, image in both.items():
+        assert torch.equal(image, alone_old[stamp]), stamp
+
+
+def test_more_cameras_than_pixel_maps_fit(make, monkeypatch):
+    from cubesat_adcs.optics import renderer
+
+    monkeypatch.setattr(renderer, "MAPS", 4)
+    scenarios = crew(make, n=9, **NO_NOISE | {"prnu": 0.05})
+    camera = SensorBank(scenarios).sensors["s"]
+    tight = renderer.Renderer(camera.configs, camera.seeds, batch=4)
+    assert len(tight.maps.get("response", ())) == 0
+    for wanted in ([0, 1, 2, 3], [8, 3, 3, 1], [5, 6, 7, 4], [0, 8, 5, 2]):
+        at = torch.tensor(wanted)
+        assert torch.equal(tight.map("response", at), camera.renderer.map("response", at))
+        assert len(tight.maps["response"]) == 4
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_lost_and_frozen_frames(make, device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    fault = {"type": "frozen", "targets": ["s"], "start_s": 0.7}
+    scenarios = crew(make, 4, (0.05, 0, 0), {"faults": [fault]}, dropout_probability=0.4)
+    with Simulation(scenarios, workers=0, device=device) as sim:
+        stamps, final = [], []
+        for _ in range(150):
+            r = sim.step()["s"]
+            stamps.append(r.timestamp.clone())
+            final.append(r.value.clone())
+    assert len({tuple(s.tolist()) for s in stamps}) > 3  # they lose different frames
+    late = [k for k, s in enumerate(stamps) if (s > 0.7).all()]
+    assert late and stamps[late[0]].tolist() != stamps[-1].tolist()
+    assert torch.equal(final[late[0]], final[-1])  # new times, same old image
