@@ -111,7 +111,7 @@ def _axes(title: str, x: str, y: str):
     ax.set_title(title, loc="left", fontsize=11, color="#191919")
     ax.set_xlabel(x, color="#666666")
     ax.set_ylabel(y, color="#666666")
-    ax.tick_params(colors="#666666", length=0)
+    ax.tick_params(colors="#666666", length=0, which="both")
     ax.grid(color="#e6e6e6", linewidth=0.6)
     ax.set_axisbelow(True)
     for side in ("top", "right", "left"):
@@ -177,7 +177,7 @@ def nodal_regression(plots: Path | None = None) -> list[Check]:
         ax.plot(t / 3600, np.degrees(raan - raan[0]), color=BLUE, lw=2, label="Simulator")
         line = np.degrees(analytic) * t
         ax.plot(t / 3600, line, color=ORANGE, lw=1.5, ls=(0, (4, 3)), label="First-order theory")
-        ax.legend(frameon=False, labelcolor="#191919")
+        ax.legend(frameon=False, labelcolor="#191919", loc="upper right")
         fig.savefig(plots / "nodal_regression.png")
     error = 100 * abs(measured / analytic - 1)
     return [Check("J2 nodal regression rate", error, 1.0, "%", "first-order secular theory")]
@@ -434,7 +434,7 @@ def gyro_noise(plots: Path | None = None) -> list[Check]:
         )
         ax.loglog(tau, model, color=ORANGE, lw=2, label="Configured noise and bias walk")
         ax.loglog(tau, spread, "o", color=BLUE, ms=5, mec="white", label="Simulated gyro")
-        ax.legend(frameon=False, labelcolor="#191919")
+        ax.legend(frameon=False, labelcolor="#191919", loc="upper right")
         fig.savefig(plots / "gyro_allan.png")
     error = 100 * np.abs(np.array(spread) / model - 1).max()
     return [Check("Gyro Allan deviation, 0.01-200 s", error, 10, "%", "configured values")]
@@ -467,7 +467,7 @@ def detumble(plots: Path | None = None, craft: int = 8, seconds: float = 3000) -
         }
     ).override(unused)
     scenarios = [template.sample(i) for i in range(craft)]
-    with Simulation(scenarios, workers=4) as sim:
+    with Simulation(scenarios, workers=craft) as sim:
         log = sim.run(BDot(scenarios), log_hz=0.2)
     rate = np.degrees(np.linalg.norm(log.omega_B.numpy(), axis=-1))
     t = log.time[:, 0].numpy()
@@ -482,7 +482,7 @@ def detumble(plots: Path | None = None, craft: int = 8, seconds: float = 3000) -
             ax.plot(t / 60, rate[:, i], color=BLUE, lw=1.2, alpha=0.8, label=label)
         ax.plot(t[: len(free)] / 60, free, color=ORANGE, lw=2, label="No control")
         ax.set_ylim(0)
-        ax.legend(frameon=False, labelcolor="#191919")
+        ax.legend(frameon=False, labelcolor="#191919", loc="upper right", bbox_to_anchor=(1, 0.92))
         fig.savefig(plots / "lg_detumble.png")
     last = t > seconds - 300
     worst = rate[last].mean(0).max() / rate[0].min()

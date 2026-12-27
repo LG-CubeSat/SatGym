@@ -116,3 +116,7 @@ def simulate(
 
 def _spread(x) -> str:
     return f"{x[0]:.3g}" if len(x) == 1 else f"{x.min():.3g} to {x.max():.3g}"
+
+
+if __name__ == "__main__":
+    app()
