@@ -108,14 +108,19 @@ def datasets(window: float) -> list[dict]:
 
 def plot(rows: list[dict], out: Path) -> None:
     fig, ax = _axes("Training environment speed", "Spacecraft stepped together", "Control steps/s")
-    for (label, color), dy in zip({"LG, coils": BLUE, "3U, all sensors": ORANGE}.items(), (6, -14)):
+    # Names go beside the middle of each line: above the upper one and below the lower one.
+    for label, color, shift, side in (
+        ("LG, coils", BLUE, (8, -14), "left"),
+        ("3U, all sensors", ORANGE, (-8, 8), "right"),
+    ):
         mine = [r for r in rows if r["case"] == label]
         x = [r["size"] for r in mine]
-        ax.plot(x, [r["environment"]["median"] for r in mine], "-o", color=color, lw=2, ms=6)
+        y = [r["environment"]["median"] for r in mine]
+        ax.plot(x, y, "-o", color=color, lw=2, ms=6)
         ax.plot(x, [r["physics"]["median"] for r in mine], ":", color=color, lw=2)
-        end = mine[-1]["environment"]["median"]
+        k = len(x) // 2
         ax.annotate(
-            label, (x[-1], end), (-4, dy), textcoords="offset points", ha="right", color="#404040"
+            label, (x[k], y[k]), shift, textcoords="offset points", ha=side, color="#404040"
         )
     ax.axhline(TARGET, color="#8c8c8c", lw=1)
     ax.annotate(

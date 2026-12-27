@@ -87,7 +87,7 @@ magnetometer and Sun sensor are placeholders. They are listed under `provisional
 
 ## Simplifications
 
-- Solar and geomagnetic activity are constant within a run.
+- Solar and geomagnetic activity are constant within a run, unless the scenario changes them.
 - Eclipses use a spherical Earth without atmospheric refraction.
 - The Earth reflects 30% of sunlight everywhere, for the coarse Sun sensors.
 - Magnetometers feel the coils' dipole fields but not wheels or other electronics.
@@ -97,5 +97,5 @@ magnetometer and Sun sensor are placeholders. They are listed under `provisional
 ## Carried forward
 
 - **Rebuilding a spacecraft leaks about 13 kB inside Basilisk.** That is 1.3 GB after 100,000
-  episodes, so Phase 3 should restart workers now and then.
+  episodes, so worker processes restart after every 5,000 spacecraft.
 - `ppigrf`, `pymsis` and `astropy` are only needed for `validate` and the tests.

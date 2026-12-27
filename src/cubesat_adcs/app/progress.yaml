@@ -9,7 +9,7 @@
   status: done
   parts: [Star catalog, Image renderer, "Earth, Moon and Sun", "Glare, ghosts and obstructions", Detector noise and defects, Live view in this app]
 - name: Faults, datasets, parallel environments
-  status: active
+  status: done
   parts: [Fault injection, Domain randomization, Training datasets, Gymnasium environments]
 - name: Algorithms and benchmarks
   status: next

@@ -4,11 +4,11 @@ Written by `cubesat-adcs validate`. Every reference is independent of the simula
 
 | Check | Measured | Limit | Result | Reference |
 |---|---|---|---|---|
-| LG body rate left after 3000 s of B-dot, worst of 8 | 7.2 % | 20 % | pass | start 6.3 deg/s; 6.3 deg/s uncontrolled |
+| LG body rate left after 3000 s of B-dot, worst of 8 | 8.4 % | 20 % | pass | start 6.3 deg/s; 6.3 deg/s uncontrolled |
 | J2 nodal regression rate | 0.2 % | 1 % | pass | first-order secular theory |
 | Torque-free angular momentum drift, one orbit | 6.5e-14  | 1e-08  | pass | conservation law |
 | Torque-free rotational energy drift, one orbit | 8.5e-14  | 1e-08  | pass | conservation law |
-| Gyro Allan deviation, 0.01-200 s | 3.3 % | 10 % | pass | configured values |
+| Gyro Allan deviation, 0.01-200 s | 3.8 % | 10 % | pass | configured values |
 | Eclipse penumbra entry and exit | 0.13 s | 1 s | pass | conical shadow |
 | Eclipse umbra entry and exit | 0.15 s | 1 s | pass | conical shadow |
 | Sun direction, 40 dates in 2025-2029 | 2.1e-06 deg | 0.01 deg | pass | astropy |
@@ -29,7 +29,13 @@ Written by `cubesat-adcs validate`. Every reference is independent of the simula
 | Earth horizon, equator and pole | 0.006 px | 0.5 px | pass | tangent to an ellipse |
 | Sunlight in the camera's band | 2.7 % | 10 % | pass | solar constant |
 | CPU and GPU frames without noise | 1 counts | 1 counts | pass | each other |
-| Time per 512x512 frame on the GPU | 0.18 ms | 0.2 ms | pass | target 5,000 frames/s; got 5,539 |
+| Time per 512x512 frame on the GPU | 0.16 ms | 0.2 ms | pass | target 5,000 frames/s; got 6,075 |
+| Injected noise | 0.0013 % | 3 % | pass | configured size |
+| Injected offset at half severity | 0.37 % | 3 % | pass | configured size |
+| Drift half way through its ramp | 0.23 % | 3 % | pass | configured ramp |
+| Lost samples at 30% severity | 0.058 points | 3 points | pass | configured rate |
+| Same seed, episode differs by | 0  | 0  | pass | alone, and other processes |
+| Trajectories found in two splits | 0  | 0  | pass | contents of each split |
 
 ![gyro allan](gyro_allan.png)
 

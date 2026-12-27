@@ -1,9 +1,9 @@
 {
- "finished": "2026-12-27T21:14:16+00:00",
+ "finished": "2026-12-27T23:48:04+00:00",
  "checks": [
   {
    "name": "LG body rate left after 3000 s of B-dot, worst of 8",
-   "measured": 7.2361440697287005,
+   "measured": 8.409147131609071,
    "limit": 20,
    "unit": "%",
    "reference": "start 6.3 deg/s; 6.3 deg/s uncontrolled",
@@ -35,7 +35,7 @@
   },
   {
    "name": "Gyro Allan deviation, 0.01-200 s",
-   "measured": 3.276157207722874,
+   "measured": 3.7825172712681487,
    "limit": 10,
    "unit": "%",
    "reference": "configured values",
@@ -147,7 +147,7 @@
   },
   {
    "name": "Camera gain",
-   "measured": 0.04878150754139554,
+   "measured": 0.048781507535933244,
    "limit": 5,
    "unit": "%",
    "reference": "photon transfer curve",
@@ -155,7 +155,7 @@
   },
   {
    "name": "Camera read noise",
-   "measured": 0.09706925056813809,
+   "measured": 0.09706925059476124,
    "limit": 5,
    "unit": "%",
    "reference": "photon transfer curve",
@@ -203,10 +203,58 @@
   },
   {
    "name": "Time per 512x512 frame on the GPU",
-   "measured": 0.1805445312497156,
+   "measured": 0.16459619140718473,
    "limit": 0.2,
    "unit": "ms",
-   "reference": "target 5,000 frames/s; got 5,539",
+   "reference": "target 5,000 frames/s; got 6,075",
+   "passed": true
+  },
+  {
+   "name": "Injected noise",
+   "measured": 0.0013435179450294044,
+   "limit": 3,
+   "unit": "%",
+   "reference": "configured size",
+   "passed": true
+  },
+  {
+   "name": "Injected offset at half severity",
+   "measured": 0.37199188983056963,
+   "limit": 3,
+   "unit": "%",
+   "reference": "configured size",
+   "passed": true
+  },
+  {
+   "name": "Drift half way through its ramp",
+   "measured": 0.22755891529967487,
+   "limit": 3,
+   "unit": "%",
+   "reference": "configured ramp",
+   "passed": true
+  },
+  {
+   "name": "Lost samples at 30% severity",
+   "measured": 0.05840634125991451,
+   "limit": 3,
+   "unit": "points",
+   "reference": "configured rate",
+   "passed": true
+  },
+  {
+   "name": "Same seed, episode differs by",
+   "measured": 0.0,
+   "limit": 0,
+   "unit": "",
+   "reference": "alone, and other processes",
+   "passed": true
+  },
+  {
+   "name": "Trajectories found in two splits",
+   "measured": 0,
+   "limit": 0,
+   "unit": "",
+   "reference": "contents of each split",
    "passed": true
   }
  ]
