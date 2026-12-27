@@ -21,6 +21,7 @@ def prefetch() -> dict[str, Path]:
         eph.pck00010,
         eph.de_403_masses,
         grav.GGM03S,
+        grav.GGM03S_J2_only,
         DataFile.MagneticFieldData.WMM,
     )
     return {f.name: Path(get_path(f)) for f in files}

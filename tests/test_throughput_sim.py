@@ -5,12 +5,6 @@ import pytest
 
 from cubesat_adcs.evaluation.throughput import Sim, spice_isolation
 from cubesat_adcs.physics.bsk_compat import illumination
-from cubesat_adcs.physics.support_data import prefetch
-
-
-@pytest.fixture(scope="module", autouse=True)
-def support_data():
-    return prefetch()
 
 
 @pytest.fixture(scope="module")

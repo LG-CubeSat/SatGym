@@ -1,0 +1,433 @@
+"""One spacecraft in Basilisk, built from a resolved scenario. No torch here."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import numpy as np
+
+from cubesat_adcs.config.schema import CartesianOrbit, KeplerianOrbit, Scenario, TleOrbit
+from cubesat_adcs.physics.actuators import TorquerDriver, valve_times
+from cubesat_adcs.physics.layout import TruthLayout
+
+_UNLIMITED = 1e9
+
+
+def spice_time(t: datetime) -> str:
+    return t.strftime("%Y %B %d %H:%M:%S.%f (UTC)").upper()
+
+
+def layout_for(scenario: Scenario) -> TruthLayout:
+    return TruthLayout(*scenario.spacecraft.actuators.counts())
+
+
+def initial_state(scenario: Scenario, mu: float) -> tuple[np.ndarray, np.ndarray]:
+    """Centre-of-mass position (m) and velocity (m/s) in J2000 at the scenario epoch."""
+    from Basilisk.utilities import orbitalMotion
+
+    orbit = scenario.orbit
+    if isinstance(orbit, CartesianOrbit):
+        return np.array(orbit.position_m), np.array(orbit.velocity_m_s)
+    if isinstance(orbit, KeplerianOrbit):
+        oe = orbitalMotion.ClassicElements()
+        oe.a = orbitalMotion.REQ_EARTH * 1e3 + orbit.altitude_km * 1e3
+        oe.e = orbit.eccentricity
+        oe.i, oe.Omega = np.radians(orbit.inclination_deg), np.radians(orbit.raan_deg)
+        oe.omega, oe.f = np.radians(orbit.arg_perigee_deg), np.radians(orbit.true_anomaly_deg)
+        r, v = orbitalMotion.elem2rv(mu, oe)
+        return np.array(r), np.array(v)
+    assert isinstance(orbit, TleOrbit)
+    from Basilisk.utilities.tleHandling import _teme2j2000
+    from sgp4.api import Satrec, jday
+
+    t = scenario.epoch
+    sat = Satrec.twoline2rv(orbit.line1, orbit.line2)
+    jd, fr = jday(t.year, t.month, t.day, t.hour, t.minute, t.second + t.microsecond * 1e-6)
+    code, r, v = sat.sgp4(jd, fr)
+    if code:
+        raise ValueError(f"SGP4 could not propagate this TLE to {t} (error {code})")
+    age = abs(jd + fr - sat.jdsatepoch - sat.jdsatepochF)
+    if age > 30:
+        raise ValueError(f"the TLE is {age:.0f} days from the scenario epoch; the limit is 30")
+    r, v = _teme2j2000(np.array(r) * 1e3, np.array(v) * 1e3, t.replace(tzinfo=None))
+    return np.asarray(r).ravel(), np.asarray(v).ravel()
+
+
+def mrp_to_quat(s: np.ndarray) -> np.ndarray:
+    n = np.square(s).sum(-1, keepdims=True)
+    q = np.concatenate([1 - n, 2 * s], -1) / (1 + n)
+    return np.where(q[..., :1] < 0, -q, q)
+
+
+def quat_to_mrp(q: np.ndarray) -> np.ndarray:
+    q = np.asarray(q, float) * (1 if q[0] >= 0 else -1)
+    return q[1:] / (1 + q[0])
+
+
+def cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Row-wise cross product. np.cross is several times slower on short arrays."""
+    out = np.empty(np.broadcast_shapes(a.shape, b.shape))
+    out[..., 0] = a[..., 1] * b[..., 2] - a[..., 2] * b[..., 1]
+    out[..., 1] = a[..., 2] * b[..., 0] - a[..., 0] * b[..., 2]
+    out[..., 2] = a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+    return out
+
+
+def rotate(q: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Body components of inertial vectors, row by row."""
+    q0, qv = q[:, :1], q[:, 1:]
+    t = 2 * cross(v, qv)
+    return v + q0 * t + cross(t, qv)
+
+
+class SpacecraftSim:
+    """Advance one spacecraft and return a truth row for every dynamics step.
+
+    ``initial`` is the row at t = 0. Each call to :meth:`step` holds one command for ``ticks``
+    dynamics steps and returns their rows, so the last row is the current state.
+    """
+
+    def __init__(self, scenario: Scenario, viz_file: str | None = None):
+        from Basilisk.architecture import messaging
+        from Basilisk.simulation import spacecraft
+        from Basilisk.utilities import SimulationBaseClass, macros, simHelpers
+
+        self.scenario, self.layout = scenario, layout_for(scenario)
+        self._msg, craft = messaging, scenario.spacecraft
+        self.dt = 1 / scenario.timing.dynamics_hz
+        self._dt_ns = round(1e9 / scenario.timing.dynamics_hz)
+        self._env_ticks = round(scenario.timing.dynamics_hz / scenario.timing.environment_hz)
+        self.tick = 0
+        self._sensor_power = sum(s.power_w for s in craft.sensors.values())
+
+        sim = self._sim = SimulationBaseClass.SimBaseClass()
+        proc = sim.CreateNewProcess("process")
+        proc.addTask(sim.CreateNewTask("environment", self._dt_ns * self._env_ticks), 30)
+        proc.addTask(sim.CreateNewTask("dynamics", self._dt_ns), 20)
+        proc.addTask(sim.CreateNewTask("record", self._dt_ns), 10)
+
+        sc = self._sc = spacecraft.Spacecraft()
+        sc.ModelTag = "spacecraft"
+        sc.hub.mHub = craft.mass_kg
+        sc.hub.r_BcB_B = [[x] for x in craft.center_of_mass_m]
+        sc.hub.IHubPntBc_B = simHelpers.np2EigenMatrix3d(craft.inertia().ravel().tolist())
+        self._keep: list = []  # Basilisk holds raw pointers, so Python must own every part
+
+        self._build_environment()
+        self._build_actuators(macros)
+        sim.AddModelToTask("dynamics", sc, ModelPriority=1)
+
+        r, v = initial_state(scenario, self._earth.mu)
+        sc.hub.r_CN_NInit, sc.hub.v_CN_NInit = r, v
+        sc.hub.sigma_BNInit = [[x] for x in quat_to_mrp(np.array(scenario.attitude.q_BN))]
+        sc.hub.omega_BN_BInit = [[x] for x in scenario.attitude.omega_rad_s]
+
+        self._build_recorders()
+        if viz_file:
+            from Basilisk.utilities import vizSupport
+
+            vizSupport.enableUnityVisualization(sim, "record", sc, saveFile=viz_file)
+        sim.InitializeSimulation()
+        sim.ConfigureStopTime(0)
+        sim.ExecuteSimulation()
+        self.initial = self._collect(
+            1, np.zeros((1, self.layout.n_torquers)), np.zeros(self.layout.n_thrusters)
+        )
+
+    # ------------------------------------------------------------ construction
+
+    def _add(self, task: str, model, priority: int) -> None:
+        model.ModelTag = f"{type(model).__name__}{len(self._keep)}"
+        self._sim.AddModelToTask(task, model, ModelPriority=priority)
+        self._keep.append(model)
+
+    def _build_environment(self) -> None:
+        from Basilisk.simulation import (
+            GravityGradientEffector,
+            eclipse,
+            facetDragDynamicEffector,
+            facetSRPDynamicEffector,
+            magneticFieldWMM,
+            msisAtmosphere,
+            zeroWindModel,
+        )
+        from Basilisk.utilities import simHelpers, simIncludeGravBody
+        from Basilisk.utilities.supportDataTools.dataFetcher import DataFile, get_path
+
+        env, craft, sc = self.scenario.environment, self.scenario.spacecraft, self._sc
+        epoch = spice_time(self.scenario.epoch)
+        epoch_msg = simHelpers.timeStringToGregorianUTCMsg(epoch)
+        self._keep.append(epoch_msg)
+
+        # The Sun and Moon are always tracked, because sensors need them, but they only pull
+        # on the spacecraft when third_body is set.
+        grav = self._gravity = simIncludeGravBody.gravBodyFactory()
+        earth = self._earth = grav.createEarth()
+        earth.isCentralBody = True
+        if env.gravity != "point":
+            data = DataFile.LocalGravData
+            file = data.GGM03S_J2_only if env.gravity == "J2" else data.GGM03S
+            degree = 2 if env.gravity == "J2" else env.gravity_degree
+            earth.useSphericalHarmonicsGravityModel(str(get_path(file)), degree)
+        sun, moon = grav.createSun(), grav.createMoon()
+        spice = grav.createSpiceInterface(time=epoch)
+        spice.zeroBase = "Earth"
+        if env.third_body:
+            grav.addBodiesTo(sc)
+        else:
+            from Basilisk.simulation import gravityEffector
+
+            sc.gravField.gravBodies = gravityEffector.GravBodyVector([earth])
+        self._keep += [grav, earth, sun, moon]
+        self._add("environment", spice, 100)
+        self._earth_msg, self._sun_msg, self._moon_msg = (
+            spice.planetStateOutMsgs[i] for i in range(3)
+        )
+
+        field = self._field = magneticFieldWMM.MagneticFieldWMM()
+        field.configureWMMFile(str(get_path(DataFile.MagneticFieldData.WMM)))
+        shadow = self._shadow = eclipse.Eclipse()
+        shadow.sunInMsg.subscribeTo(self._sun_msg)
+        shadow.addPlanetToModel(self._earth_msg)
+        air = self._air = msisAtmosphere.MsisAtmosphere()
+        activity = [env.atmosphere.ap] * 21 + [env.atmosphere.f107_average, env.atmosphere.f107]
+        for i, value in enumerate(activity):
+            msg = self._msg.SwDataMsg().write(self._msg.SwDataMsgPayload(dataValue=value))
+            air.swDataInMsgs[i].subscribeTo(msg)
+            self._keep.append(msg)
+        wind = zeroWindModel.ZeroWindModel()
+        for m in (field, air):
+            m.epochInMsg.subscribeTo(epoch_msg)
+        for m in (field, air, wind):
+            m.planetPosInMsg.subscribeTo(self._earth_msg)
+        for priority, m in enumerate((shadow, wind, air, field), start=10):
+            m.addSpacecraftToModel(sc.scStateOutMsg)
+            self._add("environment", m, priority)
+
+        if env.drag:
+            drag = facetDragDynamicEffector.FacetDragDynamicEffector()
+            cd = craft.drag_coefficient * env.atmosphere.density_scale
+            for f in craft.facets():
+                normal = (np.array(f.normal) / np.linalg.norm(f.normal)).tolist()
+                drag.addFacet(f.area_m2, cd, normal, f.position_m)
+            drag.atmoDensInMsg.subscribeTo(air.envOutMsgs[0])
+            drag.windVelInMsg.subscribeTo(wind.envOutMsgs[0])
+            sc.addDynamicEffector(drag)
+            self._add("dynamics", drag, 50)
+        if env.solar_pressure:
+            srp = facetSRPDynamicEffector.FacetSRPDynamicEffector()
+            facets, eye = craft.facets(), np.eye(3).tolist()
+            srp.setNumFacets(len(facets))
+            for f in facets:
+                normal = (np.array(f.normal) / np.linalg.norm(f.normal)).tolist()
+                diffuse = craft.diffuse if f.diffuse is None else f.diffuse
+                specular = craft.specular if f.specular is None else f.specular
+                srp.addFacet(f.area_m2, eye, normal, [0.0] * 3, f.position_m, diffuse, specular)
+            srp.sunInMsg.subscribeTo(self._sun_msg)
+            srp.sunEclipseInMsg.subscribeTo(shadow.eclipseOutMsgs[0])
+            sc.addDynamicEffector(srp)
+            self._add("dynamics", srp, 49)
+        if env.gravity_gradient:
+            gradient = GravityGradientEffector.GravityGradientEffector()
+            gradient.ModelTag = "gravity_gradient"
+            gradient.addPlanetName(earth.planetName)
+            sc.addDynamicEffector(gradient)
+            self._keep.append(gradient)
+
+    def _build_actuators(self, macros) -> None:
+        from Basilisk.simulation import (
+            MtbEffector,
+            reactionWheelStateEffector,
+            thrusterDynamicEffector,
+        )
+        from Basilisk.utilities import simIncludeRW
+
+        msg, sc = self._msg, self._sc
+        craft, env = self.scenario.spacecraft, self.scenario.environment
+        act = craft.actuators
+
+        # One effector carries the net dipole: residual plus all coils, already in body axes.
+        self._residual = np.array(craft.residual_dipole_a_m2) * float(env.residual_dipole)
+        self._torquers = TorquerDriver(act.magnetorquers) if act.magnetorquers else None
+        if self._torquers or self._residual.any():
+            bars = msg.MTBArrayConfigMsgPayload()
+            bars.numMTB = 3
+            bars.GtMatrix_B = np.eye(3).ravel().tolist()
+            bars.maxMtbDipoles = [_UNLIMITED] * 3
+            bars_msg = msg.MTBArrayConfigMsg().write(bars)
+            self._dipole_msg = msg.MTBCmdMsg()
+            self._write_dipole(np.zeros(3))
+            mtb = MtbEffector.MtbEffector()
+            mtb.mtbParamsInMsg.subscribeTo(bars_msg)
+            mtb.mtbCmdInMsg.subscribeTo(self._dipole_msg)
+            mtb.magInMsg.subscribeTo(self._field.envOutMsgs[0])
+            sc.addDynamicEffector(mtb)
+            self._keep += [bars_msg, mtb]
+
+        self._wheels = act.wheels
+        if act.wheels:
+            w, factory = act.wheels, simIncludeRW.rwFactory()
+            speeds = w.initial_speed_rpm or [0.0] * w.count
+            friction = w.coulomb_friction_nm > 0 or w.viscous_friction_nm_s > 0
+            for axis, speed in zip(w.true_axes(), speeds, strict=True):
+                factory.create(
+                    "custom",
+                    axis.tolist(),
+                    Js=float(w.inertia_kg_m2),
+                    u_max=float(w.max_torque_nm),
+                    Omega_max=float(w.max_speed_rpm),
+                    Omega=float(speed),
+                    useRWfriction=friction,
+                    fCoulomb=float(w.coulomb_friction_nm),
+                    cViscous=float(w.viscous_friction_nm_s),
+                )
+            wheels = self._wheel_effector = reactionWheelStateEffector.ReactionWheelStateEffector()
+            factory.addToSpacecraft("wheels", wheels, sc)
+            self._wheel_msg = msg.ArrayMotorTorqueMsg().write(msg.ArrayMotorTorqueMsgPayload())
+            wheels.rwMotorCmdInMsg.subscribeTo(self._wheel_msg)
+            self._add("dynamics", wheels, 60)
+            self._keep.append(factory)
+
+        self._thrusters = act.thrusters
+        if act.thrusters:
+            t = act.thrusters
+            thr = self._thruster_effector = thrusterDynamicEffector.ThrusterDynamicEffector()
+            for axis, gain, position in zip(t.true_axes(), t.gains(), t.positions_m, strict=True):
+                unit = thrusterDynamicEffector.THRSimConfig()
+                unit.thrLoc_B = [[x] for x in position]
+                unit.thrDir_B = [[x] for x in axis]
+                unit.MaxThrust = t.max_thrust_n * gain
+                unit.steadyIsp = t.specific_impulse_s
+                unit.MinOnTime = 0.0  # applied by valve_times instead
+                thr.addThruster(unit)
+                self._keep.append(unit)
+            self._thruster_msg = msg.THRArrayOnTimeCmdMsg().write(msg.THRArrayOnTimeCmdMsgPayload())
+            thr.cmdsInMsg.subscribeTo(self._thruster_msg)
+            sc.addDynamicEffector(thr)
+            self._add("dynamics", thr, 60)
+
+    def _build_recorders(self) -> None:
+        sources = {
+            "state": self._sc.scStateOutMsg,
+            "earth": self._earth_msg,
+            "sun": self._sun_msg,
+            "moon": self._moon_msg,
+            "field": self._field.envOutMsgs[0],
+            "air": self._air.envOutMsgs[0],
+            "shadow": self._shadow.eclipseOutMsgs[0],
+        }
+        if self._wheels:
+            for i in range(self._wheels.count):
+                sources[f"wheel{i}"] = self._wheel_effector.rwOutMsgs[i]
+        if self._thrusters:
+            for i in range(self._thrusters.count):
+                sources[f"thruster{i}"] = self._thruster_effector.thrusterOutMsgs[i]
+        self._rec = {name: m.recorder() for name, m in sources.items()}
+        for r in self._rec.values():
+            self._sim.AddModelToTask("record", r)
+
+    # ------------------------------------------------------------ running
+
+    def _write_dipole(self, coils_B: np.ndarray) -> None:
+        p = self._msg.MTBCmdMsgPayload()
+        p.mtbDipoleCmds = (coils_B + self._residual).tolist()
+        self._dipole_msg.write(p, self.tick * self._dt_ns)
+
+    def step(self, command: np.ndarray | None = None, ticks: int = 1) -> np.ndarray:
+        n_m, n_w, _ = counts = (
+            self.layout.n_torquers,
+            self.layout.n_wheels,
+            self.layout.n_thrusters,
+        )
+        command = np.zeros(sum(counts)) if command is None else np.asarray(command, float)
+        if command.shape != (sum(counts),) or not np.isfinite(command).all():
+            raise ValueError(f"expected {sum(counts)} finite command values")
+        now = self.tick * self._dt_ns
+
+        dipoles = np.zeros((ticks, 0))
+        if self._torquers:
+            times = self.dt * np.arange(1, ticks + 1)
+            dipoles, mean = self._torquers.step(command[:n_m], times)
+            self._write_dipole(self._torquers.body_dipole(mean))
+        if self._wheels:
+            p = self._msg.ArrayMotorTorqueMsgPayload()
+            p.motorTorque = (command[n_m : n_m + n_w] * self._wheels.gains()).tolist()
+            self._wheel_msg.write(p, now)
+        open_times = np.zeros(0)
+        if self._thrusters:
+            t = self._thrusters
+            open_times = valve_times(command[n_m + n_w :], t.min_on_time_s, ticks * self.dt)
+            p = self._msg.THRArrayOnTimeCmdMsgPayload()
+            p.OnTimeRequest = open_times.tolist()
+            # Thrusters only act on a message whose timestamp changed. The startup message is
+            # stamped 0, so a command at t = 0 needs a later stamp to be noticed.
+            self._thruster_msg.write(p, now + 1)
+
+        for r in self._rec.values():
+            r.clear()
+        self.tick += ticks
+        self._sim.ConfigureStopTime(self.tick * self._dt_ns)
+        self._sim.ExecuteSimulation()
+        return self._collect(ticks, dipoles, open_times)
+
+    def _collect(self, n: int, dipoles: np.ndarray, open_times: np.ndarray) -> np.ndarray:
+        rec, col = self._rec, self.layout.slices
+        out = np.empty((n, self.layout.width))
+        state, earth = rec["state"], rec["earth"]
+        ticks = np.arange(self.tick - n + 1, self.tick + 1)
+        out[:, col["time"]] = (ticks * self.dt)[:, None]
+        out[:, col["position_N"]] = state.r_CN_N
+        out[:, col["velocity_N"]] = state.v_CN_N
+        q = out[:, col["q_BN"]] = mrp_to_quat(state.sigma_BN)
+        out[:, col["omega_B"]] = state.omega_BN_B
+        out[:, col["omega_dot_B"]] = state.omegaDot_BN_B
+        out[:, col["accel_B"]] = state.nonConservativeAccelpntB_B
+        field = out[:, col["field_N"]] = rec["field"].magField_N
+        out[:, col["sun_N"]] = rec["sun"].PositionVector
+        out[:, col["moon_N"]] = rec["moon"].PositionVector
+        # The Earth turns 46 m at the equator between 10 Hz ephemeris updates. Carry it forward.
+        age = (ticks % self._env_ticks) * self.dt
+        dcm = earth.J20002Pfix + age[:, None, None] * earth.J20002Pfix_dot
+        out[:, col["dcm_PN"]] = dcm.reshape(n, 9)
+        shadow = rec["shadow"]
+        lit = (
+            shadow.illuminationFactor
+            if hasattr(shadow, "illuminationFactor")
+            else shadow.shadowFactor
+        )
+        out[:, col["illumination"]] = np.reshape(lit, (n, 1))
+        scale = self.scenario.environment.atmosphere.density_scale
+        out[:, col["density"]] = np.reshape(rec["air"].neutralDensity, (n, 1)) * scale
+
+        power, torque = np.full(n, float(self._sensor_power)), np.zeros((n, 3))
+        if self._torquers:
+            out[:, col["dipole"]] = dipoles
+            power += self._torquers.power(dipoles)
+            torque += cross(self._torquers.body_dipole(dipoles), rotate(q, field))
+        if self._wheels:
+            w = self._wheels
+            logs = [rec[f"wheel{i}"] for i in range(w.count)]
+            speed = out[:, col["wheel_speed"]] = np.stack([x.Omega for x in logs], -1)
+            motor = out[:, col["wheel_torque"]] = np.stack([x.u_current for x in logs], -1)
+            power += np.abs(speed * motor).sum(-1) + w.count * w.idle_power_w
+            torque -= motor @ w.true_axes()
+        if self._thrusters:
+            logs = [rec[f"thruster{i}"] for i in range(self._thrusters.count)]
+            out[:, col["thrust"]] = np.stack([x.thrustForce for x in logs], -1)
+            torque += sum(x.thrustTorquePntB_B for x in logs)
+            power += self._thrusters.power_w * open_times.sum() / (n * self.dt)
+        out[:, col["actuator_torque_B"]] = torque
+        out[:, col["power"]] = power[:, None]
+        return out
+
+    def run(self, seconds: float | None = None) -> np.ndarray:
+        """Coast with no commands. Returns every row, starting with the current state's row 0."""
+        seconds = self.scenario.duration_s if seconds is None else seconds
+        ticks = round(seconds / self.dt)
+        chunk = max(1, round(60 / self.dt))
+        rows = [self.initial] if self.tick == 0 else []
+        while ticks > 0:
+            n = min(chunk, ticks)
+            rows.append(self.step(None, n))
+            ticks -= n
+        return np.concatenate(rows)
