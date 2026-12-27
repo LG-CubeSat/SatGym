@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -6,6 +8,7 @@ from cubesat_adcs.physics.actuators import TorquerDriver, valve_times
 from cubesat_adcs.physics.pool import SimPool, WorkerError
 from cubesat_adcs.physics.spacecraft_sim import SpacecraftSim, rotate
 
+LG = Path(__file__).parents[1] / "configs/scenarios/lg_detumble.yaml"
 AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 MTB = {"axes": AXES, "max_dipole": 0.2}
 WHEELS = {
@@ -206,3 +209,25 @@ def test_pool_reports_worker_failures(make):
 def test_pool_rejects_mixed_hardware(make):
     with pytest.raises(ValueError, match="must share"):
         SimPool([make(), make(craft(magnetorquers=MTB))])
+
+
+def test_workers_stop_when_the_parent_is_killed(tmp_path):
+    import subprocess
+    import sys
+
+    script = tmp_path / "main.py"
+    script.write_text(
+        "import os, signal, torch\n"
+        "from cubesat_adcs.config import load_scenario\n"
+        "from cubesat_adcs.physics.pool import SimPool\n"
+        "if __name__ == '__main__':\n"
+        f"    s = load_scenario({str(LG)!r})\n"
+        "    pool = SimPool([s] * 3, workers=3)\n"
+        "    print(pool.step().shape, flush=True)\n"
+        "    os.kill(os.getpid(), signal.SIGTERM)\n"
+    )
+    # Workers inherit stdout, so this only returns once every one of them has gone.
+    r = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=60, check=False
+    )
+    assert "(1, 3, 47)" in r.stdout

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import os
+import signal
 import traceback
 from collections.abc import Mapping, Sequence
 from multiprocessing import shared_memory
@@ -40,13 +41,17 @@ def _worker(conn, shm_name: str, n: int, max_ticks: int, layout: TruthLayout) ->
                     for i, sim in sims.items():
                         rows[i, :arg] = sim.step(commands[i], arg)
                 conn.send(None)
+            except (BrokenPipeError, ConnectionResetError):
+                return
             except Exception:  # noqa: BLE001  report any failure to the parent
                 conn.send(traceback.format_exc())
-    except (EOFError, KeyboardInterrupt):
-        pass
+    except (OSError, EOFError, KeyboardInterrupt):
+        pass  # the parent is gone
     finally:
         del rows, commands
         shm.close()
+        # A normal exit can hang in Windows library cleanup and leave the process behind.
+        os.kill(os.getpid(), signal.SIGTERM)
 
 
 def _views(shm, n: int, max_ticks: int, layout: TruthLayout) -> tuple[np.ndarray, np.ndarray]:
@@ -77,7 +82,8 @@ class SimPool:
         prefetch()
 
         if workers is None:
-            workers = 0 if self.n <= 2 else min(self.n, os.cpu_count() or 1)
+            # Leave a core for this process, or every step waits for the worker sharing it.
+            workers = 0 if self.n <= 2 else max(1, (os.cpu_count() or 2) - 1)
         self.workers = min(workers, self.n)
         self._sims: list[SpacecraftSim] = []
         self._procs, self._conns, self._shm = [], [], None

@@ -111,6 +111,7 @@ class SpacecraftSim:
         sc.hub.mHub = craft.mass_kg
         sc.hub.r_BcB_B = [[x] for x in craft.center_of_mass_m]
         sc.hub.IHubPntBc_B = simHelpers.np2EigenMatrix3d(craft.inertia().ravel().tolist())
+        self._env_now: dict[str, np.ndarray] | None = None
         self._keep: list = []  # Basilisk holds raw pointers, so Python must own every part
 
         self._build_environment()
@@ -267,9 +268,10 @@ class SpacecraftSim:
         self._wheels = act.wheels
         if act.wheels:
             w, factory = act.wheels, simIncludeRW.rwFactory()
+            self._wheel_axes, self._wheel_gains = w.true_axes(), w.gains()
             speeds = w.initial_speed_rpm or [0.0] * w.count
             friction = w.coulomb_friction_nm > 0 or w.viscous_friction_nm_s > 0
-            for axis, speed in zip(w.true_axes(), speeds, strict=True):
+            for axis, speed in zip(self._wheel_axes, speeds, strict=True):
                 factory.create(
                     "custom",
                     axis.tolist(),
@@ -307,8 +309,8 @@ class SpacecraftSim:
             self._add("dynamics", thr, 60)
 
     def _build_recorders(self) -> None:
-        sources = {
-            "state": self._sc.scStateOutMsg,
+        """Record states every step, and the environment only when it is recomputed."""
+        environment = {
             "earth": self._earth_msg,
             "sun": self._sun_msg,
             "moon": self._moon_msg,
@@ -316,15 +318,21 @@ class SpacecraftSim:
             "air": self._air.envOutMsgs[0],
             "shadow": self._shadow.eclipseOutMsgs[0],
         }
+        states = {"state": self._sc.scStateOutMsg}
         if self._wheels:
             for i in range(self._wheels.count):
-                sources[f"wheel{i}"] = self._wheel_effector.rwOutMsgs[i]
+                states[f"wheel{i}"] = self._wheel_effector.rwOutMsgs[i]
         if self._thrusters:
             for i in range(self._thrusters.count):
-                sources[f"thruster{i}"] = self._thruster_effector.thrusterOutMsgs[i]
-        self._rec = {name: m.recorder() for name, m in sources.items()}
-        for r in self._rec.values():
-            self._sim.AddModelToTask("record", r)
+                states[f"thruster{i}"] = self._thruster_effector.thrusterOutMsgs[i]
+        self._rec, self._env_rec = {}, {}
+        for task, sources, records in (
+            ("record", states, self._rec),
+            ("environment", environment, self._env_rec),
+        ):
+            for name, m in sources.items():
+                records[name] = m.recorder()
+                self._sim.AddModelToTask(task, records[name], ModelPriority=-1)
 
     # ------------------------------------------------------------ running
 
@@ -351,7 +359,7 @@ class SpacecraftSim:
             self._write_dipole(self._torquers.body_dipole(mean))
         if self._wheels:
             p = self._msg.ArrayMotorTorqueMsgPayload()
-            p.motorTorque = (command[n_m : n_m + n_w] * self._wheels.gains()).tolist()
+            p.motorTorque = (command[n_m : n_m + n_w] * self._wheel_gains).tolist()
             self._wheel_msg.write(p, now)
         open_times = np.zeros(0)
         if self._thrusters:
@@ -366,15 +374,48 @@ class SpacecraftSim:
         for r in self._rec.values():
             r.clear()
         self.tick += ticks
-        self._sim.ConfigureStopTime(self.tick * self._dt_ns)
-        self._sim.ExecuteSimulation()
+        # ExecuteSimulation() does this too, after 30 us of progress bar and event handling.
+        self._sim.TotalSim.StepUntilStop(self.tick * self._dt_ns, -1)
         return self._collect(ticks, dipoles, open_times)
+
+    def _environment(self, ticks: np.ndarray) -> dict[str, np.ndarray]:
+        """Environment values in force at each tick."""
+        updates = int(ticks[-1] // self._env_ticks - (ticks[0] - 1) // self._env_ticks)
+        if updates:
+            rec, density_scale = self._env_rec, self.scenario.environment.atmosphere.density_scale
+            earth, shadow = rec["earth"], rec["shadow"]
+            # Basilisk names this field differently depending on import order.
+            name = "illuminationFactor" if hasattr(shadow, "illuminationFactor") else "shadowFactor"
+            fresh = {
+                "field_N": rec["field"].magField_N,
+                "sun_N": rec["sun"].PositionVector,
+                "moon_N": rec["moon"].PositionVector,
+                "dcm_PN": np.reshape(earth.J20002Pfix, (updates, 9)),
+                "dcm_rate": np.reshape(earth.J20002Pfix_dot, (updates, 9)),
+                "illumination": np.reshape(getattr(shadow, name), (updates, 1)),
+                "density": np.reshape(rec["air"].neutralDensity, (updates, 1)) * density_scale,
+            }
+            for r in rec.values():
+                r.clear()
+            if self._env_now is None:
+                self._env_now = {k: v[:1] for k, v in fresh.items()}
+            table = {k: np.concatenate([self._env_now[k], v]) for k, v in fresh.items()}
+            self._env_now = {k: v[-1:] for k, v in fresh.items()}
+            row = ticks // self._env_ticks - (ticks[0] - 1) // self._env_ticks
+            values = {k: v[row] for k, v in table.items()}
+        else:
+            values = dict(self._env_now)
+        # The Earth turns 46 m at the equator between 10 Hz ephemeris updates. Carry it forward.
+        age = (ticks % self._env_ticks)[:, None] * self.dt
+        values["dcm_PN"] = values["dcm_PN"] + age * values.pop("dcm_rate")
+        return values
 
     def _collect(self, n: int, dipoles: np.ndarray, open_times: np.ndarray) -> np.ndarray:
         rec, col = self._rec, self.layout.slices
         out = np.empty((n, self.layout.width))
-        state, earth = rec["state"], rec["earth"]
-        ticks = np.arange(self.tick - n + 1, self.tick + 1)
+        state, ticks = rec["state"], np.arange(self.tick - n + 1, self.tick + 1)
+        for name, value in self._environment(ticks).items():
+            out[:, col[name]] = value
         out[:, col["time"]] = (ticks * self.dt)[:, None]
         out[:, col["position_N"]] = state.r_CN_N
         out[:, col["velocity_N"]] = state.v_CN_N
@@ -382,38 +423,22 @@ class SpacecraftSim:
         out[:, col["omega_B"]] = state.omega_BN_B
         out[:, col["omega_dot_B"]] = state.omegaDot_BN_B
         out[:, col["accel_B"]] = state.nonConservativeAccelpntB_B
-        field = out[:, col["field_N"]] = rec["field"].magField_N
-        out[:, col["sun_N"]] = rec["sun"].PositionVector
-        out[:, col["moon_N"]] = rec["moon"].PositionVector
-        # The Earth turns 46 m at the equator between 10 Hz ephemeris updates. Carry it forward.
-        age = (ticks % self._env_ticks) * self.dt
-        dcm = earth.J20002Pfix + age[:, None, None] * earth.J20002Pfix_dot
-        out[:, col["dcm_PN"]] = dcm.reshape(n, 9)
-        shadow = rec["shadow"]
-        lit = (
-            shadow.illuminationFactor
-            if hasattr(shadow, "illuminationFactor")
-            else shadow.shadowFactor
-        )
-        out[:, col["illumination"]] = np.reshape(lit, (n, 1))
-        scale = self.scenario.environment.atmosphere.density_scale
-        out[:, col["density"]] = np.reshape(rec["air"].neutralDensity, (n, 1)) * scale
 
         power, torque = np.full(n, float(self._sensor_power)), np.zeros((n, 3))
         if self._torquers:
             out[:, col["dipole"]] = dipoles
             power += self._torquers.power(dipoles)
-            torque += cross(self._torquers.body_dipole(dipoles), rotate(q, field))
+            field_B = rotate(q, out[:, col["field_N"]])
+            torque += cross(self._torquers.body_dipole(dipoles), field_B)
         if self._wheels:
-            w = self._wheels
-            logs = [rec[f"wheel{i}"] for i in range(w.count)]
-            speed = out[:, col["wheel_speed"]] = np.stack([x.Omega for x in logs], -1)
-            motor = out[:, col["wheel_torque"]] = np.stack([x.u_current for x in logs], -1)
-            power += np.abs(speed * motor).sum(-1) + w.count * w.idle_power_w
-            torque -= motor @ w.true_axes()
+            logs = [rec[f"wheel{i}"] for i in range(self._wheels.count)]
+            speed = out[:, col["wheel_speed"]] = np.array([x.Omega for x in logs]).T
+            motor = out[:, col["wheel_torque"]] = np.array([x.u_current for x in logs]).T
+            power += np.abs(speed * motor).sum(-1) + len(logs) * self._wheels.idle_power_w
+            torque -= motor @ self._wheel_axes
         if self._thrusters:
             logs = [rec[f"thruster{i}"] for i in range(self._thrusters.count)]
-            out[:, col["thrust"]] = np.stack([x.thrustForce for x in logs], -1)
+            out[:, col["thrust"]] = np.array([x.thrustForce for x in logs]).T
             torque += sum(x.thrustTorquePntB_B for x in logs)
             power += self._thrusters.power_w * open_times.sum() / (n * self.dt)
         out[:, col["actuator_torque_B"]] = torque
