@@ -108,6 +108,8 @@ class InitialAttitude(Model):
         n = np.linalg.norm(q)
         if abs(n - 1) > 1e-3:
             raise ValueError("q_BN must be a unit quaternion, scalar first")
+        if abs(n - 1) < 1e-14:  # dividing again could change the last bit of a saved scenario
+            return q
         return [float(x) for x in np.asarray(q) / n]
 
 

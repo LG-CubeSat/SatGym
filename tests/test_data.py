@@ -241,3 +241,28 @@ def test_record_and_export_commands(tmp_path):
     assert len(rows) == 7 and {"q_SN.0", "omega_B.2", "trajectory"} <= set(rows[0])
     image = Image.open(tmp_path / "png" / rows[3]["file"])
     assert image.size == (64, 48) and image.mode == "I;16"
+
+
+def test_recording_is_the_same_however_it_is_flown(tmp_path):
+    """In one batch or several, and with or without a controller that asks for nothing."""
+
+    class Idle:
+        def __init__(self, scenarios):
+            self.zero = torch.zeros(len(scenarios), 3)
+
+        def __call__(self, obs):
+            return self.zero
+
+    broken = {"type": "failure", "targets": ["actuators"], "start_s": 0.5}
+    template = SMALL.override({"faults": [*FAULTS, broken]})
+    ways = [{"batch": 7}, {"batch": 3, "workers": 2}, {"batch": 4, "controller": Idle}]
+    a, *others = [
+        record(template, tmp_path / str(i), 7, seconds=2, **{"workers": 0} | way)
+        for i, way in enumerate(ways)
+    ]
+    for b in others:
+        assert np.array_equal(a.truth, b.truth) and a.faults == b.faults
+        for name, columns in a.sensors.items():
+            assert columns.keys() == b.sensors[name].keys()
+            for key, x in columns.items():
+                assert np.array_equal(x, b.sensors[name][key], equal_nan=True), (name, key)

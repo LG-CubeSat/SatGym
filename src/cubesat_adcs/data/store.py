@@ -86,24 +86,28 @@ def record(
     shape_u = (count, steps, layout.command_width)
     orders = np.lib.format.open_memmap(out / "commands.npy", "w+", np.float32, shape_u)
     writer, flown, events = _SensorWriter(out / "sensors", count), [], []
-    for first in range(0, count, batch):
-        part = scenarios[first : first + batch]
-        with Simulation(part, workers, draw=False) as sim:
-            law = None if controller is None else controller(part)
-            block = np.empty((shape[1], len(part), layout.width))
-            block[0] = sim.truth.data.numpy()[0]
-            for k in range(steps):
-                command = None if law is None else law(sim.observation)
-                if command is not None:
-                    orders[first : first + len(part), k] = np.asarray(command)
-                sim.step(command)
-                block[k * ticks + 1 : (k + 1) * ticks + 1] = sim.truth.data.numpy()
-        truth[first : first + len(part)] = block.swapaxes(0, 1)
-        bank = SensorBank(part, draw=False)
-        writer.write(first, bank, bank.run(Truth(torch.from_numpy(block), layout)))
-        events += [e | {"trajectory": e.pop("spacecraft") + first} for e in bank.faults.events]
-        flown += part
-        progress(first + len(part))
+    sim = None
+    try:
+        for first in range(0, count, batch):
+            part = scenarios[first : first + batch]
+            if sim is not None and sim.pool.n == len(part):
+                sim.reset(dict(enumerate(part)))  # starting worker processes takes seconds
+            else:
+                if sim is not None:
+                    sim.close()
+                sim = Simulation(part, workers, draw=False)
+            here = slice(first, first + len(part))
+            block = _fly(sim, controller, steps, orders[here])
+            truth[here] = block.swapaxes(0, 1)
+            bank = SensorBank(part, draw=False)
+            writer.write(first, bank, bank.run(Truth(torch.from_numpy(block), layout)))
+            events += [e | {"trajectory": e.pop("spacecraft") + first} for e in bank.faults.events]
+            flown += part
+            progress(here.stop)
+    finally:
+        if sim is not None:
+            sim.close()
+    events.sort(key=lambda e: (e["trajectory"], e["start_s"], e["target"], e["type"]))
     truth.flush()
     orders.flush()
     writer.close()
@@ -128,6 +132,24 @@ def record(
     }
     (out / "dataset.json").write_text(json.dumps(about, indent=1, default=str) + "\n", **write)
     return TrajectoryStore(out)
+
+
+def _fly(sim: Simulation, controller, steps: int, orders: np.ndarray) -> np.ndarray:
+    """Truth [rows, spacecraft, columns] of whole episodes. Fills ``orders`` with the commands."""
+    first = sim.truth.data[-1:].numpy()
+    block = np.empty((steps * sim.ticks + 1, *first.shape[1:]))
+    block[0] = first[0]
+    law = None if controller is None else controller(sim.scenarios)
+    for k in range(steps):
+        rows = slice(k * sim.ticks + 1, (k + 1) * sim.ticks + 1)
+        if law is None:  # nobody looks at the sensors, and actuator faults act on commands only
+            block[rows] = sim.pool.step(None, sim.ticks)
+        else:
+            command = np.asarray(law(sim.observation))
+            orders[:, k] = command
+            sim.step(command)
+            block[rows] = sim.truth.data.numpy()
+    return block
 
 
 def _refuse_copies(scenarios: list[Scenario]) -> None:

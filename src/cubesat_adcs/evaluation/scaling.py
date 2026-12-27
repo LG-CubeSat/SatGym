@@ -84,9 +84,15 @@ def datasets(window: float) -> list[dict]:
 
     template = ScenarioTemplate({"include": ["preset:train_3u", "preset:camera_mock"]})
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        start = time.perf_counter()
-        store = record(template, Path(folder) / "r", 128, seconds=20)
-        rate = 128 * 20 / (time.perf_counter() - start)
+        done: list[float] = []  # leave out the first batch, which starts the worker processes
+        store = record(
+            template,
+            Path(folder) / "r",
+            384,
+            seconds=10,
+            progress=lambda _: done.append(time.perf_counter()),
+        )
+        rate = 256 * 10 / (done[-1] - done[0])
         add("recording, simulated seconds", 128, {"median": rate, "mean": rate})
         windows = SequenceDataset(store, "train", steps=100)
         for size in (16, 64, 256):

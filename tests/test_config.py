@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from cubesat_adcs.config import ScenarioTemplate, load_scenario
 from cubesat_adcs.config.distributions import DistributionError, resolve
 from cubesat_adcs.config.loader import presets
-from cubesat_adcs.config.schema import Mounting, Spacecraft
+from cubesat_adcs.config.schema import Mounting, Scenario, Spacecraft
 
 SCENARIOS = sorted((Path(__file__).parents[1] / "configs/scenarios").glob("*.yaml"))
 BASE = {
@@ -145,3 +145,12 @@ def test_worker_side_modules_do_not_need_torch():
     code = "import sys, cubesat_adcs.config; sys.exit('torch' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
     assert Spacecraft.__module__ == "cubesat_adcs.config.schema"
+
+
+@pytest.mark.parametrize("preset", ["train_lg", "train_3u"])
+def test_a_saved_scenario_reads_back_exactly(preset):
+    """To the last bit, or a replay would drift from the original."""
+    template = ScenarioTemplate({"include": f"preset:{preset}"})
+    for seed in range(100):
+        s = template.sample(seed)
+        assert Scenario.model_validate_json(s.model_dump_json()) == s
