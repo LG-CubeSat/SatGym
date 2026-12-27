@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 
@@ -11,6 +13,25 @@ from cubesat_adcs.physics.actuators import TorquerDriver, valve_times
 from cubesat_adcs.physics.layout import TruthLayout
 
 _UNLIMITED = 1e9
+_ELLIPSOID_A, _ELLIPSOID_E2 = 6378137.0, 6.69437999014e-3  # WGS84
+
+
+def reference_radius(position: np.ndarray, pole: np.ndarray) -> float:
+    """What to subtract from the distance to the Earth's centre to get height (m).
+
+    The atmosphere model takes height above the ellipsoid, but Basilisk only offers distance
+    minus a constant. At 50 deg latitude that constant is 13 km too large.
+    """
+    r = math.sqrt(position @ position)
+    z = float(position @ pole)
+    rho = math.sqrt(max(r * r - z * z, 0.0))
+    lat = math.atan2(z, rho * (1 - _ELLIPSOID_E2))
+    for _ in range(3):
+        n = _ELLIPSOID_A / math.sqrt(1 - _ELLIPSOID_E2 * math.sin(lat) ** 2)
+        lat = math.atan2(z + _ELLIPSOID_E2 * n * math.sin(lat), rho)
+    s, c = math.sin(lat), math.cos(lat)
+    height = rho * c + z * s - _ELLIPSOID_A * math.sqrt(1 - _ELLIPSOID_E2 * s * s)
+    return r - height
 
 
 def spice_time(t: datetime) -> str:
@@ -97,6 +118,7 @@ class SpacecraftSim:
         self.dt = 1 / scenario.timing.dynamics_hz
         self._dt_ns = round(1e9 / scenario.timing.dynamics_hz)
         self._env_ticks = round(scenario.timing.dynamics_hz / scenario.timing.environment_hz)
+        self._radius_ticks = max(1, round(scenario.timing.dynamics_hz))  # once a second
         self.tick = 0
         self._sensor_power = sum(s.power_w for s in craft.sensors.values())
 
@@ -120,6 +142,7 @@ class SpacecraftSim:
 
         r, v = initial_state(scenario, self._earth.mu)
         sc.hub.r_CN_NInit, sc.hub.v_CN_NInit = r, v
+        self._air.planetRadius = reference_radius(r, np.array([0.0, 0.0, 1.0]))
         sc.hub.sigma_BNInit = [[x] for x in quat_to_mrp(np.array(scenario.attitude.q_BN))]
         sc.hub.omega_BN_BInit = [[x] for x in scenario.attitude.omega_rad_s]
 
@@ -173,6 +196,8 @@ class SpacecraftSim:
         sun, moon = grav.createSun(), grav.createMoon()
         spice = grav.createSpiceInterface(time=epoch)
         spice.zeroBase = "Earth"
+        if spice.loadSpiceKernel("earth_rotation.tpc", f"{Path(__file__).parent.as_posix()}/"):
+            raise RuntimeError("could not load earth_rotation.tpc")
         if env.third_body:
             grav.addBodiesTo(sc)
         else:
@@ -373,9 +398,16 @@ class SpacecraftSim:
 
         for r in self._rec.values():
             r.clear()
-        self.tick += ticks
-        # ExecuteSimulation() does this too, after 30 us of progress bar and event handling.
-        self._sim.TotalSim.StepUntilStop(self.tick * self._dt_ns, -1)
+        # Refresh the atmosphere's reference radius on a fixed grid, however runs are split.
+        end, grid = self.tick + ticks, self._radius_ticks
+        while self.tick < end:
+            if self.tick % grid == 0:
+                state, earth = self._sc.scStateOutMsg.read(), self._earth_msg.read()
+                pole = np.array(earth.J20002Pfix[2])
+                self._air.planetRadius = reference_radius(np.array(state.r_CN_N), pole)
+            self.tick = min(end, (self.tick // grid + 1) * grid)
+            # ExecuteSimulation() does this too, after 30 us of progress bar and events.
+            self._sim.TotalSim.StepUntilStop(self.tick * self._dt_ns, -1)
         return self._collect(ticks, dipoles, open_times)
 
     def _environment(self, ticks: np.ndarray) -> dict[str, np.ndarray]:

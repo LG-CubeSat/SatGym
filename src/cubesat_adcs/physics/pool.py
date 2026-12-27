@@ -65,10 +65,16 @@ class SimPool:
 
     ``workers=0`` runs everything in this process, which is simplest for debugging and
     quickest for one or two spacecraft. All scenarios must share dynamics and control rates
-    and have the same number of each actuator.
+    and have the same number of each actuator. ``viz_file`` saves a Vizard recording of a
+    single spacecraft.
     """
 
-    def __init__(self, scenarios: Sequence[Scenario], workers: int | None = None):
+    def __init__(
+        self,
+        scenarios: Sequence[Scenario],
+        workers: int | None = None,
+        viz_file: str | None = None,
+    ):
         if not scenarios:
             raise ValueError("no scenarios")
         layouts = {layout_for(s) for s in scenarios}
@@ -84,7 +90,9 @@ class SimPool:
         if workers is None:
             # Leave a core for this process, or every step waits for the worker sharing it.
             workers = 0 if self.n <= 2 else max(1, (os.cpu_count() or 2) - 1)
-        self.workers = min(workers, self.n)
+        if viz_file and self.n > 1:
+            raise ValueError("a Vizard recording holds one spacecraft")
+        self.workers, self._viz_file = 0 if viz_file else min(workers, self.n), viz_file
         self._sims: list[SpacecraftSim] = []
         self._procs, self._conns, self._shm = [], [], None
         if self.workers:
@@ -114,7 +122,7 @@ class SimPool:
                 raise ValueError(f"scenario for spacecraft {i} does not fit this batch")
         if not self.workers:
             for i, s in scenarios.items():
-                self._sims[i] = SpacecraftSim(s)
+                self._sims[i] = SpacecraftSim(s, self._viz_file)
             return np.stack([self._sims[i].initial[0] for i in scenarios])
         self._ask(
             "reset",

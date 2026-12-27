@@ -1,0 +1,14 @@
+KPL/PCK
+
+Earth rotation for 2025-2029. Load after pck00010.tpc, which it corrects.
+
+The IAU formula in pck00010 (190.147 + 360.9856235 d) lags the real Earth by 0.082 to 0.092
+degrees in this period, about 10 km at the equator. These values were fitted to the IAU
+2000A/2006 model in ERFA with UT1 = UTC. The fit is good to 0.0001 degrees; UT1 - UTC, which
+nobody can predict exactly, adds up to 0.004 degrees.
+
+\begindata
+
+BODY399_PM = ( 190.171552  360.9856298386  0. )
+
+\begintext

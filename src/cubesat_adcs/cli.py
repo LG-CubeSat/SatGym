@@ -34,3 +34,85 @@ def benchmark(
     from cubesat_adcs.evaluation.throughput import run
 
     run(window=window, max_procs=max_procs, out=out)
+
+
+@app.command()
+def validate(
+    out: Annotated[Path, typer.Option(help="Folder for the report and plots.")] = Path(
+        "runs/validation"
+    ),
+    only: Annotated[list[str] | None, typer.Option(help="Run just this check. Repeatable.")] = None,
+    jobs: Annotated[int, typer.Option(help="Checks to run at the same time.")] = 6,
+) -> None:
+    """Check the physics and sensors against independent references (one to two minutes)."""
+    from cubesat_adcs.evaluation import validation
+
+    unknown = set(only or []) - set(validation.CHECKS)
+    if unknown:
+        raise typer.BadParameter(
+            f"unknown {sorted(unknown)}; choose from {list(validation.CHECKS)}"
+        )
+    checks = validation.run(out, only, jobs)
+    failed = sum(not c.passed for c in checks)
+    typer.echo(f"{len(checks) - failed} of {len(checks)} passed. Report: {out / 'report.md'}")
+    raise typer.Exit(1 if failed else 0)
+
+
+@app.command()
+def simulate(
+    scenario: Annotated[Path, typer.Argument(help="Scenario YAML file.", exists=True)],
+    seed: Annotated[int, typer.Option(help="First seed. Each spacecraft adds one.")] = 0,
+    count: Annotated[int, typer.Option(help="Number of spacecraft.", min=1)] = 1,
+    controller: Annotated[str, typer.Option(help="none or bdot.")] = "none",
+    duration: Annotated[
+        float | None, typer.Option(help="Seconds. Default: the scenario's.")
+    ] = None,
+    log_hz: Annotated[float, typer.Option(help="Rate of the saved truth.")] = 10.0,
+    workers: Annotated[int | None, typer.Option(help="Physics processes. 0: none.")] = None,
+    device: Annotated[str, typer.Option(help="Where sensors run: cpu or cuda.")] = "cpu",
+    out: Annotated[Path | None, typer.Option(help="Output folder.")] = None,
+    vizard: Annotated[bool, typer.Option(help="Also save a Vizard file (one craft).")] = False,
+) -> None:
+    """Run a scenario and save truth and observations in separate files."""
+    import time
+
+    import numpy as np
+    import torch
+
+    from cubesat_adcs.algorithms.control import BDot
+    from cubesat_adcs.config import ScenarioTemplate
+    from cubesat_adcs.simulation import ObservationLog, Simulation
+    from cubesat_adcs.truth import save_truth
+
+    if controller not in ("none", "bdot"):
+        raise typer.BadParameter("controller must be none or bdot")
+    if vizard and count > 1:
+        raise typer.BadParameter("--vizard needs --count 1")
+    template = ScenarioTemplate.load(scenario)
+    if duration is not None:
+        template = template.override({"duration_s": duration})
+    scenarios = [template.sample(seed + i) for i in range(count)]
+    out = out or Path("runs") / f"{scenarios[0].name}-{seed}"
+    out.mkdir(parents=True, exist_ok=True)
+
+    torch.set_num_threads(1)  # idle torch threads would compete with the physics processes
+    law = BDot(scenarios, device=device) if controller == "bdot" else None
+    log = ObservationLog(law)
+    start = time.perf_counter()
+    viz_file = str(out / "vizard.bin") if vizard else None
+    with Simulation(scenarios, workers, device, viz_file) as sim:
+        truth = sim.run(log, log_hz=log_hz)
+    took = time.perf_counter() - start
+    save_truth(out / "truth.npz", truth, scenarios)
+    log.save(out / "observations.npz")
+
+    rate = torch.rad2deg(truth.omega_B.norm(dim=-1)).cpu().numpy()
+    seconds = float(truth.time[-1, 0])
+    typer.echo(f"{count} spacecraft for {seconds:g} s in {took:.1f} s")
+    typer.echo(f"body rate  start {_spread(rate[0])} deg/s, end {_spread(rate[-1])} deg/s")
+    typer.echo(f"mean power {_spread(np.asarray(truth.power.mean(0).cpu()))} W")
+    typer.echo(f"saved to {out}")
+
+
+def _spread(x) -> str:
+    return f"{x[0]:.3g}" if len(x) == 1 else f"{x.min():.3g} to {x.max():.3g}"

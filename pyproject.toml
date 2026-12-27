@@ -32,7 +32,7 @@ cubesat-adcs = "cubesat_adcs.cli:app"
 where = ["src"]
 
 [tool.setuptools.package-data]
-cubesat_adcs = ["presets/*.yaml"]
+cubesat_adcs = ["presets/*.yaml", "physics/*.tpc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

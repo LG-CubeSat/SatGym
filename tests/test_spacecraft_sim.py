@@ -6,7 +6,7 @@ import pytest
 from cubesat_adcs.config.schema import Magnetorquers
 from cubesat_adcs.physics.actuators import TorquerDriver, valve_times
 from cubesat_adcs.physics.pool import SimPool, WorkerError
-from cubesat_adcs.physics.spacecraft_sim import SpacecraftSim, rotate
+from cubesat_adcs.physics.spacecraft_sim import SpacecraftSim, reference_radius, rotate
 
 LG = Path(__file__).parents[1] / "configs/scenarios/lg_detumble.yaml"
 AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -231,3 +231,29 @@ def test_workers_stop_when_the_parent_is_killed(tmp_path):
         [sys.executable, str(script)], capture_output=True, text=True, timeout=60, check=False
     )
     assert "(1, 3, 47)" in r.stdout
+
+
+def test_reference_radius_matches_astropy():
+    from astropy import units as u
+    from astropy.coordinates import EarthLocation
+
+    for lat in (-90, -51.6, 0, 30, 89):
+        place = EarthLocation.from_geodetic(20 * u.deg, lat * u.deg, 480 * u.km)
+        r = np.array([x.to_value(u.m) for x in place.geocentric])
+        height = np.linalg.norm(r) - reference_radius(r, np.array([0, 0, 1.0]))
+        assert height == pytest.approx(480e3, abs=1e-3)
+
+
+def test_earth_rotation_correction_survives_other_sims_coming_and_going(make):
+    keep = SpacecraftSim(make())
+    first = keep.initial[0, keep.layout.slices["dcm_PN"]].copy()
+    for _ in range(3):
+        s = SpacecraftSim(make())
+        assert np.array_equal(s.initial[0, s.layout.slices["dcm_PN"]], first)
+        del s
+    lon = np.degrees(np.arctan2(first[1], first[0]))
+    # Sidereal angle at 2026-03-20 12:00 UTC from the usual GMST polynomial. It counts from
+    # the equinox of date, which has moved 1.2812 deg per century since J2000.
+    d = 9575.0
+    angle = 280.46061837 + 360.98564736629 * d - 1.2812 * d / 36525
+    assert abs((lon - angle + 180) % 360 - 180) < 0.01

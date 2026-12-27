@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Self
 
 import numpy as np
@@ -17,6 +18,29 @@ from cubesat_adcs.truth import Truth
 Controller = Callable[[Observation], Tensor]
 
 
+class ObservationLog:
+    """Record every observation on its way to a controller, which may be None."""
+
+    def __init__(self, controller: Controller | None = None):
+        self.controller, self.times = controller, []
+        self.readings: dict[str, list] = {}
+
+    def __call__(self, obs: Observation) -> Tensor | None:
+        self.times.append(obs.time)
+        for name, r in obs.items():
+            self.readings.setdefault(name, []).append((r.value, r.timestamp, r.valid))
+        return None if self.controller is None else self.controller(obs)
+
+    def save(self, path: str | Path) -> None:
+        """Arrays ``time`` [steps] and, per sensor, ``name.value`` [steps, spacecraft, dim],
+        ``name.timestamp`` and ``name.valid`` [steps, spacecraft]."""
+        arrays = {"time": np.array(self.times)}
+        for name, rows in self.readings.items():
+            for field, x in zip(("value", "timestamp", "valid"), zip(*rows), strict=True):
+                arrays[f"{name}.{field}"] = torch.stack(x).cpu().numpy()
+        np.savez_compressed(path, **arrays)
+
+
 class Simulation:
     """A batch of spacecraft with their sensors.
 
@@ -24,9 +48,15 @@ class Simulation:
     ``truth`` holds the truth rows of that period, for supervision and evaluation only.
     """
 
-    def __init__(self, scenarios: Sequence[Scenario], workers: int | None = None, device="cpu"):
+    def __init__(
+        self,
+        scenarios: Sequence[Scenario],
+        workers: int | None = None,
+        device="cpu",
+        viz_file: str | None = None,
+    ):
         self.scenarios, self.device = list(scenarios), device
-        self.pool = SimPool(self.scenarios, workers)
+        self.pool = SimPool(self.scenarios, workers, viz_file)
         timing = self.scenarios[0].timing
         self.ticks = round(timing.dynamics_hz / timing.control_hz)
         self.dt = 1 / timing.control_hz
