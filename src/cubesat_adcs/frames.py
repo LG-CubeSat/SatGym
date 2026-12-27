@@ -29,6 +29,11 @@ def dot(a: Tensor, b: Tensor) -> Tensor:
     return (a * b).sum(-1)
 
 
+def cross(a: Tensor, b: Tensor) -> Tensor:
+    """Cross product that broadcasts like other operators, unlike ``torch.linalg.cross``."""
+    return torch.linalg.cross(*torch.broadcast_tensors(a, b), dim=-1)
+
+
 def matvec(m: Tensor, v: Tensor) -> Tensor:
     return (m @ v.unsqueeze(-1)).squeeze(-1)
 
@@ -53,7 +58,7 @@ def mul(a: Tensor, b: Tensor) -> Tensor:
     return torch.cat(
         [
             a0 * b0 - (av * bv).sum(-1, keepdim=True),
-            a0 * bv + b0 * av + torch.linalg.cross(av, bv, dim=-1),
+            a0 * bv + b0 * av + cross(av, bv),
         ],
         -1,
     )
@@ -104,8 +109,8 @@ def to_mrp(q: Tensor) -> Tensor:
 def rotate(q_BN: Tensor, v_N: Tensor) -> Tensor:
     """Components of a vector in B, given its components in N."""
     q0, qv = q_BN[..., :1], q_BN[..., 1:]
-    t = 2 * torch.linalg.cross(*torch.broadcast_tensors(v_N, qv), dim=-1)
-    return v_N + q0 * t + torch.linalg.cross(*torch.broadcast_tensors(t, qv), dim=-1)
+    t = 2 * cross(v_N, qv)
+    return v_N + q0 * t + cross(t, qv)
 
 
 def from_rotvec(phi: Tensor) -> Tensor:
@@ -146,8 +151,8 @@ def from_scalar_last(q: Tensor) -> Tensor:
 def orbital_dcm(r_N: Tensor, v_N: Tensor) -> Tensor:
     """[ON]: z to nadir, y opposite the orbit normal, x completing (along velocity if circular)."""
     z = -normalize(r_N)
-    y = -normalize(torch.linalg.cross(r_N, v_N, dim=-1))
-    return torch.stack([torch.linalg.cross(y, z, dim=-1), y, z], -2)
+    y = -normalize(cross(r_N, v_N))
+    return torch.stack([cross(y, z), y, z], -2)
 
 
 def ecef_to_geodetic(r_P: Tensor) -> tuple[Tensor, Tensor, Tensor]:
