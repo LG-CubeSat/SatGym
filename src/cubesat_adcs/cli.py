@@ -118,5 +118,16 @@ def _spread(x) -> str:
     return f"{x[0]:.3g}" if len(x) == 1 else f"{x.min():.3g} to {x.max():.3g}"
 
 
+@app.command("app")
+def app_(
+    port: Annotated[int, typer.Option(help="Port on this computer.")] = 8050,
+    browser: Annotated[bool, typer.Option(help="Open a browser window.")] = True,
+) -> None:
+    """Open the app: run scenarios live and see progress."""
+    from cubesat_adcs.app.server import serve
+
+    serve(port, browser)
+
+
 if __name__ == "__main__":
     app()

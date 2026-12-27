@@ -6,13 +6,14 @@ Each function returns checks, and each check passes when ``measured <= limit``. 
 
 from __future__ import annotations
 
+import json
 import math
 import time
 import traceback
 import warnings
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from multiprocessing import get_context
 from pathlib import Path
@@ -557,5 +558,11 @@ def run(out: Path, names: list[str] | None = None, jobs: int = 6) -> list[Check]
         )
     for png in sorted(out.glob("*.png")):
         lines += ["", f"![{png.stem.replace('_', ' ')}]({png.name})"]
+    results_json = [asdict(c) | {"passed": c.passed} for c in checks]
+    for r in results_json:
+        r["measured"] = r["measured"] if math.isfinite(r["measured"]) else None
+    when = datetime.now(UTC).isoformat(timespec="seconds")
+    text = json.dumps({"finished": when, "checks": results_json}, indent=1)
+    (out / "results.json").write_text(text + "\n", encoding="utf-8", newline="\n")
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return checks

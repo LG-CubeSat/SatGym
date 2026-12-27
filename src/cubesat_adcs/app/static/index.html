@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CubeSat simulator</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='5' y='3' width='6' height='10' fill='%23338ced'/><path d='M0 6h4v4H0zM12 6h4v4h-4z' fill='%239c9c9c'/></svg>">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./vendor/three.module.js"}}</script>
+</head>
+<body>
+<header>
+  <h1>CubeSat simulator</h1>
+  <nav>
+    <button id="tab-simulate" aria-pressed="true">Simulate</button>
+    <button id="tab-progress" aria-pressed="false">Progress</button>
+  </nav>
+  <span id="connection" role="status">Connecting</span>
+</header>
+
+<main id="page-simulate">
+  <section class="controls" aria-label="Controls">
+    <label>Scenario <select id="scenario"></select></label>
+    <label>Seed <input id="seed" type="number" min="0" step="1" value="0"></label>
+    <button id="load">Load</button>
+    <button id="edit" aria-expanded="false">Edit scenario</button>
+    <span class="gap"></span>
+    <label>Controller <select id="controller"></select></label>
+    <label>Speed <select id="speed">
+      <option value="1">1x</option><option value="5">5x</option><option value="10" selected>10x</option>
+      <option value="30">30x</option><option value="1000">Fastest</option>
+    </select></label>
+    <button id="play" class="primary">Play</button>
+    <button id="step">Step</button>
+  </section>
+  <p id="error" role="alert" hidden></p>
+  <section id="editor" hidden>
+    <textarea id="yaml" spellcheck="false" aria-label="Scenario YAML"></textarea>
+    <p>Changes apply when you press Load. They are not saved to the file.</p>
+  </section>
+
+  <section class="views">
+    <figure>
+      <figcaption>Attitude
+        <select id="frame" aria-label="Reference frame">
+          <option value="inertial">fixed to the stars</option>
+          <option value="orbit">Earth below</option>
+        </select>
+      </figcaption>
+      <canvas id="attitude"></canvas>
+    </figure>
+    <figure>
+      <figcaption>Orbit</figcaption>
+      <canvas id="orbit"></canvas>
+    </figure>
+    <div class="side">
+      <dl id="facts"></dl>
+      <table id="sensors">
+        <thead><tr><th>Sensor</th><th>Status</th><th>Age</th><th>Error now</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="charts" id="charts"></section>
+  <p id="note"></p>
+</main>
+
+<main id="page-progress" hidden>
+  <ol id="phases"></ol>
+  <section>
+    <div class="row">
+      <h2>Validation against independent references</h2>
+      <button id="validate">Run checks</button>
+    </div>
+    <p id="validation-state"></p>
+    <table id="checks">
+      <thead><tr><th>Result</th><th>Check</th><th>Measured</th><th>Limit</th><th>Compared with</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div id="plots"></div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

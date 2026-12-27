@@ -1,0 +1,19 @@
+# Shown on the Progress page. Update when a phase moves.
+- name: Environment and speed check
+  status: done
+  parts: [Basilisk throughput measured, Targets set]
+- name: Physics, sensors, actuators
+  status: done
+  parts: [Orbit and attitude dynamics, Disturbances, Eight sensor types, "Magnetorquers, wheels and thrusters", B-dot detumble]
+- name: Star camera
+  status: active
+  parts: [Star catalog, Image renderer, "Earth, Moon and Sun", Detector noise]
+- name: Faults, datasets, parallel environments
+  status: next
+  parts: [Fault injection, Training datasets, Gymnasium environments]
+- name: Algorithms and benchmarks
+  status: next
+  parts: [Attitude filters, Classical and neural star trackers, Benchmark tables]
+- name: Reinforcement learning and LG flight software
+  status: next
+  parts: [PPO, Docker, LG software in the loop]

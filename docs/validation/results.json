@@ -1,0 +1,141 @@
+{
+ "finished": "2026-12-27T20:37:51+00:00",
+ "checks": [
+  {
+   "name": "LG body rate left after 3000 s of B-dot, worst of 8",
+   "measured": 7.2361440697287005,
+   "limit": 20,
+   "unit": "%",
+   "reference": "start 6.3 deg/s; 6.3 deg/s uncontrolled",
+   "passed": true
+  },
+  {
+   "name": "J2 nodal regression rate",
+   "measured": 0.20069916334539695,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "first-order secular theory",
+   "passed": true
+  },
+  {
+   "name": "Torque-free angular momentum drift, one orbit",
+   "measured": 6.542108350470952e-14,
+   "limit": 1e-08,
+   "unit": "",
+   "reference": "conservation law",
+   "passed": true
+  },
+  {
+   "name": "Torque-free rotational energy drift, one orbit",
+   "measured": 8.482103908136196e-14,
+   "limit": 1e-08,
+   "unit": "",
+   "reference": "conservation law",
+   "passed": true
+  },
+  {
+   "name": "Gyro Allan deviation, 0.01-200 s",
+   "measured": 3.276157207722874,
+   "limit": 10,
+   "unit": "%",
+   "reference": "configured values",
+   "passed": true
+  },
+  {
+   "name": "Eclipse penumbra entry and exit",
+   "measured": 0.12548358365711465,
+   "limit": 1.0,
+   "unit": "s",
+   "reference": "conical shadow",
+   "passed": true
+  },
+  {
+   "name": "Eclipse umbra entry and exit",
+   "measured": 0.15108596375102934,
+   "limit": 1.0,
+   "unit": "s",
+   "reference": "conical shadow",
+   "passed": true
+  },
+  {
+   "name": "Sun direction, 40 dates in 2025-2029",
+   "measured": 2.1342681491255807e-06,
+   "limit": 0.01,
+   "unit": "deg",
+   "reference": "astropy",
+   "passed": true
+  },
+  {
+   "name": "Moon direction, 40 dates in 2025-2029",
+   "measured": 0.0019217619654669888,
+   "limit": 0.01,
+   "unit": "deg",
+   "reference": "astropy",
+   "passed": true
+  },
+  {
+   "name": "Earth orientation, 40 dates in 2025-2029",
+   "measured": 0.0026391283607049994,
+   "limit": 0.01,
+   "unit": "deg",
+   "reference": "ERFA IAU 2006",
+   "passed": true
+  },
+  {
+   "name": "Magnetic field vector, polar orbit",
+   "measured": 0.08943409804226313,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "IGRF-14, ppigrf",
+   "passed": true
+  },
+  {
+   "name": "Air density over one orbit",
+   "measured": 0.23057614088352052,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "NRLMSISE-00, pymsis",
+   "passed": true
+  },
+  {
+   "name": "Gravity gradient force and torque",
+   "measured": 0.0006468267036470459,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "hand formula",
+   "passed": true
+  },
+  {
+   "name": "Residual dipole force and torque",
+   "measured": 9.716963605782678e-09,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "hand formula",
+   "passed": true
+  },
+  {
+   "name": "Drag force and torque",
+   "measured": 0.016946261876537572,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "hand formula",
+   "passed": true
+  },
+  {
+   "name": "Solar pressure force and torque",
+   "measured": 0.5143280177290149,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "hand formula",
+   "passed": true
+  },
+  {
+   "name": "Start position from a TLE",
+   "measured": 0.6115658829670313,
+   "limit": 20,
+   "unit": "m",
+   "reference": "sgp4 and astropy frames",
+   "passed": true
+  }
+ ]
+}

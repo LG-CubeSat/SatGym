@@ -1,0 +1,195 @@
+"""Serve the app on this computer only."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+import threading
+import urllib.request
+import webbrowser
+from importlib.resources import files
+from pathlib import Path
+
+import uvicorn
+import yaml
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.staticfiles import StaticFiles
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from cubesat_adcs.app.session import Session
+from cubesat_adcs.config.loader import presets
+
+HERE = Path(str(files("cubesat_adcs") / "app"))
+LOCAL = ["127.0.0.1", "localhost"]
+
+
+def same_site(headers) -> bool:
+    """Refuse other web pages that try to reach this server through the browser."""
+    origin = headers.get("origin")
+    return origin is None or origin == f"http://{headers.get('host')}"
+
+
+class Hub:
+    """Passes snapshots from the simulation thread to every open browser tab."""
+
+    def __init__(self):
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.queues: set[asyncio.Queue] = set()
+
+    def publish(self, message: dict) -> None:
+        if self.loop and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self._spread, message)
+
+    def _spread(self, message: dict) -> None:
+        for q in self.queues:
+            if q.qsize() < 200 or message["type"] != "sample":  # a stalled tab loses samples
+                q.put_nowait(message)
+
+
+class Validation:
+    """Runs ``cubesat-adcs validate`` in the background."""
+
+    def __init__(self, folders: list[Path]):
+        self.folders, self.process, self.log = folders, None, []
+
+    def start(self) -> None:
+        if self.process and self.process.poll() is None:
+            return
+        self.log = []
+        command = [sys.executable, "-m", "cubesat_adcs.cli", "validate", "--out", self.folders[0]]
+        self.process = subprocess.Popen(
+            [str(x) for x in command],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
+
+    def _read(self, process) -> None:
+        for line in process.stdout:
+            if line.startswith(("PASS", "FAIL")):
+                self.log.append(line.strip())
+
+    def folder(self) -> Path | None:
+        return next((f for f in self.folders if (f / "results.json").exists()), None)
+
+    def report(self) -> dict:
+        folder = self.folder()
+        found = json.loads((folder / "results.json").read_text("utf-8")) if folder else {}
+        images = sorted(p.name for p in folder.glob("*.png")) if folder else []
+        running = self.process is not None and self.process.poll() is None
+        return (
+            {"checks": [], "finished": None}
+            | found
+            | {
+                "images": images,
+                "running": running,
+                "log": self.log,
+            }
+        )
+
+
+def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
+    hub = Hub()
+    validation = Validation([Path("runs/validation"), Path("docs/validation")])
+    session = Session(hub.publish)
+
+    async def index(request: Request):
+        return FileResponse(HERE / "static" / "index.html")
+
+    async def list_scenarios(request: Request):
+        items = []
+        for path in sorted(scenarios.glob("*.yaml")):
+            text = path.read_text(encoding="utf-8")
+            first = text.splitlines()[0] if text else ""
+            about = first.removeprefix("#").strip() if first.startswith("#") else ""
+            items.append({"name": path.stem, "about": about, "yaml": text})
+        return JSONResponse({"scenarios": items, "presets": presets()})
+
+    async def progress(request: Request):
+        phases = yaml.safe_load((HERE / "progress.yaml").read_text(encoding="utf-8"))
+        return JSONResponse({"phases": phases, "validation": validation.report()})
+
+    async def validate(request: Request):
+        if not same_site(request.headers):
+            return JSONResponse({"error": "cross-site request"}, 403)
+        validation.start()
+        return JSONResponse(validation.report())
+
+    async def plot(request: Request):
+        folder, name = validation.folder(), request.path_params["name"]
+        if folder is None or name not in {p.name for p in folder.glob("*.png")}:
+            return JSONResponse({"error": "not found"}, 404)
+        return FileResponse(folder / name, headers={"Cache-Control": "no-cache"})
+
+    async def live(ws: WebSocket):
+        if not same_site(ws.headers):
+            await ws.close(1008)
+            return
+        await ws.accept()
+        hub.loop = asyncio.get_running_loop()
+        q: asyncio.Queue = asyncio.Queue()
+        for message in session.greeting():
+            q.put_nowait(message)
+        hub.queues.add(q)
+
+        async def send():
+            while True:
+                await ws.send_text(json.dumps(await q.get(), separators=(",", ":")))
+
+        sender = asyncio.create_task(send())
+        try:
+            while True:
+                command = await ws.receive_json()
+                if command.get("cmd") == "quit":
+                    continue
+                session.commands.put(command | {"folder": str(scenarios)})
+        except (WebSocketDisconnect, json.JSONDecodeError):
+            pass
+        finally:
+            hub.queues.discard(q)
+            sender.cancel()
+
+    app = Starlette(
+        routes=[
+            Route("/", index),
+            Route("/api/scenarios", list_scenarios),
+            Route("/api/progress", progress),
+            Route("/api/validate", validate, methods=["POST"]),
+            Route("/api/plots/{name}", plot),
+            WebSocketRoute("/api/live", live),
+            Mount("/", StaticFiles(directory=HERE / "static")),
+        ],
+        middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=[*LOCAL, "testserver"])],
+    )
+    app.state.session = session
+    return app
+
+
+def serve(port: int = 8050, browser: bool = True) -> None:
+    url = f"http://127.0.0.1:{port}"
+    try:
+        with urllib.request.urlopen(f"{url}/api/scenarios", timeout=2):
+            print(f"Already running at {url}")
+            if browser:
+                webbrowser.open(url)
+            return
+    except OSError:
+        pass  # nothing there yet
+    app = create_app()
+    print(f"CubeSat simulator: {url}  (Ctrl+C to stop)", flush=True)
+    if browser:
+        threading.Timer(1.0, webbrowser.open, [url]).start()
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    finally:
+        app.state.session.close()

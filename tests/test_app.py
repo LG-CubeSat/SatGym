@@ -1,0 +1,89 @@
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from cubesat_adcs.app.server import create_app
+
+ROOT = Path(__file__).parents[1]
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    app = create_app()
+    with TestClient(app) as c:
+        yield c
+    app.state.session.close()
+
+
+def until(ws, kind, limit=400):
+    for _ in range(limit):
+        m = ws.receive_json()
+        if m["type"] == kind:
+            return m
+    raise AssertionError(f"no {kind} message")
+
+
+def text(name):
+    return (ROOT / f"configs/scenarios/{name}.yaml").read_text(encoding="utf-8")
+
+
+def test_pages_and_listings(client):
+    assert "CubeSat simulator" in client.get("/").text
+    for path in ("app.js", "views.js", "charts.js", "style.css", "vendor/three.module.js"):
+        assert client.get(f"/{path}").status_code == 200
+    names = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"]}
+    assert {"lg_detumble", "leo_all_sensors"} <= names
+    progress = client.get("/api/progress").json()
+    assert {p["status"] for p in progress["phases"]} <= {"done", "active", "next"}
+    assert all(c["passed"] for c in progress["validation"]["checks"])
+    assert client.get("/api/plots/..%2f..%2fpyproject.toml").status_code == 404
+
+
+def test_run_a_scenario_live(client):
+    with client.websocket_connect("/api/live") as ws:
+        ws.send_json({"cmd": "load", "yaml": text("leo_all_sensors"), "seed": 3})
+        meta = until(ws, "meta")
+        assert (meta["seed"], meta["wheels"], len(meta["sensors"])) == (3, 4, 8)
+        ws.send_json({"cmd": "speed", "value": 100})
+        ws.send_json({"cmd": "play"})
+        sample = until(ws, "sample")
+        while sample["t"] < 5:
+            sample = until(ws, "sample")
+        errors = {k: s["error"] for k, s in sample["sensors"].items() if s["valid"]}
+        # Close to the truth, so readings are matched to the moment they were taken.
+        assert errors["gyro"] < 1 and errors["mag"] < 3 and errors["gnss"] < 40
+        ws.send_json({"cmd": "play", "on": False})
+        while until(ws, "state")["playing"]:
+            pass
+    with client.websocket_connect("/api/live") as ws:  # a second tab catches up
+        assert until(ws, "meta")["seed"] == 3
+        assert len(until(ws, "history")["samples"]) > 5
+
+
+def test_mistakes_are_reported_and_keep_the_old_run(client):
+    with client.websocket_connect("/api/live") as ws:
+        ws.send_json({"cmd": "load", "yaml": text("lg_detumble"), "controller": "bdot"})
+        assert until(ws, "meta")["controller"] == "bdot"
+        for bad in ("orbit: [", "just text", text("lg_detumble").replace("500", "50")):
+            ws.send_json({"cmd": "load", "yaml": bad})
+            error = until(ws, "error")["text"]
+            assert error
+        assert error.startswith("orbit.") and "supported range" in error
+        ws.send_json({"cmd": "step"})
+        assert until(ws, "sample")["t"] == pytest.approx(0.05)
+
+
+def test_other_websites_cannot_connect(client):
+    assert client.get("/", headers={"host": "evil.example"}).status_code == 400
+    assert (
+        client.post("/api/validate", headers={"origin": "http://evil.example"}).status_code == 403
+    )
+    evil = {"origin": "http://evil.example"}
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect("/api/live", headers=evil) as ws,
+    ):
+        ws.receive_json()

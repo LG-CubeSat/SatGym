@@ -1,0 +1,288 @@
+"""One live simulation in a background thread, controlled by messages and publishing snapshots."""
+
+from __future__ import annotations
+
+import queue
+import threading
+import time
+import traceback
+from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from pydantic import ValidationError
+
+from cubesat_adcs import frames as F
+from cubesat_adcs.algorithms.control import BDot
+from cubesat_adcs.config import ScenarioTemplate
+from cubesat_adcs.config.schema import Scenario
+from cubesat_adcs.sensors.bank import Reading
+from cubesat_adcs.simulation import Simulation
+from cubesat_adcs.truth import Truth
+
+PERIOD = 0.05  # s of real time between snapshots
+HISTORY = 3000  # samples kept for browsers that connect late
+
+
+def controllers_for(scenario: Scenario) -> list[str]:
+    craft = scenario.spacecraft
+    return (
+        ["none", "bdot"] if craft.actuators.magnetorquers and "mag" in craft.sensors else ["none"]
+    )
+
+
+def explain(e: dict) -> str:
+    """One pydantic error as ``spacecraft.mass_kg: what is wrong``."""
+    where = ".".join(str(x) for x in e["loc"])
+    message = e["msg"].removeprefix("Value error, ")
+    return f"{where}: {message}" if where else message
+
+
+class Session:
+    """Runs one spacecraft at a chosen speed. ``publish`` is called with dictionaries."""
+
+    def __init__(self, publish: Callable[[dict], None]):
+        self.publish = publish
+        self.commands: queue.Queue[dict] = queue.Queue()
+        self.lock = threading.Lock()
+        self.meta: dict | None = None
+        self.history: deque[dict] = deque(maxlen=HISTORY)
+        self.sim: Simulation | None = None
+        self.playing, self.speed = False, 10.0
+        self.thread = threading.Thread(target=self._loop, daemon=True, name="simulation")
+        self.thread.start()
+
+    def close(self) -> None:
+        self.commands.put({"cmd": "quit"})
+        self.thread.join(10)
+
+    def state(self) -> dict:
+        return {"type": "state", "playing": self.playing, "speed": self.speed}
+
+    def greeting(self) -> list[dict]:
+        """Everything a newly connected browser needs."""
+        with self.lock:
+            if self.meta is None:
+                return [self.state()]
+            return [self.meta, {"type": "history", "samples": list(self.history)}, self.state()]
+
+    # ------------------------------------------------------------ thread
+
+    def _loop(self) -> None:
+        torch.set_num_threads(1)
+        due = 0.0  # simulated time we should have reached
+        while True:
+            start = time.perf_counter()
+            try:
+                command = self.commands.get(timeout=None if not self.playing else 1e-4)
+                if command.get("cmd") == "quit":
+                    if self.sim:
+                        self.sim.close()
+                    return
+                self._handle(command)
+                due = self._now()
+                self.publish(self.state())
+                continue
+            except queue.Empty:
+                pass
+            except Exception as e:  # noqa: BLE001  show any mistake in the browser
+                self._fail(e)
+                continue
+            try:
+                due = min(due + PERIOD * self.speed, self._now() + 2 * PERIOD * self.speed)
+                dipoles, power = [], []
+                while self._now() < due - 1e-9 and time.perf_counter() - start < PERIOD:
+                    self._step()
+                    dipoles.append(self.sim.truth.dipole[:, 0].mean(0))
+                    power.append(self.sim.truth.power[:, 0].mean())
+                    if self._now() >= self.end:
+                        self.playing, self.end = False, float("inf")
+                        self.publish(self.state())
+                        break
+                if dipoles:
+                    self._emit(torch.stack(dipoles).mean(0), torch.stack(power).mean())
+            except Exception as e:  # noqa: BLE001
+                self._fail(e)
+            time.sleep(max(0.0, PERIOD - (time.perf_counter() - start)))
+
+    def _fail(self, error: Exception) -> None:
+        self.playing = False
+        if isinstance(error, ValidationError):
+            text = "\n".join(explain(e) for e in error.errors())
+        else:
+            traceback.print_exc()
+            text = str(error) or type(error).__name__
+        self.publish({"type": "error", "text": text})
+        self.publish(self.state())
+
+    def _now(self) -> float:
+        return self.sim.observation.time if self.sim else 0.0
+
+    def _handle(self, c: dict) -> None:
+        kind = c.get("cmd")
+        if kind == "load":
+            self._load(c)
+        elif kind == "play":
+            self.playing = self.sim is not None and bool(c.get("on", True))
+        elif kind == "speed":
+            self.speed = min(max(float(c["value"]), 0.1), 1000.0)
+        elif kind == "controller":
+            self._set_controller(str(c["name"]))
+        elif kind == "step" and self.sim:
+            self.playing = False
+            self._step()
+            self._emit(self.sim.truth.dipole[:, 0].mean(0), self.sim.truth.power[:, 0].mean())
+        else:
+            raise ValueError(f"unknown command {kind!r}")
+
+    def _load(self, c: dict) -> None:
+        tree = yaml.safe_load(c["yaml"])
+        if not isinstance(tree, dict):
+            raise TypeError("the scenario must be a YAML mapping")
+        scenario = ScenarioTemplate(tree, Path(c["folder"])).sample(int(c.get("seed", 0)))
+        sim = Simulation([scenario], workers=0)  # raises before the old one is discarded
+        if self.sim:
+            self.sim.close()
+        self.sim, self.scenario, self.end = sim, scenario, scenario.duration_s
+        self.rows = torch.zeros(1000, sim.pool.layout.width, dtype=torch.float64)
+        self._remember()
+        wanted = str(c.get("controller", "none"))
+        self._set_controller(wanted if wanted in controllers_for(scenario) else "none")
+        with self.lock:
+            self.history.clear()
+            self.meta = self._describe()
+        self.publish(self.meta)
+        self._emit(sim.truth.dipole[-1, 0], sim.truth.power[-1, 0])
+
+    def _set_controller(self, name: str) -> None:
+        if self.sim is None or name not in controllers_for(self.scenario):
+            raise ValueError(f"controller {name!r} does not fit this spacecraft")
+        self.controller = BDot([self.scenario]) if name == "bdot" else None
+        self.controller_name = name
+        if self.meta:
+            self.meta = self.meta | {"controller": name}
+            self.publish({"type": "controller", "name": name})
+
+    def _step(self) -> None:
+        obs = self.sim.observation
+        self.sim.step(None if self.controller is None else self.controller(obs))
+        self._remember()
+
+    # ------------------------------------------------------------ what the browser sees
+
+    def _remember(self) -> None:
+        block, last = self.sim.truth.data[:, 0], self.sim.sensors.tick
+        ticks = torch.arange(last - len(block) + 1, last + 1) % len(self.rows)
+        self.rows[ticks] = block
+
+    def _describe(self) -> dict:
+        s, craft = self.scenario, self.scenario.spacecraft
+        sensors = []
+        for name, cfg in craft.sensors.items():
+            item = {"name": name, "type": cfg.type, "rate_hz": cfg.rate_hz}
+            if hasattr(cfg, "half_angle_deg") and cfg.type != "coarse_sun_sensors":
+                item["half_angle_deg"] = cfg.half_angle_deg
+            if cfg.type in ("fine_sun_sensor", "horizon_sensor", "star_tracker"):
+                item["boresight"] = cfg.mounting.nominal_dcm()[2].tolist()
+            sensors.append(item)
+        return {
+            "type": "meta",
+            "name": s.name,
+            "seed": s.seed,
+            "epoch": s.epoch.isoformat(),
+            "duration_s": s.duration_s,
+            "size_m": craft.size_m,
+            "mass_kg": craft.mass_kg,
+            "craft": craft.name,
+            "provisional": craft.provisional,
+            "sensors": sensors,
+            "torquers": self.sim.pool.layout.n_torquers,
+            "wheels": self.sim.pool.layout.n_wheels,
+            "controllers": controllers_for(s),
+            "controller": self.controller_name,
+        }
+
+    def _emit(self, dipole: torch.Tensor, power: torch.Tensor) -> None:
+        """Publish the current state, with coil dipole and power averaged since the last one."""
+        t = self.sim.truth[-1, 0]
+
+        def numbers(x) -> list[float]:
+            return [float(f"{v:.7g}") for v in torch.as_tensor(x).flatten().tolist()]
+
+        sample = {
+            "type": "sample",
+            "t": round(self._now(), 6),
+            "q": numbers(t.q_BN),
+            "rate": numbers(torch.rad2deg(t.omega_B)),
+            "r": numbers(t.position_N / 1e3),
+            "v": numbers(t.velocity_N / 1e3),
+            "sun": numbers(F.normalize(t.sun_offset_N)),
+            "field": numbers(t.field_B * 1e6),
+            "field_N": numbers(F.normalize(t.field_N)),
+            "earth": numbers(t.dcm_PN),
+            "lit": float(t.illumination),
+            "power": float(power),
+            "dipole": numbers(dipole),
+            "wheels": numbers(t.wheel_speed * 60 / (2 * np.pi)),
+            "sensors": {k: self._assess(k, r) for k, r in self.sim.observation.items()},
+        }
+        with self.lock:
+            self.history.append(sample)
+        self.publish(sample)
+
+    def _assess(self, name: str, r: Reading) -> dict:
+        """Compare a reading with the truth at the moment it was taken.
+
+        Uses the mounting that flight software believes in, so a misalignment counts as error.
+        """
+        stamp = float(r.timestamp[0])
+        if not np.isfinite(stamp):
+            return {"valid": False, "age": None, "error": None}
+        out = {"valid": bool(r.valid[0]), "age": round(float(r.age[0]), 4), "error": None}
+        if not out["valid"]:
+            return out
+        cfg = self.scenario.spacecraft.sensors[name]
+        tick = round(stamp * self.scenario.timing.dynamics_hz)
+        if self.sim.sensors.tick - tick >= len(self.rows):
+            return out
+        truth = Truth(self.rows[tick % len(self.rows)], self.sim.pool.layout)
+        C_SB = torch.as_tensor(cfg.mounting.nominal_dcm())
+        value = r.value[0].double().cpu()
+        kind = cfg.type
+
+        def angle(a, b):
+            return float(torch.rad2deg(torch.atan2(F.cross(a, b).norm(), F.dot(a, b))))
+
+        def body(v):
+            return C_SB.T @ v
+
+        if kind == "gyroscope":
+            out |= {
+                "error": float(torch.rad2deg((body(value) - truth.omega_B).norm())),
+                "unit": "deg/s",
+            }
+        elif kind == "accelerometer":
+            out |= {"error": float((body(value) - truth.accel_B).norm() * 1e3), "unit": "mm/s²"}
+        elif kind == "magnetometer":
+            field = body(value)
+            out |= {"error": float((field - truth.field_B).norm() * 1e6), "unit": "µT"}
+            out["value"] = [round(float(x) * 1e6, 4) for x in field]
+        elif kind == "coarse_sun_sensors":
+            out["value"] = [round(float(x), 3) for x in value]
+        elif kind == "fine_sun_sensor":
+            sun = F.normalize(F.rotate(truth.q_BN, truth.sun_offset_N))
+            out |= {"error": angle(body(value), sun), "unit": "deg"}
+        elif kind == "horizon_sensor":
+            down = F.normalize(F.rotate(truth.q_BN, -truth.position_N))
+            out |= {"error": angle(body(value), down), "unit": "deg"}
+        elif kind == "gnss":
+            fixed = truth.dcm_PN @ truth.position_N
+            out |= {"error": float((value[:3] - fixed).norm()), "unit": "m"}
+        elif kind == "star_tracker":
+            expected = F.mul(truth.q_BN, F.from_dcm(C_SB))
+            error = float(torch.rad2deg(F.error_angle(expected, value)) * 3600)
+            out |= {"error": error, "unit": "arcsec"}
+        return out
