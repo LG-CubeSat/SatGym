@@ -162,6 +162,8 @@ class Renderer:
             return
         needed = camera.unique()
         missing = needed[self._slot[needed] < 0]
+        if not len(missing):  # split() would still give one empty part
+            return
         for part in missing.split(64):
             idle = ~torch.isin(self._owner, needed)
             # Empty rows first, then rows of cameras that this batch does not use.

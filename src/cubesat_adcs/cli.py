@@ -119,6 +119,64 @@ def _spread(x) -> str:
     return f"{x[0]:.3g}" if len(x) == 1 else f"{x.min():.3g} to {x.max():.3g}"
 
 
+@app.command()
+def record(
+    scenario: Annotated[Path, typer.Argument(help="Scenario YAML file.", exists=True)],
+    out: Annotated[Path, typer.Option(help="New folder for the recording.")],
+    count: Annotated[int, typer.Option(help="Number of trajectories.", min=1)] = 100,
+    seed: Annotated[int, typer.Option(help="First seed. Each trajectory adds one.")] = 0,
+    duration: Annotated[float | None, typer.Option(help="Seconds per trajectory.")] = None,
+    controller: Annotated[str, typer.Option(help="none or bdot.")] = "none",
+    workers: Annotated[int | None, typer.Option(help="Physics processes. 0: none.")] = None,
+) -> None:
+    """Record trajectories and sensor data for training, split by trajectory."""
+    import torch
+
+    from cubesat_adcs.algorithms.control import BDot
+    from cubesat_adcs.config import ScenarioTemplate
+    from cubesat_adcs.data import record as run
+
+    if controller not in ("none", "bdot"):
+        raise typer.BadParameter("controller must be none or bdot")
+    torch.set_num_threads(1)
+    template, law = ScenarioTemplate.load(scenario), BDot if controller == "bdot" else None
+    try:
+        store = run(
+            template,
+            out,
+            count,
+            seed,
+            duration,
+            law,
+            workers=workers,
+            progress=lambda done: typer.echo(f"{done} of {count} trajectories"),
+        )
+    except (ValueError, FileExistsError) as e:
+        raise typer.BadParameter(str(e)) from None
+    size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file()) / 1e6
+    parts = ", ".join(f"{k} {len(v)}" for k, v in store.about["splits"].items())
+    typer.echo(f"saved to {out} ({size:,.0f} MB): {parts}; {len(store.faults)} fault events")
+
+
+@app.command()
+def export(
+    recording: Annotated[Path, typer.Argument(help="Folder made by record.", exists=True)],
+    out: Annotated[Path, typer.Option(help="New folder for the images.")],
+    split: Annotated[str, typer.Option(help="train, validation, test or all.")] = "test",
+    count: Annotated[int | None, typer.Option(help="How many images. Default: every one.")] = None,
+    device: Annotated[str | None, typer.Option(help="cpu or cuda. Default: cuda if any.")] = None,
+) -> None:
+    """Render the star camera images of a recording as 16-bit PNG files with labels."""
+    from cubesat_adcs.data import FrameDataset, TrajectoryStore, export_frames
+
+    try:
+        frames = FrameDataset(TrajectoryStore(recording), split, device=device)
+        n = export_frames(frames, out, count)
+    except (ValueError, FileExistsError) as e:
+        raise typer.BadParameter(str(e)) from None
+    typer.echo(f"{n} images and labels.csv saved to {out}")
+
+
 @app.command("app")
 def app_(
     port: Annotated[int, typer.Option(help="Port on this computer.")] = 8050,

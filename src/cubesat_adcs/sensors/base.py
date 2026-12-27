@@ -166,9 +166,13 @@ class SensorModel:
         """degC for each sample, [K, N] or [1, N] if it never changes."""
         if not self.warm_at.shape[1]:
             return self.tensor(self.warm.T)
-        now = self.now.time.cpu().numpy()
-        index = (now[..., None] >= self.warm_at - 1e-9).sum(-1)
-        return self.tensor(np.take_along_axis(self.warm[None], index[..., None], -1)[..., 0])
+        return self.temperature_at(self.now.time, np.arange(self.n))
+
+    def temperature_at(self, time: Tensor, craft: np.ndarray) -> Tensor:
+        """degC of the given spacecraft at times [..., len(craft)]."""
+        now = time.cpu().numpy()[..., None]
+        index = (now >= self.warm_at[craft] - 1e-9).sum(-1)
+        return self.tensor(self.warm[craft, index])
 
     def random(self, stream: str, normals: int, uniforms: int = 0) -> tuple[Tensor, Tensor]:
         """Random numbers for the current samples. Each stream is independent of the others."""

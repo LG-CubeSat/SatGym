@@ -77,13 +77,14 @@ class Simulation:
         device="cpu",
         viz_file: str | None = None,
         draw: bool = True,  # False leaves camera images empty
+        track: bool = False,  # keep sensors.held_truth, the truth about each current reading
     ):
         self.device = device
         self.pool = SimPool(scenarios, workers, viz_file)
         timing = scenarios[0].timing
         self.ticks = round(timing.dynamics_hz / timing.control_hz)
         self.dt = 1 / timing.control_hz
-        self.sensors = SensorBank(scenarios, device, draw)
+        self.sensors = SensorBank(scenarios, device, draw, track)
         self._stuck: np.ndarray | None = None  # commands that frozen actuators repeat
         self.truth = Truth.from_numpy(self.pool.initial, self.pool.layout, device)
         self.observation = self.sensors.step(self.truth)

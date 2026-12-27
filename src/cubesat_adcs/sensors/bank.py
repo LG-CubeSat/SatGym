@@ -89,6 +89,7 @@ class Waiting(NamedTuple):
     valid: Tensor
     arrived: Tensor
     complete: bool  # every spacecraft has this sample
+    truth: tuple[Tensor | None, Tensor | None]  # its bias and fault severity
 
 
 class SensorBank:
@@ -99,7 +100,9 @@ class SensorBank:
     of the batch or on how time is divided into calls.
     """
 
-    def __init__(self, scenarios: Sequence[Scenario], device="cpu", draw: bool = True):
+    def __init__(
+        self, scenarios: Sequence[Scenario], device="cpu", draw: bool = True, track: bool = False
+    ):
         self.scenarios, self.device, self.draw = list(scenarios), torch.device(device), draw
         self.n, self.hz = len(scenarios), scenarios[0].timing.dynamics_hz
         self.dt = 1 / self.hz
@@ -111,6 +114,10 @@ class SensorBank:
         self._held = {name: self._empty(s) for name, s in self.sensors.items()}
         self._tail: Tensor | None = None  # the last few truth rows, for sensors with history
         self._last: Tensor | None = None  # the newest truth row
+        # Ground truth about the readings software holds now: bias and fault severity by sensor.
+        # Only kept up to date when ``track`` is set, because it costs time.
+        self.track = track
+        self.held_truth: dict[str, tuple[Tensor | None, Tensor | None]] = {}
         self.latest: dict[str, Sample] = {}  # the last block of samples, with their truth
 
     def _build(self, scenarios: Sequence[Scenario]) -> dict[str, SensorModel]:
@@ -211,6 +218,7 @@ class SensorBank:
                         sample.valid[i],
                         sample.arrived[i],
                         whole,
+                        tuple(None if x is None else x[i] for x in (sample.bias, sample.severity)),
                     )
                 )
 
@@ -231,6 +239,8 @@ class SensorBank:
                     if not here.any():
                         continue
                     keep = keep & torch.from_numpy(here).to(self.device)
+                if self.track:
+                    self._follow(name, keep, w.truth)
                 if w.complete and done:
                     self._held[name] = w.value.clone(), w.stamp.clone(), w.valid.clone()
                     continue
@@ -246,6 +256,15 @@ class SensorBank:
             value, stamp, valid = self._held[name]
             readings[name] = Reading(value, stamp, now - stamp, valid)
         return Observation(now, readings)
+
+    def _follow(self, name: str, keep: Tensor, new: tuple) -> None:
+        old = self.held_truth.get(name, (None, None))
+        self.held_truth[name] = tuple(
+            b
+            if a is None
+            else torch.where(keep[:, None], a, torch.zeros_like(a) if b is None else b)
+            for a, b in zip(new, old, strict=True)
+        )
 
     # ------------------------------------------------------------ restarting
 
@@ -267,6 +286,12 @@ class SensorBank:
             value, stamp, valid = (x.clone() for x in self._held[name])
             put(value, at, 0)
             stamp[at], valid[at] = -torch.inf, False
+            if name in self.held_truth:
+                blank = [None if x is None else x.clone() for x in self.held_truth[name]]
+                for x in blank:
+                    if x is not None:
+                        x[at] = 0
+                self.held_truth[name] = tuple(blank)
             self._held[name] = value, stamp, valid
             for i, w in enumerate(self._pending[name]):
                 arrived = w.arrived.clone()

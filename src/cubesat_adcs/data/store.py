@@ -10,6 +10,7 @@ Layout of a folder, with N trajectories::
     scenarios.jsonl              one resolved scenario per line
     faults.jsonl                 one fault event per line
     truth.npy                    [N, steps, columns], float64, see TruthLayout
+    commands.npy                 [N, control steps, actuators], what the controller asked for
     sensors/<name>.<field>.npy   [N, samples, ...]: value, time, ready, valid, arrived, bias,
                                  severity, and for cameras the effect of each fault
 """
@@ -82,6 +83,8 @@ def record(
     steps = round(scenarios[0].duration_s * timing.control_hz)
     shape = (count, steps * ticks + 1, layout.width)
     truth = np.lib.format.open_memmap(out / "truth.npy", "w+", np.float64, shape)
+    shape_u = (count, steps, layout.command_width)
+    orders = np.lib.format.open_memmap(out / "commands.npy", "w+", np.float32, shape_u)
     writer, flown, events = _SensorWriter(out / "sensors", count), [], []
     for first in range(0, count, batch):
         part = scenarios[first : first + batch]
@@ -90,7 +93,10 @@ def record(
             block = np.empty((shape[1], len(part), layout.width))
             block[0] = sim.truth.data.numpy()[0]
             for k in range(steps):
-                sim.step(None if law is None else law(sim.observation))
+                command = None if law is None else law(sim.observation)
+                if command is not None:
+                    orders[first : first + len(part), k] = np.asarray(command)
+                sim.step(command)
                 block[k * ticks + 1 : (k + 1) * ticks + 1] = sim.truth.data.numpy()
         truth[first : first + len(part)] = block.swapaxes(0, 1)
         bank = SensorBank(part, draw=False)
@@ -99,6 +105,7 @@ def record(
         flown += part
         progress(first + len(part))
     truth.flush()
+    orders.flush()
     writer.close()
     write = {"encoding": "utf-8", "newline": "\n"}
     text = "".join(s.model_dump_json() + "\n" for s in flown)
@@ -201,6 +208,7 @@ class TrajectoryStore:
             raise ValueError(f"{folder} was written by another version of this package")
         self.layout = TruthLayout(*self.about["actuators"])
         self.truth = np.load(self.folder / "truth.npy", mmap_mode="r")
+        self.commands = np.load(self.folder / "commands.npy", mmap_mode="r")
         if self.truth.shape[-1] != self.layout.width:
             raise ValueError(f"{folder} has truth columns this version does not know")
         self.dynamics_hz, self.control_hz = self.about["dynamics_hz"], self.about["control_hz"]
