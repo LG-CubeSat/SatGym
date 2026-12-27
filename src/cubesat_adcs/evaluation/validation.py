@@ -498,6 +498,327 @@ def detumble(plots: Path | None = None, craft: int = 8, seconds: float = 3000) -
     ]
 
 
+# ---------------------------------------------------------------- star camera
+
+
+CLEAN = {
+    "prnu": 0,
+    "dsnu": 0,
+    "hot_pixel_fraction": 0,
+    "dead_pixel_fraction": 0,
+    "radiation_hits_cm2_s": 0,
+    "sky_mag_arcsec2": None,
+    "dark_current_e_s": 0,
+    "vignetting": 0,
+    "bodies": False,
+    "stray_light": {"at_30_deg": 0, "floor": 0},
+}
+
+
+def _camera(count: int = 1, device: str = "cpu", scenario: dict | None = None, **changes):
+    """A renderer for ``count`` cameras, and the scenario they belong to."""
+    from cubesat_adcs.optics.renderer import Renderer
+
+    camera = {"type": "star_camera", "mounting": {"boresight": [0, 0, 1]}} | changes
+    s = _scenario(merge(scenario or {}, {"spacecraft": {"sensors": {"camera": camera}}}))
+    config = s.spacecraft.sensors["camera"]
+    return Renderer([config] * count, range(count), device), s
+
+
+def _still(renderer, s, q_SN, **changes):
+    """Exposures of the sky from a fixed spacecraft with no rotation."""
+    import torch
+
+    from cubesat_adcs.optics.catalog import years_since_catalog
+    from cubesat_adcs.optics.scene import Scene
+
+    sim = SpacecraftSim(s)
+    row = {k: torch.from_numpy(sim.initial[0, v].copy()) for k, v in sim.layout.slices.items()}
+    n = len(q_SN)
+
+    def each(x):
+        return x.to(renderer.device).expand(n, *x.shape)
+
+    one = torch.ones((), dtype=torch.float64)
+    values = {
+        "camera": torch.arange(n, device=renderer.device) % len(renderer.configs),
+        "q_SN": q_SN.to(renderer.device)[:, None],
+        "span": each(0 * one),
+        "years": each(one * years_since_catalog(s.epoch)),
+        "position": each(row["position_N"]),
+        "velocity": each(row["velocity_N"] - row["sun_velocity_N"]),
+        "sun": each(row["sun_N"]),
+        "moon": each(row["moon_N"]),
+        "pole": each(row["dcm_PN"][6:9]),
+        "illumination": each(row["illumination"][0]),
+    }
+    return Scene(**(values | changes))
+
+
+def _attitudes(n: int, seed: int = 0):
+    import torch
+
+    q = torch.randn(n, 4, dtype=torch.float64, generator=torch.Generator().manual_seed(seed))
+    return q / q.norm(dim=-1, keepdim=True)
+
+
+def star_positions(plots: Path | None = None) -> list[Check]:
+    """Centroids measured in rendered images against star positions from astropy alone."""
+    from astropy import units as u
+    from astropy.coordinates import GCRS, CartesianRepresentation, SkyCoord
+    from astropy.time import Time
+    from astropy.wcs import WCS
+
+    from cubesat_adcs import frames as F
+    from cubesat_adcs.optics.catalog import fetch_catalog
+
+    renderer, s = _camera(**CLEAN)
+    q = _attitudes(60)
+    scene = _still(renderer, s, q)
+    images = renderer.light(scene).numpy().astype(float)
+
+    rows = np.load(fetch_catalog())
+    rows = rows[rows[:, 6] <= renderer.configs[0].faintest_magnitude]
+    t = _astropy_time(s.epoch, 0.0)
+    sim = SpacecraftSim(s)
+    place, motion = (
+        CartesianRepresentation(sim.initial[0, sim.layout.slices[name]], unit=unit)
+        for name, unit in (("position_N", u.m), ("velocity_N", u.m / u.s))
+    )
+    stars = SkyCoord(
+        rows[:, 1] * u.deg,
+        rows[:, 2] * u.deg,
+        pm_ra_cosdec=rows[:, 3] * u.mas / u.yr,
+        pm_dec=rows[:, 4] * u.mas / u.yr,
+        obstime=Time(1991.25, format="jyear"),
+    )
+    # Proper motion, then aberration and light bending for an observer in this orbit.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        apparent = stars.apply_space_motion(new_obstime=t)
+        apparent = SkyCoord(apparent.ra, apparent.dec).transform_to(
+            GCRS(obstime=t, obsgeoloc=place, obsgeovel=motion)
+        )
+    ra, dec = apparent.ra.deg, apparent.dec.deg
+    focal, height, width = float(renderer.lens.focal[0]), renderer.height, renderer.width
+    errors = []
+    for image, axes in zip(images, F.to_dcm(q).numpy(), strict=True):
+        x, y, z = axes  # camera axes in inertial components
+        a0, d0 = np.arctan2(z[1], z[0]), np.arcsin(z[2])
+        east = np.array([-np.sin(a0), np.cos(a0), 0])
+        north = np.cross(z, east)
+        w = WCS(naxis=2)
+        w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        w.wcs.crval = np.degrees([a0, d0])
+        w.wcs.crpix = [(width + 1) / 2, (height + 1) / 2]
+        turn = np.array([[x @ east, x @ north], [y @ east, y @ north]])
+        w.wcs.cd = np.degrees(1 / focal) * turn.T
+        near = np.cos(np.radians(dec)) * np.cos(np.radians(ra) - a0) * np.cos(d0)
+        near = near + np.sin(np.radians(dec)) * np.sin(d0) > np.cos(np.radians(16))
+        px, py = w.wcs_world2pix(ra[near], dec[near], 0)
+        magnitude = rows[near, 6]
+        inside = (px > 8) & (px < width - 9) & (py > 8) & (py < height - 9) & (magnitude < 6)
+        for i in np.flatnonzero(inside):
+            gap = np.hypot(px - px[i], py - py[i])
+            gap[i] = np.inf
+            if gap.min() < 14:  # another star would pull the centroid
+                continue
+            r, c = round(py[i]), round(px[i])
+            box = image[r - 6 : r + 7, c - 6 : c + 7]
+            grid = np.arange(-6, 7)
+            cx, cy = (box.sum(0) @ grid) / box.sum(), (box.sum(1) @ grid) / box.sum()
+            errors.append(np.hypot(c + cx - px[i], r + cy - py[i]))
+    errors = np.array(errors)
+    if plots:
+        fig, ax = _axes(
+            f"Star images land where astropy puts them ({len(errors)} stars)",
+            "Distance from the predicted position (thousandths of a pixel)",
+            "Stars",
+        )
+        ax.hist(errors * 1e3, bins=30, color=BLUE, edgecolor="white", linewidth=1.5)
+        fig.savefig(plots / "star_positions.png")
+    worst = errors.max() if len(errors) > 100 else math.inf
+    return [Check(f"Star image position, worst of {len(errors)}", worst, 0.05, "px", "astropy WCS")]
+
+
+def photon_transfer(plots: Path | None = None) -> list[Check]:
+    """Recover gain and read noise from pairs of evenly lit frames, as in a lab."""
+    import torch
+
+    renderer, _ = _camera(**CLEAN)
+    config = renderer.configs[0]
+    generator = torch.Generator().manual_seed(0)
+    camera = torch.zeros(2, dtype=torch.long)
+    levels = np.concatenate([[0.0], np.geomspace(5, 0.7 * config.full_well_e, 24)])
+    mean, variance = [], []
+    for level in levels:
+        light = torch.full((2, renderer.height, renderer.width), float(level))
+        a, b = renderer.expose(light, camera, generator).double()
+        mean.append(float((a + b).mean() / 2) - config.black_level_dn)
+        # Differencing removes fixed patterns. Rounding to whole counts adds 1/12.
+        variance.append(float((a - b).var() / 2) - 1 / 12)
+    mean, variance = np.array(mean), np.array(variance)
+    slope, offset = np.polyfit(mean, variance, 1, w=1 / (variance + 1))
+    gain, read = 1 / slope, math.sqrt(offset) / slope
+    if plots:
+        fig, ax = _axes(
+            "Noise grows with signal as configured", "Mean signal (counts)", "Variance (counts²)"
+        )
+        x = np.geomspace(0.5, mean[-1], 100)
+        model = x / config.gain + (config.read_noise_e / config.gain) ** 2
+        ax.loglog(x, model, color=ORANGE, lw=2, label="Configured gain and read noise")
+        ax.loglog(mean[1:], variance[1:], "o", color=BLUE, ms=5, mec="white", label="Images")
+        ax.legend(frameon=False, labelcolor="#191919", loc="upper left")
+        fig.savefig(plots / "photon_transfer.png")
+    return [
+        Check("Camera gain", 100 * abs(gain / config.gain - 1), 5, "%", "photon transfer curve"),
+        Check(
+            "Camera read noise",
+            100 * abs(read / config.read_noise_e - 1),
+            5,
+            "%",
+            "photon transfer curve",
+        ),
+    ]
+
+
+def camera_bodies(plots: Path | None = None) -> list[Check]:
+    """Sizes of the Earth and Moon in the image, and brightness of the Moon and Sun."""
+    import torch
+
+    from cubesat_adcs import frames as F
+    from cubesat_adcs.optics.photometry import photon_flux
+
+    away = {"stars": False, "bodies": True, "limb_glow": 0, "distortion": [0, 0, 0, 0]}
+    plain = CLEAN | away
+
+    def looking(direction):
+        z = direction / np.linalg.norm(direction)
+        x = np.cross(z, [0.3, 0.5, 0.8])
+        x /= np.linalg.norm(x)
+        return F.from_dcm(torch.from_numpy(np.stack([x, np.cross(z, x), z])))[None]
+
+    # Full Moon on 2026-03-03, from astropy.
+    s0 = {"epoch": "2026-03-03T11:38:00Z"}
+    renderer, s = _camera(scenario=s0, resolution=[128, 128], focal_length_mm=80, **plain)
+    scene = _still(renderer, s, _attitudes(1))
+    r, moon, sun = (x[0].numpy() for x in (scene.position, scene.moon, scene.sun))
+    r = -r if r @ moon < 0 else r  # keep the Earth out of the way
+    scene = _still(renderer, s, looking(moon - r), position=torch.from_numpy(r)[None])
+    image = renderer.light(scene)[0].double()
+    d = np.linalg.norm(moon - r)
+    f = float(renderer.lens.focal[0])
+    middle = image[60:68, 60:68].mean()  # the limb can be brighter than the rest
+    radius = math.sqrt(float((image > middle / 2).sum()) / math.pi)
+    expected = f * math.tan(math.asin(1737.4e3 / d))
+    collect = float(renderer.collect[0])
+    zero = torch.zeros(())
+    band = tuple(renderer.configs[0].band_nm)
+    total = float(image.sum()) / (float(photon_flux(zero, zero + 0.65, band)) * collect)
+    phase = np.degrees(
+        np.arccos(np.clip((r - moon) @ (sun - moon) / d / np.linalg.norm(sun - moon), -1, 1))
+    )
+    # Allen: V = -12.73 at mean distance and zero phase, fading 0.026 mag per degree.
+    v = (
+        -12.73
+        + 0.026 * phase
+        + 5 * math.log10(d / 384400e3)
+        + 5 * math.log10(np.linalg.norm(sun - moon) / AU)
+    )
+
+    # The Earth's edge, looking at the horizon along the equator and over a pole.
+    edge = []
+    renderer, s = _camera(**plain)
+    pole = _still(renderer, s, _attitudes(1)).pole[0].numpy()
+    side = np.cross(pole, [1.0, 0, 0])
+    side /= np.linalg.norm(side)
+    for up, along, bulge in (
+        (side, np.cross(pole, side), 6378137.0),
+        (pole, side, None),
+    ):
+        r = up * 6.9e6
+        sunward = up * AU
+        if bulge:  # the equator is a circle
+            dip = math.acos(bulge / 6.9e6)
+        else:  # tangent from a point on the axis to an ellipse
+            y = 6356752.3142**2 / 6.9e6
+            x = 6378137.0 * math.sqrt(1 - (y / 6356752.3142) ** 2)
+            dip = math.atan2(6.9e6 - y, x)
+        z = along * math.cos(dip) - up * math.sin(dip)
+        x_axis = np.cross(up, z)
+        x_axis /= np.linalg.norm(x_axis)
+        q = F.from_dcm(torch.from_numpy(np.stack([x_axis, np.cross(z, x_axis), z])))[None]
+        scene = _still(
+            renderer,
+            s,
+            q,
+            position=torch.from_numpy(r)[None],
+            sun=torch.from_numpy(sunward)[None],
+        )
+        image = renderer.light(scene)[0].double().numpy()
+        # The horizon should cross the central columns half way down, at row 255.5.
+        column = image[::-1, 255:257].mean(1)  # +y is up here, so flip to put sky first
+        half = column[260] / 2  # just inside the edge, where the ground is as bright
+        k = int(np.argmax(column > half))
+        crossing = k - (column[k] - half) / (column[k] - column[k - 1])
+        edge.append(abs(crossing - 255.5))
+    irradiance = 1361.0  # W/m^2; photons in the band from a 5772 K blackbody
+    lam = np.linspace(100e-9, 20e-6, 400000)
+    power = lam**-5 / np.expm1(6.62607015e-34 * 299792458 / (1.380649e-23 * 5772 * lam))
+    inside = (lam > band[0] * 1e-9) & (lam < band[1] * 1e-9)
+    photons = (power * lam)[inside].sum() / power.sum() * irradiance / (6.62607015e-34 * 299792458)
+    ours = float(photon_flux(zero - 26.74, zero + 0.65, band))
+    return [
+        Check("Moon radius in the image", 100 * abs(radius / expected - 1), 1, "%", "geometry"),
+        Check(
+            "Full Moon brightness", abs(-2.5 * math.log10(total) - v), 0.15, "mag", "Allen's tables"
+        ),
+        Check("Earth horizon, equator and pole", max(edge), 0.5, "px", "tangent to an ellipse"),
+        Check(
+            "Sunlight in the camera's band",
+            100 * abs(ours / photons - 1),
+            10,
+            "%",
+            "solar constant",
+        ),
+    ]
+
+
+def camera_speed(plots: Path | None = None) -> list[Check]:
+    """CPU and GPU must agree, and the GPU must be fast enough for training."""
+    import torch
+
+    if not torch.cuda.is_available():
+        return []
+    images = []
+    for device in ("cpu", "cuda"):
+        renderer, s = _camera(device=device, distortion=[-0.08, 0.05, 0, 0])
+        scene = _still(renderer, s, _attitudes(24, 3))
+        images.append(renderer.render(scene).cpu().long())
+    worst = float((images[0] - images[1]).abs().max())
+    renderer, s = _camera(256, "cuda")
+    scene = _still(renderer, s, _attitudes(1024, 4))
+    generator = torch.Generator("cuda").manual_seed(0)
+    renderer.render(scene, generator)
+    torch.cuda.synchronize()
+    start, frames = time.perf_counter(), 0
+    while time.perf_counter() - start < 3:
+        renderer.render(scene, generator)
+        torch.cuda.synchronize()
+        frames += len(scene)
+    rate = frames / (time.perf_counter() - start)
+    return [
+        Check("CPU and GPU frames without noise", worst, 1, "counts", "each other"),
+        Check(
+            "Time per 512x512 frame on the GPU",
+            1e3 / rate,
+            0.2,
+            "ms",
+            f"target 5,000 frames/s; got {rate:,.0f}",
+        ),
+    ]
+
+
 CHECKS: dict[str, Callable[..., list[Check]]] = {
     f.__name__: f
     for f in (
@@ -511,6 +832,10 @@ CHECKS: dict[str, Callable[..., list[Check]]] = {
         density,
         disturbances,
         tle,
+        star_positions,
+        photon_transfer,
+        camera_bodies,
+        camera_speed,
     )
 }
 

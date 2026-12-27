@@ -1,6 +1,9 @@
+import base64
+import io
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -87,3 +90,17 @@ def test_other_websites_cannot_connect(client):
         client.websocket_connect("/api/live", headers=evil) as ws,
     ):
         ws.receive_json()
+
+
+def test_star_camera_images_reach_the_browser(client):
+    with client.websocket_connect("/api/live") as ws:
+        ws.send_json({"cmd": "load", "yaml": text("star_camera"), "seed": 4})
+        assert until(ws, "meta")["camera"] == "camera"
+        ws.send_json({"cmd": "play"})
+        first, second = until(ws, "frame"), until(ws, "frame")
+        assert second["t"] > first["t"] >= 0.15
+        image = Image.open(io.BytesIO(base64.b64decode(second["png"])))
+        assert image.size == (512, 512) and image.mode == "L"
+        assert all(-0.5 <= x <= 511.5 and -0.5 <= y <= 511.5 for x, y, _ in second["stars"])
+        ws.send_json({"cmd": "load", "yaml": text("lg_detumble")})
+        assert until(ws, "meta")["camera"] is None

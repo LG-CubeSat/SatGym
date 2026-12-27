@@ -289,7 +289,7 @@ class Gnss(SensorBase):
 
 
 class StarTracker(SensorBase):
-    """A conventional tracker that reports ``q_SN``. The raw camera is a separate sensor."""
+    """A conventional tracker that reports ``q_SN``. For raw images see :class:`StarCamera`."""
 
     type: Literal["star_tracker"]
     rate_hz: Positive = 5.0
@@ -302,6 +302,140 @@ class StarTracker(SensorBase):
     max_rate_deg_s: Positive = 2.0
 
 
+class StrayLight(Model):
+    """How much light from a bright body outside the image reaches a pixel.
+
+    The ratio of light on the detector to light on the lens, falling with angle from the body.
+    """
+
+    at_30_deg: NonNegative = 1e-7
+    decades_per_10_deg: NonNegative = 1.0
+    floor: NonNegative = 1e-10
+
+
+class Ghost(Model):
+    """A reflection of the Sun or Moon, at ``scale`` times its offset from the image centre."""
+
+    scale: float
+    radius_px: Positive
+    fraction: Fraction
+
+
+class Obstruction(Model):
+    """Something round in front of the lens. The image spans -1 to 1 in both directions."""
+
+    center: Annotated[list[float], Field(min_length=2, max_length=2)]
+    radius: Positive
+    softness: Positive = 0.1
+    opacity: Fraction = 1.0
+
+
+class StarCamera(SensorBase):
+    """Raw images. The reading is the frame, and its timestamp is the middle of the exposure.
+
+    Set a value to zero to switch an effect off.
+    """
+
+    type: Literal["star_camera"]
+    rate_hz: Positive = 5.0
+    latency_s: NonNegative = 0.05  # from the end of the exposure
+    resolution: Annotated[
+        list[Annotated[int, Field(ge=16, le=4096)]], Field(min_length=2, max_length=2)
+    ] = [512, 512]  # width, height
+
+    # Lens
+    focal_length_mm: Positive = 16.0
+    pixel_pitch_um: Positive = 11.0
+    aperture_mm: Positive = 12.0
+    principal_offset_px: Annotated[list[float], Field(min_length=2, max_length=2)] = [0.0, 0.0]
+    distortion: Annotated[list[float], Field(min_length=4, max_length=4)] = [0.0, 0.0, 0.0, 0.0]
+    # k1, k2, p1, p2 as in OpenCV
+    psf_sigma_px: Positive = 0.9
+    defocus_px: NonNegative = 0.0  # radius of the blur circle
+    vignetting: Fraction = 0.2  # extra loss in the corners
+    obstructions: list[Obstruction] = []
+    ghosts: list[Ghost] = []
+    stray_light: StrayLight = StrayLight()
+
+    # Detector
+    exposure_s: Positive = 0.1
+    band_nm: Annotated[list[Positive], Field(min_length=2, max_length=2)] = [450.0, 900.0]
+    quantum_efficiency: Annotated[float, Field(gt=0, le=1)] = 0.4  # with lens losses
+    bit_depth: Annotated[int, Field(ge=8, le=16)] = 12
+    full_well_e: Positive = 30000.0
+    gain_e_per_dn: Positive | None = None  # None: the full well just fits
+    black_level_dn: NonNegative = 64.0
+    read_noise_e: NonNegative = 8.0
+    shot_noise: bool = True
+    dark_current_e_s: NonNegative = 20.0  # at 20 degC
+    dark_doubling_c: Positive = 6.5
+    prnu: NonNegative = 0.01  # pixel-to-pixel sensitivity
+    dsnu: NonNegative = 0.2  # pixel-to-pixel dark current
+    hot_pixel_fraction: Fraction = 1e-4
+    hot_pixel_e_s: NonNegative = 5000.0
+    dead_pixel_fraction: Fraction = 2e-5
+    radiation_hits_cm2_s: NonNegative = 2.0
+    radiation_charge_e: NonNegative = 1500.0  # mean, per pixel crossed
+
+    # Scene
+    stars: bool = True
+    faintest_magnitude: Annotated[float, Field(le=11)] = 8.5
+    aberration: bool = True
+    missing_star_fraction: Fraction = 0.0  # catalogue stars this camera never sees
+    false_stars: NonNegative = 0.0  # mean per frame
+    false_star_magnitudes: Annotated[list[float], Field(min_length=2, max_length=2)] = [3.0, 6.0]
+    sky_mag_arcsec2: Positive | None = 22.0
+    bodies: bool = True
+    earth_albedo: Fraction = 0.3
+    limb_glow: NonNegative = 1.0
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if self.exposure_s > 1 / self.rate_hz * (1 + 1e-9):
+            raise ValueError("the exposure is longer than the time between frames")
+        if self.band_nm[0] >= self.band_nm[1]:
+            raise ValueError("band_nm must go from low to high")
+        if self.half_diagonal_deg > 60:
+            raise ValueError("the field of view is too wide for a flat-field lens model")
+        if self.black_level_dn >= 2**self.bit_depth - 1:
+            raise ValueError("the black level leaves no room for signal")
+        return self
+
+    @property
+    def focal_px(self) -> float:
+        return 1e3 * self.focal_length_mm / self.pixel_pitch_um
+
+    @property
+    def half_diagonal_deg(self) -> float:
+        reach = [
+            r / 2 + abs(o) for r, o in zip(self.resolution, self.principal_offset_px, strict=True)
+        ]
+        # Distortion can pull in light from a little further out.
+        return float(np.degrees(np.arctan(1.03 * np.hypot(*reach) / self.focal_px)))
+
+    @property
+    def collecting_area_m2(self) -> float:
+        return float(np.pi / 4 * (self.aperture_mm * 1e-3) ** 2)
+
+    @property
+    def blur_px(self) -> float:
+        """A disc of radius r has the spread of a Gaussian of r / 2 along each axis."""
+        return float(np.hypot(self.psf_sigma_px, self.defocus_px / 2))
+
+    @property
+    def gain(self) -> float:
+        room = 2**self.bit_depth - 1 - self.black_level_dn
+        return self.gain_e_per_dn or self.full_well_e / room
+
+    @property
+    def dark_rate_e_s(self) -> float:
+        return self.dark_current_e_s * 2 ** ((self.temperature_c - 20) / self.dark_doubling_c)
+
+    @property
+    def lens_key(self) -> tuple:
+        return (self.focal_px, *self.principal_offset_px, *self.distortion)
+
+
 Sensor = Annotated[
     Gyroscope
     | Accelerometer
@@ -310,7 +444,8 @@ Sensor = Annotated[
     | FineSunSensor
     | HorizonSensor
     | Gnss
-    | StarTracker,
+    | StarTracker
+    | StarCamera,
     Field(discriminator="type"),
 ]
 

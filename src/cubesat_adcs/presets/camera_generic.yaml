@@ -1,0 +1,17 @@
+# A CubeSat star camera: 20 deg field, 512 x 512 pixels, f/1.3, 5 frames/s.
+# Typical values. They do not describe any particular product.
+spacecraft:
+  sensors:
+    camera:
+      type: star_camera
+      rate_hz: 5
+      exposure_s: 0.1
+      power_w: 0.6
+      mounting:
+        boresight: [1, 0, 0]
+        misalignment_deg: {dist: normal, std: 0.02, size: 3}
+      distortion: [-0.08, 0.05, 0.0, 0.0]
+      principal_offset_px: {dist: normal, std: 2.0, size: 2}
+      ghosts:
+        - {scale: -0.6, radius_px: 14, fraction: 1.0e-5}
+        - {scale: 0.35, radius_px: 30, fraction: 1.0e-5}

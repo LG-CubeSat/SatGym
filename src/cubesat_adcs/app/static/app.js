@@ -25,6 +25,7 @@ function connect() {
     if (m.type === "sample") add(m);
     else if (m.type === "history") m.samples.forEach(add);
     else if (m.type === "meta") show(m);
+    else if (m.type === "frame") photo(m);
     else if (m.type === "controller") $("controller").value = m.name;
     else if (m.type === "error") fail(m.text);
     else if (m.type === "state") {
@@ -69,6 +70,11 @@ function show(m) {
   $("controller").value = m.controller;
   attitude.load(m);
   orbit.aimed = false;
+  frame = picture = null;
+  $("camera").hidden = !m.camera;
+  $("views").classList.toggle("with-camera", Boolean(m.camera));
+  $("image-note").textContent = "Waiting for the first image.";
+  $("image").width = $("image").width;
   $("charts").replaceChildren();
   charts = [new TimeChart($("charts"), { title: "Body rate", unit: "deg/s", series: XYZ(), read: (s) => s.rate })];
   if (m.torquers === 3) charts.push(new TimeChart($("charts"), { title: "Coil dipole, average", unit: "A m²", series: XYZ(), read: (s) => s.dipole }));
@@ -83,6 +89,38 @@ function show(m) {
     return row;
   }));
   $("note").textContent = m.provisional.length ? `Placeholder values, not measurements: ${m.provisional.join(", ")}.` : "";
+}
+
+// The newest camera image, with a ring where each bright catalogue star should be.
+let frame, picture;
+async function photo(m) {
+  frame = m;
+  const image = new Image();
+  image.src = `data:image/png;base64,${m.png}`;
+  await image.decode();
+  if (frame !== m) return;
+  picture = image;
+  drawPhoto();
+}
+
+function drawPhoto() {
+  if (!picture) return;
+  const canvas = $("image"), scale = 2, g = canvas.getContext("2d");
+  canvas.width = frame.width * scale;
+  canvas.height = frame.height * scale;
+  g.imageSmoothingEnabled = false;
+  g.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  if ($("mark").checked) {
+    g.strokeStyle = "#d28e05";
+    g.lineWidth = 2;
+    for (const [x, y] of frame.stars) {
+      g.beginPath();
+      g.arc((x + 0.5) * scale, (y + 0.5) * scale, 14, 0, 7);
+      g.stroke();
+    }
+  }
+  const full = frame.saturated > 0.001 ? `, ${(100 * frame.saturated).toFixed(frame.saturated < 0.1 ? 1 : 0)}% of pixels saturated` : "";
+  $("image-note").textContent = `Taken at ${frame.t.toFixed(2)} s. Background ${frame.background.toFixed(0)} counts${full}. Brightened to show faint stars.`;
 }
 
 function add(sample) {
@@ -186,6 +224,7 @@ $("step").onclick = () => send({ cmd: "step" });
 $("speed").onchange = () => send({ cmd: "speed", value: Number($("speed").value) });
 $("controller").onchange = () => send({ cmd: "controller", name: $("controller").value });
 $("frame").onchange = () => { attitude.frame = $("frame").value; fresh = true; };
+$("mark").onchange = drawPhoto;
 $("edit").onclick = () => {
   $("editor").hidden = !$("editor").hidden;
   $("edit").setAttribute("aria-expanded", !$("editor").hidden);

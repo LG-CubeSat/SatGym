@@ -71,6 +71,7 @@ def simulate(
     workers: Annotated[int | None, typer.Option(help="Physics processes. 0: none.")] = None,
     device: Annotated[str, typer.Option(help="Where sensors run: cpu or cuda.")] = "cpu",
     out: Annotated[Path | None, typer.Option(help="Output folder.")] = None,
+    frames: Annotated[bool, typer.Option(help="Save camera images as 16-bit PNG files.")] = False,
     vizard: Annotated[bool, typer.Option(help="Also save a Vizard file (one craft).")] = False,
 ) -> None:
     """Run a scenario and save truth and observations in separate files."""
@@ -97,7 +98,7 @@ def simulate(
 
     torch.set_num_threads(1)  # idle torch threads would compete with the physics processes
     law = BDot(scenarios, device=device) if controller == "bdot" else None
-    log = ObservationLog(law)
+    log = ObservationLog(law, out / "frames" if frames else None)
     start = time.perf_counter()
     viz_file = str(out / "vizard.bin") if vizard else None
     with Simulation(scenarios, workers, device, viz_file) as sim:

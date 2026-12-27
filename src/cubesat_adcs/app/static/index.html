@@ -39,7 +39,7 @@
     <p>Changes apply when you press Load. They are not saved to the file.</p>
   </section>
 
-  <section class="views">
+  <section class="views" id="views">
     <figure>
       <figcaption>Attitude
         <select id="frame" aria-label="Reference frame">
@@ -52,6 +52,13 @@
     <figure>
       <figcaption>Orbit</figcaption>
       <canvas id="orbit"></canvas>
+    </figure>
+    <figure id="camera" hidden>
+      <figcaption>Star camera
+        <label><input type="checkbox" id="mark"> Mark known stars</label>
+      </figcaption>
+      <canvas id="image"></canvas>
+      <p id="image-note"></p>
     </figure>
     <div class="side">
       <dl id="facts"></dl>

@@ -421,6 +421,7 @@ class SpacecraftSim:
             fresh = {
                 "field_N": rec["field"].magField_N,
                 "sun_N": rec["sun"].PositionVector,
+                "sun_velocity_N": rec["sun"].VelocityVector,
                 "moon_N": rec["moon"].PositionVector,
                 "dcm_PN": np.reshape(earth.J20002Pfix, (updates, 9)),
                 "dcm_rate": np.reshape(earth.J20002Pfix_dot, (updates, 9)),

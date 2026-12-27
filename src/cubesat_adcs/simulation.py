@@ -8,36 +8,57 @@ from typing import Self
 
 import numpy as np
 import torch
+from PIL import Image
 from torch import Tensor
 
 from cubesat_adcs.config.schema import Scenario
 from cubesat_adcs.physics.pool import SimPool
-from cubesat_adcs.sensors.bank import Observation, SensorBank
+from cubesat_adcs.sensors.bank import Observation, Reading, SensorBank
 from cubesat_adcs.truth import Truth
 
 Controller = Callable[[Observation], Tensor]
 
 
 class ObservationLog:
-    """Record every observation on its way to a controller, which may be None."""
+    """Record every observation on its way to a controller, which may be None.
 
-    def __init__(self, controller: Controller | None = None):
+    Images are too large to keep in memory. Give a folder for ``frames`` to save each new one
+    as a 16-bit PNG named ``sensor/spacecraft/time in ms``.
+    """
+
+    def __init__(self, controller: Controller | None = None, frames: str | Path | None = None):
         self.controller, self.times = controller, []
+        self.frames = None if frames is None else Path(frames)
         self.readings: dict[str, list] = {}
 
     def __call__(self, obs: Observation) -> Tensor | None:
         self.times.append(obs.time)
         for name, r in obs.items():
-            self.readings.setdefault(name, []).append((r.value, r.timestamp, r.valid))
+            image, kept = r.value.ndim > 2, self.readings.setdefault(name, [])
+            if image and self.frames:
+                self._save_new(name, r, kept[-1][1] if kept else None)
+            value = r.value.new_empty(len(r.value), 0) if image else r.value
+            kept.append((value, r.timestamp, r.valid))
         return None if self.controller is None else self.controller(obs)
+
+    def _save_new(self, name: str, r: Reading, before: Tensor | None) -> None:
+        new = torch.isfinite(r.timestamp)
+        if before is not None:
+            new &= r.timestamp != before
+        for i in new.nonzero()[:, 0].tolist():
+            folder = self.frames / name / f"{i:03d}"
+            folder.mkdir(parents=True, exist_ok=True)
+            image = Image.fromarray(r.value[i].cpu().numpy())
+            image.save(folder / f"{round(float(r.timestamp[i]) * 1e3):09d}.png")
 
     def save(self, path: str | Path) -> None:
         """Arrays ``time`` [steps] and, per sensor, ``name.value`` [steps, spacecraft, dim],
-        ``name.timestamp`` and ``name.valid`` [steps, spacecraft]."""
+        ``name.timestamp`` and ``name.valid`` [steps, spacecraft]. Cameras have no values."""
         arrays = {"time": np.array(self.times)}
         for name, rows in self.readings.items():
             for field, x in zip(("value", "timestamp", "valid"), zip(*rows), strict=True):
-                arrays[f"{name}.{field}"] = torch.stack(x).cpu().numpy()
+                if field != "value" or x[0].shape[-1]:
+                    arrays[f"{name}.{field}"] = torch.stack(x).cpu().numpy()
         np.savez_compressed(path, **arrays)
 
 

@@ -1,7 +1,10 @@
 import pytest
+import torch
 
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.physics.support_data import prefetch
+
+torch.set_num_threads(2)  # test processes share the machine
 
 
 @pytest.fixture(scope="session", autouse=True)

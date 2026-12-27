@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import subprocess
 import sys
 import threading
@@ -49,7 +50,8 @@ class Hub:
 
     def _spread(self, message: dict) -> None:
         for q in self.queues:
-            if q.qsize() < 200 or message["type"] != "sample":  # a stalled tab loses samples
+            # A stalled tab loses samples and images, but nothing else.
+            if q.qsize() < {"sample": 200, "frame": 5}.get(message["type"], math.inf):
                 q.put_nowait(message)
 
 

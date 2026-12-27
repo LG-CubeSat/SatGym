@@ -85,7 +85,9 @@ def test_live_and_offline_sampling_agree(make):
             rows.append(sim.truth.data)
         truth = Truth(torch.cat(rows), sim.pool.layout)
     for k, stream in SensorBank(scenarios).run(truth, chunk=37).items():
-        stored = {round(t, 6): v for t, v in zip(stream.time.tolist(), stream.value, strict=True)}
+        stored = {
+            round(t, 6): v for t, v in zip(stream.time[:, 0].tolist(), stream.value, strict=True)
+        }
         assert live[k] and set(live[k]) <= set(stored)
         for t, v in live[k].items():
             assert torch.equal(v, stored[t]), (k, t)

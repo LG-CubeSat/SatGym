@@ -9,6 +9,9 @@ import torch
 from torch import Tensor
 
 from cubesat_adcs import frames as F
+from cubesat_adcs.optics.catalog import YEAR, years_since_catalog
+from cubesat_adcs.optics.renderer import Renderer
+from cubesat_adcs.optics.scene import Scene
 from cubesat_adcs.sensors.base import SensorModel, VectorErrorModel, quantize
 from cubesat_adcs.truth import Truth
 
@@ -252,6 +255,53 @@ class StarTracker(SensorModel):
         return blank(q, valid), valid
 
 
+class StarCamera(SensorModel):
+    """Raw frames from :class:`cubesat_adcs.optics.renderer.Renderer`."""
+
+    dtype = torch.uint16
+
+    def __init__(self, name, scenarios, device, seed):
+        super().__init__(name, scenarios, device, seed)
+        self.renderer = Renderer(self.configs, [s.seed for s in scenarios], device)
+        exposure = self.param("exposure_s")
+        self.ticks = exposure * self.dynamics_hz  # exposure length in dynamics steps
+        self.history = math.ceil(float(self.ticks.max()) - 1e-9)
+        self.lag = exposure / 2
+        self.q_SB = F.from_dcm(self.C_SB)
+        self.epoch = self.tensor([years_since_catalog(s.epoch) for s in scenarios])
+
+    @property
+    def shape(self):
+        return self.renderer.height, self.renderer.width
+
+    def scene(self, truth: Truth) -> Scene:
+        """Exposures ending at the last of the truth rows [K, H + 1, N], as K * N frames."""
+        q = F.mul(truth.q_BN, self.q_SB).transpose(1, 2).flatten(0, 1)
+        end = truth[:, -1]
+        k = len(end.data)
+
+        def each(x: Tensor) -> Tensor:
+            return x.expand(k, self.n).flatten()
+
+        return Scene(
+            camera=each(torch.arange(self.n, device=self.device)),
+            q_SN=q,
+            span=each(self.ticks),
+            years=(self.epoch + end.time / YEAR).flatten(),
+            position=end.position_N.flatten(0, 1),
+            velocity=(end.velocity_N - end.sun_velocity_N).flatten(0, 1),
+            sun=end.sun_N.flatten(0, 1),
+            moon=end.moon_N.flatten(0, 1),
+            pole=end.dcm_PN[..., 2, :].flatten(0, 1),
+            illumination=end.illumination.flatten(),
+        )
+
+    def measure(self, truth):
+        frames = self.renderer.render(self.scene(truth), self.generator)
+        shape = truth.shape[0], self.n
+        return frames.unflatten(0, shape), torch.ones(shape, dtype=torch.bool, device=self.device)
+
+
 MODELS: dict[str, type[SensorModel]] = {
     "gyroscope": Gyroscope,
     "accelerometer": Accelerometer,
@@ -261,4 +311,5 @@ MODELS: dict[str, type[SensorModel]] = {
     "horizon_sensor": HorizonSensor,
     "gnss": Gnss,
     "star_tracker": StarTracker,
+    "star_camera": StarCamera,
 }

@@ -21,10 +21,14 @@ class SensorModel:
     """One sensor on each of N spacecraft.
 
     Subclasses set ``dim`` and implement :meth:`measure`, which maps truth at the K sample
-    times, shape [K, N], to values [K, N, dim] and the device's own validity flag [K, N].
+    times, shape [K, N], to values [K, N, *shape] and the device's own validity flag [K, N].
+    With ``history`` H it gets [K, H + 1, N] instead, ending at the sample times.
     """
 
     dim: int
+    dtype = DTYPE
+    history = 0  # earlier truth rows each sample needs, for example to cover an exposure
+    lag: Tensor | float = 0.0  # s from the moment a reading describes to its sample time
 
     def __init__(self, name: str, scenarios: Sequence[Scenario], device, seed: Sequence[int]):
         self.name, self.device = name, torch.device(device)
@@ -44,6 +48,11 @@ class SensorModel:
         self.C_SB = self.tensor(np.stack([c.mounting.true_dcm() for c in self.configs]))
         self.position = self.tensor([c.mounting.position_m for c in self.configs])
 
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """Shape of one reading."""
+        return (self.dim,)
+
     def tensor(self, x) -> Tensor:
         return torch.as_tensor(np.asarray(x), dtype=DTYPE, device=self.device)
 
@@ -56,14 +65,16 @@ class SensorModel:
         return torch.randn(shape, generator=self.generator, dtype=DTYPE, device=self.device)
 
     def due(self, first_tick: int, count: int) -> list[int]:
-        """Which of the ticks first..first+count-1 are sample times. Tick 0 always is."""
+        """Which of the ticks first..first+count-1 are sample times. Tick 0 always is,
+        unless the sensor needs history."""
         ratio = self.rate / self.dynamics_hz
+        start = self.history  # a sample that began before the simulation did cannot be taken
 
         def samples_by(tick: int) -> int:
             return math.floor(tick * ratio + 1e-9)
 
         ticks = range(first_tick, first_tick + count)
-        return [t for t in ticks if t == 0 or samples_by(t) > samples_by(t - 1)]
+        return [t for t in ticks if t >= start and (t == 0 or samples_by(t) > samples_by(t - 1))]
 
     def available(self, tick: int) -> int:
         """The first tick at which a sample taken at ``tick`` can be used."""

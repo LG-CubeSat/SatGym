@@ -10,8 +10,8 @@ from functools import cached_property
 class TruthLayout:
     """Names for the columns of a flat truth row. All values are SI.
 
-    ``field_N`` is the geomagnetic field, ``sun_N`` and ``moon_N`` are positions relative to
-    the centre of the Earth, and ``accel_B`` is the non-gravitational acceleration of the body
+    ``field_N`` is the geomagnetic field, ``sun_N`` and ``moon_N`` are positions and
+    ``sun_velocity_N`` a velocity relative to the centre of the Earth, and ``accel_B`` is the non-gravitational acceleration of the body
     origin. ``position_N`` and ``velocity_N`` are those of the centre of mass.
     """
 
@@ -31,6 +31,7 @@ class TruthLayout:
             "accel_B": 3,
             "field_N": 3,
             "sun_N": 3,
+            "sun_velocity_N": 3,
             "moon_N": 3,
             "dcm_PN": 9,
             "illumination": 1,

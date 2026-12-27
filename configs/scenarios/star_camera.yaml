@@ -1,0 +1,5 @@
+# Slowly turning 3U with a raw star camera next to its conventional sensors.
+include: [leo_all_sensors.yaml, preset:camera_generic]
+name: star_camera
+attitude:
+  omega_rad_s: {dist: normal, std: 0.004, size: 3}

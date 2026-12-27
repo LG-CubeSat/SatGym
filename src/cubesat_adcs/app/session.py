@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import queue
 import threading
 import time
@@ -13,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import yaml
+from PIL import Image
 from pydantic import ValidationError
 
 from cubesat_adcs import frames as F
@@ -34,6 +37,14 @@ def controllers_for(scenario: Scenario) -> list[str]:
     )
 
 
+def visible(frame: np.ndarray, top: int, noise: float) -> np.ndarray:
+    """Brighten a raw frame for a screen, so that faint stars show. ``noise`` is in counts."""
+    dark, middle = np.percentile(frame[::4, ::4], [10, 50])
+    low = min(dark - noise, top / 4)
+    high = min(low + 40 * max(middle - dark, noise), top)
+    return (255 * np.clip((frame - low) / (high - low), 0, 1) ** 0.6).astype(np.uint8)
+
+
 def explain(e: dict) -> str:
     """One pydantic error as ``spacecraft.mass_kg: what is wrong``."""
     where = ".".join(str(x) for x in e["loc"])
@@ -50,6 +61,7 @@ class Session:
         self.lock = threading.Lock()
         self.meta: dict | None = None
         self.history: deque[dict] = deque(maxlen=HISTORY)
+        self.frame: dict | None = None  # the newest camera image
         self.sim: Simulation | None = None
         self.playing, self.speed = False, 10.0
         self.thread = threading.Thread(target=self._loop, daemon=True, name="simulation")
@@ -67,7 +79,8 @@ class Session:
         with self.lock:
             if self.meta is None:
                 return [self.state()]
-            return [self.meta, {"type": "history", "samples": list(self.history)}, self.state()]
+            history = {"type": "history", "samples": list(self.history)}
+            return [self.meta, history, *([self.frame] if self.frame else []), self.state()]
 
     # ------------------------------------------------------------ thread
 
@@ -143,7 +156,11 @@ class Session:
         if not isinstance(tree, dict):
             raise TypeError("the scenario must be a YAML mapping")
         scenario = ScenarioTemplate(tree, Path(c["folder"])).sample(int(c.get("seed", 0)))
-        sim = Simulation([scenario], workers=0)  # raises before the old one is discarded
+        kinds = {name: x.type for name, x in scenario.spacecraft.sensors.items()}
+        cameras = [name for name, kind in kinds.items() if kind == "star_camera"]
+        device = "cuda" if cameras and torch.cuda.is_available() else "cpu"
+        sim = Simulation([scenario], 0, device)  # raises before the old one is discarded
+        self.camera, self.frame = cameras[0] if cameras else None, None
         if self.sim:
             self.sim.close()
         self.sim, self.scenario, self.end = sim, scenario, scenario.duration_s
@@ -174,7 +191,7 @@ class Session:
     # ------------------------------------------------------------ what the browser sees
 
     def _remember(self) -> None:
-        block, last = self.sim.truth.data[:, 0], self.sim.sensors.tick
+        block, last = self.sim.truth.data[:, 0].cpu(), self.sim.sensors.tick
         ticks = torch.arange(last - len(block) + 1, last + 1) % len(self.rows)
         self.rows[ticks] = block
 
@@ -185,8 +202,10 @@ class Session:
             item = {"name": name, "type": cfg.type, "rate_hz": cfg.rate_hz}
             if hasattr(cfg, "half_angle_deg") and cfg.type != "coarse_sun_sensors":
                 item["half_angle_deg"] = cfg.half_angle_deg
-            if cfg.type in ("fine_sun_sensor", "horizon_sensor", "star_tracker"):
+            if cfg.type in ("fine_sun_sensor", "horizon_sensor", "star_tracker", "star_camera"):
                 item["boresight"] = cfg.mounting.nominal_dcm()[2].tolist()
+            if cfg.type == "star_camera":
+                item["half_angle_deg"] = cfg.half_diagonal_deg
             sensors.append(item)
         return {
             "type": "meta",
@@ -203,6 +222,7 @@ class Session:
             "wheels": self.sim.pool.layout.n_wheels,
             "controllers": controllers_for(s),
             "controller": self.controller_name,
+            "camera": self.camera,
         }
 
     def _emit(self, dipole: torch.Tensor, power: torch.Tensor) -> None:
@@ -232,6 +252,56 @@ class Session:
         with self.lock:
             self.history.append(sample)
         self.publish(sample)
+        self._show_camera()
+
+    def _show_camera(self) -> None:
+        """Publish the newest image, with where bright stars should be according to the truth."""
+        if self.camera is None:
+            return
+        r = self.sim.observation[self.camera]
+        stamp = float(r.timestamp[0])
+        if not np.isfinite(stamp) or (self.frame and self.frame["t"] == stamp):
+            return
+        cfg = self.scenario.spacecraft.sensors[self.camera]
+        raw = r.value[0].cpu().numpy()
+        top = 2**cfg.bit_depth - 1
+        png = io.BytesIO()
+        noise = max(cfg.read_noise_e / cfg.gain, 1.0)
+        Image.fromarray(visible(raw, top, noise)).save(png, "PNG", compress_level=1)
+        frame = {
+            "type": "frame",
+            "t": stamp,
+            "width": raw.shape[1],
+            "height": raw.shape[0],
+            "png": base64.b64encode(png.getvalue()).decode(),
+            "background": float(np.median(raw)),
+            "saturated": float((raw >= top).mean()),
+            "exposure_s": cfg.exposure_s,
+            "stars": self._expected_stars(stamp),
+        }
+        with self.lock:
+            self.frame = frame
+        self.publish(frame)
+
+    def _expected_stars(self, stamp: float, faintest: float = 5.5) -> list[list[float]]:
+        """Column, row and magnitude of catalogue stars at the middle of the exposure."""
+        sensor = self.sim.sensors.sensors[self.camera]
+        end = round((stamp + sensor.lag[0].item()) * self.scenario.timing.dynamics_hz)
+        ticks = torch.arange(end - sensor.history, end + 1)
+        if self.sim.sensors.tick - int(ticks[0]) >= len(self.rows):
+            return []
+        rows = self.rows[ticks % len(self.rows)][None, :, None].to(self.sim.device)
+        renderer = sensor.renderer
+        scene = sensor.scene(Truth(rows, self.sim.pool.layout))
+        frame, star, u = renderer.visible_stars(scene)
+        bright = renderer.magnitude[star] <= faintest
+        frame, star, u = frame[bright], star[bright], u[bright]
+        ray = F.rotate(scene.middle[frame], u)
+        pixel = renderer.lens.project(ray, scene.camera[frame])
+        size = torch.tensor([renderer.width, renderer.height], device=pixel.device)
+        inside = (ray[:, 2] > 0) & ((pixel > -0.5) & (pixel < size - 0.5)).all(-1)
+        rows = torch.cat([pixel, renderer.magnitude[star, None]], 1)[inside]
+        return [[round(v, 2) for v in row] for row in rows.tolist()]
 
     def _assess(self, name: str, r: Reading) -> dict:
         """Compare a reading with the truth at the moment it was taken.
@@ -245,6 +315,8 @@ class Session:
         if not out["valid"]:
             return out
         cfg = self.scenario.spacecraft.sensors[name]
+        if cfg.type == "star_camera":
+            return out
         tick = round(stamp * self.scenario.timing.dynamics_hz)
         if self.sim.sensors.tick - tick >= len(self.rows):
             return out

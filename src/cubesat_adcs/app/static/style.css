@@ -35,6 +35,9 @@ figure { display: flex; flex-direction: column; height: min(52vh, 620px); min-he
 figcaption { padding: 8px 12px; font-weight: 600; display: flex; gap: 8px; align-items: center; min-height: 42px; }
 figcaption select { font-weight: 400; padding: 2px 6px; color: var(--muted); }
 figure canvas { flex: 1; min-height: 0; width: 100%; display: block; cursor: grab; }
+figcaption label { margin-left: auto; font-weight: 400; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+#image { cursor: default; object-fit: contain; image-rendering: pixelated; background: #000; }
+#image-note { margin: 0; padding: 6px 12px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .side { padding: 12px; overflow: auto; height: min(52vh, 620px); min-height: 300px; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0 0 12px; }
 dt { color: var(--muted); }
@@ -61,5 +64,8 @@ th, td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); font-vari
 .pass { color: #57c96a; } .fail { color: var(--bad); }
 #plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-top: 16px; }
 #plots img { width: 100%; border-radius: 8px; display: block; }
+.with-camera { grid-template-columns: repeat(3, 1fr); }
+.with-camera .side { grid-column: 1 / -1; height: auto; min-height: 0; display: grid; grid-template-columns: 1fr 2fr; gap: 12px 32px; align-items: start; }
+.with-camera .side dl { margin: 0; }
 @media (max-width: 1150px) { .views { grid-template-columns: 1fr 1fr; } .side { grid-column: 1 / -1; height: auto; min-height: 0; } }
-@media (max-width: 720px) { .views { grid-template-columns: 1fr; } #plots { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .views, .with-camera .side { grid-template-columns: 1fr; } #plots { grid-template-columns: 1fr; } }

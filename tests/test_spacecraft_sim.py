@@ -230,7 +230,7 @@ def test_workers_stop_when_the_parent_is_killed(tmp_path):
     r = subprocess.run(
         [sys.executable, str(script)], capture_output=True, text=True, timeout=60, check=False
     )
-    assert "(1, 3, 47)" in r.stdout
+    assert "(1, 3, 50)" in r.stdout
 
 
 def test_reference_radius_matches_astropy():
