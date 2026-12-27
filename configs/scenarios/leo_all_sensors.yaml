@@ -1,0 +1,18 @@
+# Generic 3U with every conventional sensor and actuator, in a randomized LEO orbit.
+include: [preset:cubesat_3u, preset:sensors_generic, preset:actuators_generic]
+name: leo_all_sensors
+epoch: {dist: time, low: 2025-06-01T00:00:00Z, high: 2028-12-31T00:00:00Z}
+duration_s: 600
+orbit:
+  type: keplerian
+  altitude_km: {dist: uniform, low: 400, high: 650}
+  eccentricity: {dist: uniform, low: 0.0, high: 0.005}
+  inclination_deg: {dist: choice, values: [51.6, 97.5]}
+  raan_deg: {dist: uniform, low: 0, high: 360}
+  arg_perigee_deg: {dist: uniform, low: 0, high: 360}
+  true_anomaly_deg: {dist: uniform, low: 0, high: 360}
+attitude:
+  q_BN: {dist: attitude}
+  omega_rad_s: {dist: normal, std: 0.01, size: 3}
+spacecraft:
+  mass_kg: {dist: normal, mean: 4.0, std: 0.2, low: 3.4, high: 4.6}

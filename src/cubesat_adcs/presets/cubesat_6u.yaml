@@ -1,0 +1,8 @@
+# 6u CubeSat: standard outer size, typical mass, uniform box inertia.
+spacecraft:
+  name: cubesat_6u
+  provisional: [mass_kg, center_of_mass_m, residual_dipole_a_m2]
+  mass_kg: 8.0
+  size_m: [0.2263, 0.100, 0.3660]
+  center_of_mass_m: [0.002, -0.002, 0.005]
+  residual_dipole_a_m2: [0.010, 0.010, 0.010]

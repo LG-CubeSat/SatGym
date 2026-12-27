@@ -10,6 +10,7 @@ requires-python = ">=3.11,<3.15"
 dependencies = [
     # 2.13 changes the state registration API; move up deliberately, not by accident.
     "bsk>=2.12,<2.13",
+    "sgp4>=2.25",
     "numpy>=2.0",
     "torch>=2.8",
     "pydantic>=2.7",
@@ -18,9 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "ruff>=0.6"]
 # Independent references used only to check the simulator.
-validation = ["astropy>=6.1", "ppigrf>=2.0", "matplotlib>=3.8"]
+validation = ["astropy>=6.1", "ppigrf>=2.0", "pymsis>=0.10", "matplotlib>=3.8"]
 # bsk-rl hard-pins pytest==7.3.1, so it cannot share an environment with [dev].
 bskrl = ["bsk-rl>=1.4"]
 
@@ -29,6 +30,9 @@ cubesat-adcs = "cubesat_adcs.cli:app"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+cubesat_adcs = ["presets/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

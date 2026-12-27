@@ -1,0 +1,15 @@
+# LG CubeSat slowing the tumble its firmware simulator starts from (about 6 deg/s).
+include: preset:lg_3u
+name: lg_detumble
+epoch: 2026-03-20T12:00:00Z
+duration_s: 3000
+orbit:
+  type: keplerian
+  altitude_km: 500
+  eccentricity: 0.001
+  inclination_deg: 51.6
+  raan_deg: {dist: uniform, low: 0, high: 360}
+  true_anomaly_deg: {dist: uniform, low: 0, high: 360}
+attitude:
+  q_BN: {dist: attitude}
+  omega_rad_s: [0.08, -0.06, 0.045]
