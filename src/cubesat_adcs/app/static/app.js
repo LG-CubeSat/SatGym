@@ -22,7 +22,7 @@ function connect() {
   socket.onmessage = ({ data }) => {
     const m = JSON.parse(data);
     if (first) { first = false; if (m.type === "state") start(); }
-    if (m.type === "sample") add(m);
+    if (m.type === "sample") { m.pace = speed(m.t); add(m); }
     else if (m.type === "history") m.samples.forEach(add);
     else if (m.type === "meta") show(m);
     else if (m.type === "frame") photo(m);
@@ -123,6 +123,17 @@ function drawPhoto() {
   $("image-note").textContent = `Taken at ${frame.t.toFixed(2)} s. Background ${frame.background.toFixed(0)} counts${full}. Brightened to show faint stars.`;
 }
 
+// Simulated seconds per real second, over about the last two seconds.
+const pace = [];
+function speed(t) {
+  const now = performance.now() / 1e3;
+  if (pace.length && t < pace.at(-1)[1]) pace.length = 0;
+  pace.push([now, t]);
+  while (now - pace[0][0] > 2) pace.shift();
+  const [was, then] = pace[0];
+  return now - was > 0.5 ? (t - then) / (now - was) : null;
+}
+
 function add(sample) {
   latest = sample;
   fresh = true;
@@ -145,6 +156,7 @@ function facts(s) {
     "Over": `${Math.abs(lat).toFixed(1)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(lon).toFixed(1)}° ${lon < 0 ? "W" : "E"}`,
     "Sunlight": s.lit >= 1 ? "Full" : s.lit > 0 ? "Partial" : "Eclipse",
     "Average power": `${s.power.toFixed(2)} W`,
+    ...(playing && s.pace ? { "Actual speed": `${s.pace < 10 ? s.pace.toFixed(1) : s.pace.toFixed(0)}x` } : {}),
   };
 }
 

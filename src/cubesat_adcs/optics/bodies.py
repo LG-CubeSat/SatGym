@@ -7,10 +7,13 @@ these, for example with a textured Earth.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import torch
 from torch import Tensor
+
+from cubesat_adcs import frames as F
 
 EARTH_A, EARTH_B = 6378137.0, 6356752.3
 MOON_RADIUS = 1737400.0
@@ -43,6 +46,39 @@ def _dot(rays: Tensor, v: Tensor) -> Tensor:
 
 def _b(x: Tensor) -> Tensor:
     return x[:, None, None]
+
+
+def earthshine(
+    position: Tensor, sun: Tensor, albedo: Tensor, points: int = 200
+) -> tuple[Tensor, Tensor]:
+    """The sunlit ground a spacecraft can see, as patches of a uniform Lambertian sphere.
+
+    From positions relative to the Earth's centre [..., 3], returns unit vectors to each patch
+    [..., points, 3] and the light it sends onto a surface facing it [..., points], as a
+    fraction of sunlight at 1 AU.
+    """
+    r = position.norm(dim=-1, keepdim=True)
+    up, cos_cap = position / r, EARTH_A / r
+    k = torch.arange(points, device=position.device, dtype=position.dtype)
+    z = 1 - (1 - cos_cap) * (k + 0.5) / points
+    phi = k * math.pi * (3 - math.sqrt(5))
+    rho = torch.sqrt((1 - z**2).clamp_min(0))
+    e1 = F.normalize(F.cross(up, up.roll(1, -1) + 0.5))
+    e2 = F.cross(up, e1)
+    ground = (
+        z[..., None] * up[..., None, :]
+        + (rho * torch.cos(phi))[..., None] * e1[..., None, :]
+        + (rho * torch.sin(phi))[..., None] * e2[..., None, :]
+    )
+    to_ground = EARTH_A * ground - position[..., None, :]
+    distance = to_ground.norm(dim=-1)
+    look = to_ground / distance[..., None]
+    sun_distance = sun.norm(dim=-1, keepdim=True)
+    lit = (ground @ (sun / sun_distance)[..., None])[..., 0].clamp_min(0)
+    leaving = -F.dot(ground, look).clamp_max(0)
+    area = 2 * math.pi * EARTH_A**2 * (1 - cos_cap) / points
+    strength = (albedo[..., None] / math.pi) * lit * leaving * area / distance**2
+    return look, strength * (AU / sun_distance) ** 2
 
 
 def earth(v: View) -> Tensor:

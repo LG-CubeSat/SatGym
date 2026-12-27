@@ -158,8 +158,8 @@ class Session:
         scenario = ScenarioTemplate(tree, Path(c["folder"])).sample(int(c.get("seed", 0)))
         kinds = {name: x.type for name, x in scenario.spacecraft.sensors.items()}
         cameras = [name for name, kind in kinds.items() if kind == "star_camera"]
-        device = "cuda" if cameras and torch.cuda.is_available() else "cpu"
-        sim = Simulation([scenario], 0, device)  # raises before the old one is discarded
+        # For one spacecraft the CPU is faster than a GPU, which has a high cost per operation.
+        sim = Simulation([scenario], workers=0)  # raises before the old one is discarded
         self.camera, self.frame = cameras[0] if cameras else None, None
         if self.sim:
             self.sim.close()
@@ -191,7 +191,7 @@ class Session:
     # ------------------------------------------------------------ what the browser sees
 
     def _remember(self) -> None:
-        block, last = self.sim.truth.data[:, 0].cpu(), self.sim.sensors.tick
+        block, last = self.sim.truth.data[:, 0], self.sim.sensors.tick
         ticks = torch.arange(last - len(block) + 1, last + 1) % len(self.rows)
         self.rows[ticks] = block
 
@@ -290,7 +290,7 @@ class Session:
         ticks = torch.arange(end - sensor.history, end + 1)
         if self.sim.sensors.tick - int(ticks[0]) >= len(self.rows):
             return []
-        rows = self.rows[ticks % len(self.rows)][None, :, None].to(self.sim.device)
+        rows = self.rows[ticks % len(self.rows)][None, :, None]
         renderer = sensor.renderer
         scene = sensor.scene(Truth(rows, self.sim.pool.layout))
         frame, star, u = renderer.visible_stars(scene)

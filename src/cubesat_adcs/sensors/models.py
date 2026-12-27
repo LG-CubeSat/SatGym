@@ -9,6 +9,7 @@ import torch
 from torch import Tensor
 
 from cubesat_adcs import frames as F
+from cubesat_adcs.optics.bodies import earthshine
 from cubesat_adcs.optics.catalog import YEAR, years_since_catalog
 from cubesat_adcs.optics.renderer import Renderer
 from cubesat_adcs.optics.scene import Scene
@@ -113,32 +114,7 @@ def earth_albedo(
     The Earth is a uniform Lambertian sphere, integrated over the cap the spacecraft can see.
     ``normals_S`` is [N, heads, 3]; the result is [K, N, heads].
     """
-    device, dtype = truth.data.device, truth.data.dtype
-    r = truth.position_N.norm(dim=-1, keepdim=True)
-    up = truth.position_N / r
-    cos_cap = EARTH_RADIUS / r
-    k = torch.arange(points, device=device, dtype=dtype)
-    z = 1 - (1 - cos_cap) * (k + 0.5) / points
-    phi = k * math.pi * (3 - math.sqrt(5))
-    rho = torch.sqrt((1 - z**2).clamp_min(0))
-    e1 = F.cross(up, up.roll(1, -1) + 0.5)
-    e1 = F.normalize(e1)
-    e2 = F.cross(up, e1)
-    ground = (
-        z[..., None] * up[..., None, :]
-        + (rho * torch.cos(phi))[..., None] * e1[..., None, :]
-        + (rho * torch.sin(phi))[..., None] * e2[..., None, :]
-    )
-    to_ground = EARTH_RADIUS * ground - truth.position_N[..., None, :]
-    distance = to_ground.norm(dim=-1)
-    look = to_ground / distance[..., None]
-    sun = truth.sun_N
-    sun_distance = sun.norm(dim=-1, keepdim=True)
-    lit = (ground @ (sun / sun_distance)[..., None])[..., 0].clamp_min(0)
-    leaving = -F.dot(ground, look).clamp_max(0)
-    area = 2 * math.pi * EARTH_RADIUS**2 * (1 - cos_cap) / points
-    strength = (albedo[:, None] / math.pi) * lit * leaving * area / distance**2
-    strength = strength * (AU / sun_distance) ** 2
+    look, strength = earthshine(truth.position_N, truth.sun_N, albedo, points)
     look_S = F.rotate(truth.q_BN[..., None, :], look) @ C_SB.transpose(-1, -2)
     cosine = look_S @ normals_S.transpose(-1, -2)  # [K, N, points, heads]
     seen = torch.where(cosine > cos_fov[:, None, None], cosine.clamp_min(0), 0.0)

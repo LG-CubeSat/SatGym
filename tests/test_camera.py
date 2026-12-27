@@ -286,6 +286,31 @@ def test_stray_light_falls_with_angle_from_the_sun(make):
     assert level[1] / level[2] == pytest.approx(10, rel=0.05)
 
 
+def test_the_night_side_of_the_earth_is_dark(make):
+    """Glare and ground light must vanish at local midnight, as seen from low orbit."""
+
+    def horizon(s):
+        up = F.normalize(s.position)
+        side = F.normalize(F.cross(up, F.normalize(s.sun)))
+        return side - 0.35 * up  # the edge of the Earth crosses the image
+
+    level = {}
+    for time, sign in (("noon", 1), ("midnight", -1)):
+        camera = CLEAN | {"bodies": True, "stars": False, "stray_light": {}}
+        r, scene = looking_at(make, horizon, **camera)
+        up = F.normalize(scene.sun) * sign
+        object.__setattr__(scene, "position", up * 6.88e6)
+        object.__setattr__(scene, "illumination", torch.full((1,), max(sign, 0)).double())
+        z = F.normalize(F.cross(up, torch.tensor([[0.0, 0, 1]], dtype=torch.float64)) - 0.4 * up)
+        x = F.normalize(F.cross(up, z))
+        q = F.from_dcm(torch.stack([x, F.cross(z, x), z], 1))
+        object.__setattr__(scene, "q_SN", q[:, None].expand(-1, scene.q_SN.shape[1], -1))
+        scene.__dict__.pop("middle", None)
+        level[time] = r.light(scene)[0]
+    assert level["noon"].median() > 30000
+    assert level["midnight"].max() < 5
+
+
 def test_noise_repeats_with_the_seed(make):
     scenarios = crew(make, rate=(0.01, 0, 0), radiation_hits_cm2_s=50)
     truth = record(scenarios, 0.5)

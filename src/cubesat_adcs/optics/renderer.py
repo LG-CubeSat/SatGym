@@ -366,33 +366,23 @@ class Renderer:
     def _stray(self, scene: Scene) -> Tensor:
         """Light scattered inside the baffle and lens, and ghost reflections."""
         camera, r = scene.camera, scene.position
-        middle = scene.middle
-        rays = self.coarse_rays[camera]
-        at_30, decades, floor = self.stray[camera].unbind(-1)
         to_sun, to_moon = scene.sun - r, scene.moon - r
-        up, sunward = F.normalize(r), F.normalize(scene.sun)
-        size = torch.asin(bodies.EARTH_A / r.norm(dim=-1))
         moon_phase = -F.dot(F.normalize(to_moon), F.normalize(scene.sun - scene.moon))
         moon_e = bodies.MOON_ALBEDO * (bodies.MOON_RADIUS / to_moon.norm(dim=-1)) ** 2
-        # Direction, angular radius, and brightness at the camera relative to the Sun at 1 AU.
-        sources = (
-            (to_sun, torch.zeros_like(size), scene.illumination),
-            (
-                -r,
-                size,
-                self.albedo[camera].double() * torch.sin(size) ** 2 * (1 + F.dot(up, sunward)) / 2,
-            ),
-            (to_moon, torch.zeros_like(size), moon_e * (1 + moon_phase) / 2),
+        moon_e = moon_e * (1 + moon_phase) / 2
+        albedo = self.albedo[camera].double() * self.show_bodies[camera]
+        ground, ground_e = bodies.earthshine(r, scene.sun, albedo)
+        # Unit vectors to every source, and their light at the camera relative to the Sun at 1 AU.
+        towards = torch.cat(
+            [F.normalize(to_sun)[:, None], F.normalize(to_moon)[:, None], ground], 1
         )
-        glare = torch.zeros(rays.shape[:-1], dtype=torch.float64, device=self.device)
-        for offset, radius, strength in sources:
-            towards = F.rotate(middle, F.normalize(offset))
-            cosine = torch.einsum("bhwi,bi->bhw", rays, towards).clamp(-1, 1)
-            angle = torch.rad2deg((torch.acos(cosine) - radius[:, None, None]).clamp_min(0))
-            log = torch.log10(at_30.clamp_min(1e-99))[:, None, None]
-            log = log + decades[:, None, None] * (30 - angle) / 10
-            passed = torch.where(at_30[:, None, None] > 0, 10**log, 0.0) + floor[:, None, None]
-            glare += passed * strength[:, None, None]
+        strength = torch.cat([scene.illumination[:, None], moon_e[:, None], ground_e], 1)
+        towards = F.rotate(scene.middle[:, None], towards)
+        rays = self.coarse_rays[camera]
+        cosine = torch.einsum("bhwi,bsi->bhws", rays, towards).clamp(-1, 1)
+        at_30, decades, floor = (x[:, None, None, None] for x in self.stray[camera].unbind(-1))
+        passed = at_30 * 10 ** (decades * (30 - torch.rad2deg(torch.acos(cosine))) / 10) + floor
+        glare = torch.einsum("bhws,bs->bhw", passed, strength)
         glare = glare * (self.sun_flux * self.pixel_e[camera])[:, None, None]
         # The light falls off exponentially, so its logarithm is what interpolates well.
         coarse = glare.clamp_min(1e-9).log().float()
