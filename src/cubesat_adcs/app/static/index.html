@@ -24,6 +24,7 @@
     <label>Seed <input id="seed" type="number" min="0" step="1" value="0"></label>
     <button id="load">Load</button>
     <button id="edit" aria-expanded="false">Edit scenario</button>
+    <button id="tune" aria-expanded="false" hidden>Camera settings</button>
     <span class="gap"></span>
     <label>Controller <select id="controller"></select></label>
     <label>Speed <select id="speed">
@@ -38,6 +39,15 @@
     <textarea id="yaml" spellcheck="false" aria-label="Scenario YAML"></textarea>
     <p>Changes apply when you press Load. They are not saved to the file.</p>
   </section>
+
+  <form id="camera-form" hidden>
+    <div id="camera-fields"></div>
+    <div class="row">
+      <button class="primary">Apply</button>
+      <button type="button" id="camera-reset">Undo all changes</button>
+      <span id="camera-about"></span>
+    </div>
+  </form>
 
   <section class="views" id="views">
     <figure>

@@ -48,10 +48,12 @@ function start() {
 
 function load(controller) {
   $("error").hidden = true;
-  send({ cmd: "load", yaml: $("yaml").value, seed: Number($("seed").value), controller: controller ?? $("controller").value });
+  send({ cmd: "load", yaml: $("yaml").value, seed: Number($("seed").value), controller: controller ?? $("controller").value, camera: tuned });
 }
 
+let tuned = {};  // camera settings changed since the scenario was chosen
 function choose() {
+  tuned = {};
   $("yaml").value = scenarios.find((s) => s.name === $("scenario").value)?.yaml ?? "";
 }
 
@@ -74,6 +76,7 @@ function show(m) {
   $("camera").hidden = !m.camera;
   $("views").classList.toggle("with-camera", Boolean(m.camera));
   $("image-note").textContent = "Waiting for the first image.";
+  settings(m);
   $("image").width = $("image").width;
   $("charts").replaceChildren();
   charts = [new TimeChart($("charts"), { title: "Body rate", unit: "deg/s", series: XYZ(), read: (s) => s.rate })];
@@ -89,6 +92,35 @@ function show(m) {
     return row;
   }));
   $("note").textContent = m.provisional.length ? `Placeholder values, not measurements: ${m.provisional.join(", ")}.` : "";
+}
+
+// One box or tick per camera setting. Settings that were changed stand out.
+function settings(m) {
+  $("tune").hidden = !m.camera;
+  if (!m.camera) $("camera-form").hidden = true;
+  $("tune").setAttribute("aria-expanded", !$("camera-form").hidden);
+  if (!m.camera) return;
+  $("camera-fields").replaceChildren(...m.camera_settings.map((group) => {
+    const box = document.createElement("fieldset");
+    box.append(Object.assign(document.createElement("legend"), { textContent: group.title }));
+    for (const f of group.fields) {
+      const label = document.createElement("label"), input = document.createElement("input");
+      const tick = typeof f.value === "boolean";
+      input.type = tick ? "checkbox" : "number";
+      input.name = f.path;
+      if (tick) input.checked = input.defaultChecked = f.value;
+      else { input.step = "any"; input.required = true; input.value = input.defaultValue = f.value; }
+      label.classList.toggle("changed", f.path in tuned);
+      label.append(Object.assign(document.createElement("span"), { textContent: f.label }), input,
+        Object.assign(document.createElement("small"), { textContent: f.unit }));
+      box.append(label);
+    }
+    return box;
+  }));
+  const [w, h] = m.camera_view_deg, n = Object.keys(tuned).length;
+  $("camera-about").textContent = `Field of view ${w}° x ${h}°. ` + (n
+    ? `${n} setting${n > 1 ? "s" : ""} changed for this run.`
+    : "This is a stand-in camera with typical values, not a real product.");
 }
 
 // The newest camera image, with a ring where each bright catalogue star should be.
@@ -237,6 +269,21 @@ $("speed").onchange = () => send({ cmd: "speed", value: Number($("speed").value)
 $("controller").onchange = () => send({ cmd: "controller", name: $("controller").value });
 $("frame").onchange = () => { attitude.frame = $("frame").value; fresh = true; };
 $("mark").onchange = drawPhoto;
+$("tune").onclick = () => {
+  $("camera-form").hidden = !$("camera-form").hidden;
+  $("tune").setAttribute("aria-expanded", !$("camera-form").hidden);
+};
+$("camera-form").onsubmit = (event) => {
+  event.preventDefault();
+  for (const i of $("camera-form").querySelectorAll("input")) {
+    if (i.type === "checkbox" ? i.checked !== i.defaultChecked : i.value !== i.defaultValue)
+      tuned[i.name] = i.type === "checkbox" ? i.checked : Number(i.value);
+  }
+  const resume = playing;
+  load();
+  if (resume) send({ cmd: "play", on: true });
+};
+$("camera-reset").onclick = () => { tuned = {}; load(); };
 $("edit").onclick = () => {
   $("editor").hidden = !$("editor").hidden;
   $("edit").setAttribute("aria-expanded", !$("editor").hidden);

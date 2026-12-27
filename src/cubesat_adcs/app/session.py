@@ -20,6 +20,7 @@ from pydantic import ValidationError
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.control import BDot
+from cubesat_adcs.app import camera_settings
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.config.schema import Scenario
 from cubesat_adcs.sensors.bank import Reading
@@ -158,6 +159,8 @@ class Session:
         scenario = ScenarioTemplate(tree, Path(c["folder"])).sample(int(c.get("seed", 0)))
         kinds = {name: x.type for name, x in scenario.spacecraft.sensors.items()}
         cameras = [name for name, kind in kinds.items() if kind == "star_camera"]
+        if cameras and c.get("camera"):
+            scenario = camera_settings.apply(scenario, cameras[0], dict(c["camera"]))
         # For one spacecraft the CPU is faster than a GPU, which has a high cost per operation.
         sim = Simulation([scenario], workers=0)  # raises before the old one is discarded
         self.camera, self.frame = cameras[0] if cameras else None, None
@@ -207,6 +210,7 @@ class Session:
             if cfg.type == "star_camera":
                 item["half_angle_deg"] = cfg.half_diagonal_deg
             sensors.append(item)
+        camera = craft.sensors[self.camera] if self.camera else None
         return {
             "type": "meta",
             "name": s.name,
@@ -223,6 +227,13 @@ class Session:
             "controllers": controllers_for(s),
             "controller": self.controller_name,
             "camera": self.camera,
+            "camera_settings": camera_settings.describe(camera) if camera else [],
+            "camera_view_deg": [
+                round(float(np.degrees(2 * np.arctan(n / 2 / camera.focal_px))), 2)
+                for n in camera.resolution
+            ]
+            if camera
+            else None,
         }
 
     def _emit(self, dipole: torch.Tensor, power: torch.Tensor) -> None:

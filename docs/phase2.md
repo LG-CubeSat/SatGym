@@ -33,8 +33,13 @@ cubesat-adcs simulate configs/scenarios/star_camera.yaml --duration 10 --frames
 Python, `obs["camera"].value` is a `uint16` tensor [spacecraft, height, width]. Its timestamp is
 the middle of the exposure.
 
-`preset:camera_generic` is a 20° camera with 512x512 pixels. Its values are typical ones and do not
-describe a real product. All settings are in `StarCamera` in `config/schema.py`.
+`preset:camera_mock` stands in for the real camera until one is chosen: 20° field, 512x512 pixels,
+typical values, not a real product. Three ways to change it:
+
+- **For one run:** press "Camera settings" in the app, edit, and press Apply.
+- **For one scenario:** override any value in the scenario file.
+- **For every scenario:** edit `src/cubesat_adcs/presets/camera_mock.yaml`, which lists every setting
+  with its unit.
 
 ## What is modelled
 

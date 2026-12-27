@@ -29,6 +29,15 @@ nav button[aria-pressed="true"] { color: var(--text); background: #2a2a2a; }
 #error { background: #3a1c1c; border: 1px solid var(--bad); border-radius: 6px; padding: 8px 12px; margin: 0 0 12px; white-space: pre-wrap; }
 #editor textarea { width: 100%; height: 320px; font: 13px/1.45 Consolas, ui-monospace, monospace; resize: vertical; }
 #editor p, #note { color: var(--muted); margin: 6px 0 12px; }
+#camera-form { background: var(--surface); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+#camera-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-bottom: 12px; align-items: start; }
+fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0; padding: 6px 12px 10px; }
+legend { font-weight: 600; padding: 0 4px; }
+fieldset label { display: grid; grid-template-columns: 1fr 110px 62px; gap: 8px; align-items: center; padding: 2px 0; }
+fieldset input[type="number"] { width: 100%; padding: 2px 6px; text-align: right; }
+fieldset input[type="checkbox"] { justify-self: end; }
+fieldset small, #camera-about { color: var(--muted); }
+fieldset .changed span { color: #d28e05; }
 .views { display: grid; grid-template-columns: 1fr 1fr minmax(330px, .8fr); gap: 12px; }
 figure, .side, .chart { margin: 0; background: var(--surface); border-radius: 8px; overflow: hidden; }
 figure { display: flex; flex-direction: column; height: min(52vh, 620px); min-height: 300px; }

@@ -105,3 +105,39 @@ def test_star_camera_images_reach_the_browser(client):
         assert all(-0.5 <= x <= 511.5 and -0.5 <= y <= 511.5 for x, y, _ in second["stars"])
         ws.send_json({"cmd": "load", "yaml": text("lg_detumble")})
         assert until(ws, "meta")["camera"] is None
+
+
+def test_camera_settings_can_be_changed(client):
+    with client.websocket_connect("/api/live") as ws:
+
+        def load(camera):
+            command = {"cmd": "load", "yaml": text("star_camera"), "seed": 4, "camera": camera}
+            ws.send_json(command)
+
+        load({"resolution.0": 128, "resolution.1": 96, "focal_length_mm": 32, "bodies": False})
+        meta = until(ws, "meta")
+        shown = {f["path"]: f["value"] for g in meta["camera_settings"] for f in g["fields"]}
+        assert (shown["resolution.0"], shown["focal_length_mm"], shown["bodies"]) == (
+            128,
+            32,
+            False,
+        )
+        assert meta["camera_view_deg"][0] == pytest.approx(2.52, abs=0.01)
+        ws.send_json({"cmd": "play"})
+        frame = until(ws, "frame")
+        assert (frame["width"], frame["height"]) == (128, 96)
+        for bad, word in (({"exposure_s": 2}, "exposure"), ({"nonsense": 1}, "unknown")):
+            load(bad)
+            assert word in until(ws, "error")["text"]
+
+
+def test_the_mock_camera_file_lists_every_setting():
+    import yaml
+
+    from cubesat_adcs.app.camera_settings import describe
+    from cubesat_adcs.config.schema import StarCamera
+
+    preset = yaml.safe_load((ROOT / "src/cubesat_adcs/presets/camera_mock.yaml").read_text("utf-8"))
+    listed = preset["spacecraft"]["sensors"]["camera"]
+    assert set(listed) == set(StarCamera.model_fields)
+    assert describe(StarCamera(type="star_camera"))
