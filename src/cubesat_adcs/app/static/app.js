@@ -77,6 +77,7 @@ function show(m) {
   $("views").classList.toggle("with-camera", Boolean(m.camera));
   $("image-note").textContent = "Waiting for the first image.";
   settings(m);
+  faultTargets(m);
   $("image").width = $("image").width;
   $("charts").replaceChildren();
   charts = [new TimeChart($("charts"), { title: "Body rate", unit: "deg/s", series: XYZ(), read: (s) => s.rate })];
@@ -121,6 +122,39 @@ function settings(m) {
   $("camera-about").textContent = `Field of view ${w}° x ${h}°. ` + (n
     ? `${n} setting${n > 1 ? "s" : ""} changed for this run.`
     : "This is a stand-in camera with typical values, not a real product.");
+}
+
+// ------------------------------------------------------------ faults
+
+const pretty = (target) => target.replace(/^(\w+)s\.(\d+)$/, (_, name, i) => `${name} ${Number(i) + 1}`).replace(/_/g, " ");
+const title = (type) => meta.faults.flatMap((p) => p.faults).find((f) => f.type === type)?.title ?? type;
+
+function faultTargets(m) {
+  const kept = $("fault-target").value;
+  $("fault-target").replaceChildren(...m.faults.map((p) => new Option(pretty(p.target), p.target)));
+  if (m.faults.some((p) => p.target === kept)) $("fault-target").value = kept;
+  $("break").hidden = !m.faults.length;
+  if (!m.faults.length) $("fault-form").hidden = true;
+  else faultTypes();
+}
+
+function faultTypes() {
+  const kept = $("fault-type").value, offered = meta.faults.find((p) => p.target === $("fault-target").value).faults;
+  $("fault-type").replaceChildren(...offered.map((f) => new Option(f.title, f.type)));
+  if (offered.some((f) => f.type === kept)) $("fault-type").value = kept;
+  explainFault();
+}
+
+function explainFault() {
+  const offered = meta.faults.find((p) => p.target === $("fault-target").value).faults;
+  $("fault-level").textContent = `${Math.round(100 * $("fault-severity").value)}%`;
+  $("fault-about").textContent = `At 100%: ${offered.find((f) => f.type === $("fault-type").value).full}.`;
+}
+
+function faultsNow(s) {
+  $("fault-now").hidden = !s.faults.length;
+  $("fault-now").textContent = "Faults now: " + s.faults.map((f) =>
+    `${pretty(f.target)}, ${title(f.type).toLowerCase()}${["frozen", "failure"].includes(f.type) ? "" : ` ${Math.round(100 * f.severity)}%`}`).join("; ");
 }
 
 // The newest camera image, with a ring where each bright catalogue star should be.
@@ -203,8 +237,10 @@ function draw() {
       Object.assign(document.createElement("dt"), { textContent: k }),
       Object.assign(document.createElement("dd"), { textContent: v }),
     ]));
+    faultsNow(latest);
     [...$("sensors").tBodies[0].rows].forEach((row, i) => {
       const s = latest.sensors[meta.sensors[i].name], cells = row.cells;
+      row.classList.toggle("faulty", latest.faults.some((f) => f.target === meta.sensors[i].name));
       cells[1].textContent = s.age == null ? "Waiting" : s.valid ? "Valid" : "No reading";
       cells[1].className = s.valid ? "pass" : "";
       cells[2].textContent = s.age == null ? "" : `${s.age.toFixed(2)} s`;
@@ -283,6 +319,22 @@ $("camera-form").onsubmit = (event) => {
   load();
   if (resume) send({ cmd: "play", on: true });
 };
+$("break").onclick = () => {
+  $("fault-form").hidden = !$("fault-form").hidden;
+  $("break").setAttribute("aria-expanded", !$("fault-form").hidden);
+};
+$("fault-target").onchange = faultTypes;
+$("fault-type").onchange = $("fault-severity").oninput = explainFault;
+$("fault-form").onsubmit = (event) => {
+  event.preventDefault();
+  $("error").hidden = true;
+  send({ cmd: "inject", fault: {
+    type: $("fault-type").value, targets: [$("fault-target").value], severity: Number($("fault-severity").value),
+    ramp_s: Number($("fault-ramp").value), duration_s: $("fault-duration").value ? Number($("fault-duration").value) : null,
+  } });
+  if (!playing) $("fault-about").textContent = "Added. It starts when the simulation runs.";
+};
+$("fault-clear").onclick = () => send({ cmd: "clear_faults" });
 $("camera-reset").onclick = () => { tuned = {}; load(); };
 $("edit").onclick = () => {
   $("editor").hidden = !$("editor").hidden;

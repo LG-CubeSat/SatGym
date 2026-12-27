@@ -1,0 +1,35 @@
+# LG CubeSat detumbling while things go wrong. Shows most ways to schedule a fault.
+include: lg_detumble.yaml
+name: lg_faults
+duration_s: 1500
+orbit: {raan_deg: 0, true_anomaly_deg: 60}  # from sunlight into the Earth's shadow
+spacecraft:
+  groups:
+    imu: [gyro, accel]  # one chip, so they fail together
+faults:
+  # The gyro drifts, reaching full size after two minutes.
+  - {type: bias, targets: [gyro], severity: 0.4, start_s: 60, ramp_s: 120}
+  # A loose connector: the magnetometer loses samples in bursts.
+  - type: dropout
+    targets: [mag]
+    severity: 0.9
+    start_s: 200
+    duration_s: 300
+    intermittent: {on_s: 8, off_s: 20}
+  # The sun sensor is noisier whenever the spacecraft is in full sunlight.
+  - type: noise
+    targets: [sun]
+    severity: 0.5
+    when: [{quantity: illumination, above: 0.99}]
+  # The whole IMU freezes for 30 s, the first time the tumble falls below 3 deg/s.
+  - type: frozen
+    targets: [imu]
+    duration_s: 30
+    latch: true
+    when: [{quantity: body_rate_deg_s, below: 3}]
+  # One coil weakens at a random time.
+  - type: sensitivity
+    targets: [magnetorquers.1]
+    severity: {dist: uniform, low: 0.3, high: 0.7}
+    start_s: {dist: uniform, low: 300, high: 900}
+    ramp_s: 60

@@ -1,5 +1,6 @@
 """Every check the ``validate`` command makes, so a regression fails the test suite too."""
 
+import json
 import math
 from pathlib import Path
 
@@ -54,3 +55,12 @@ def test_simulate_can_record_for_vizard(tmp_path):
     assert r.exit_code == 0, r.output
     files = [p for p in tmp_path.rglob("*") if p.is_file() and p.suffix != ".npz"]
     assert files and sum(p.stat().st_size for p in files) > 1000
+
+
+def test_simulate_saves_the_faults_that_happened(tmp_path):
+    """The demo scenario, to the point where its sunlight and drift faults have begun."""
+    demo = str(SCENARIOS / "lg_faults.yaml")
+    r = CliRunner().invoke(app, ["simulate", demo, "--duration", "70", "--out", str(tmp_path)])
+    assert r.exit_code == 0 and "2 fault events" in r.output, r.output
+    events = json.loads((tmp_path / "faults.json").read_text())
+    assert {(e["target"], e["type"]) for e in events} == {("sun", "noise"), ("gyro", "bias")}

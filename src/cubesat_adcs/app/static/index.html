@@ -25,6 +25,7 @@
     <button id="load">Load</button>
     <button id="edit" aria-expanded="false">Edit scenario</button>
     <button id="tune" aria-expanded="false" hidden>Camera settings</button>
+    <button id="break" aria-expanded="false">Faults</button>
     <span class="gap"></span>
     <label>Controller <select id="controller"></select></label>
     <label>Speed <select id="speed">
@@ -48,6 +49,21 @@
       <span id="camera-about"></span>
     </div>
   </form>
+
+  <form id="fault-form" hidden>
+    <div class="fault-row">
+      <label>Part <select id="fault-target"></select></label>
+      <label>Fault <select id="fault-type"></select></label>
+      <label>Severity <input id="fault-severity" type="range" min="0.05" max="1" step="0.05" value="0.5">
+        <output id="fault-level">50%</output></label>
+      <label>Grows over <input id="fault-ramp" type="number" min="0" step="any" value="0" required> s</label>
+      <label>Lasts <input id="fault-duration" type="number" min="0.1" step="any" placeholder="for good"> s</label>
+      <button class="primary">Inject</button>
+      <button type="button" id="fault-clear">Clear all faults</button>
+    </div>
+    <p id="fault-about"></p>
+  </form>
+  <p id="fault-now" role="status" hidden></p>
 
   <section class="views" id="views">
     <figure>

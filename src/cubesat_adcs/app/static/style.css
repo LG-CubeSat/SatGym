@@ -38,6 +38,15 @@ fieldset input[type="number"] { width: 100%; padding: 2px 6px; text-align: right
 fieldset input[type="checkbox"] { justify-self: end; }
 fieldset small, #camera-about { color: var(--muted); }
 fieldset .changed span { color: #d28e05; }
+#fault-form { background: var(--surface); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+.fault-row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.fault-row label { color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.fault-row input[type="number"] { width: 92px; }
+.fault-row input[type="range"] { width: 120px; padding: 0; accent-color: var(--x); }
+.fault-row output { width: 38px; font-variant-numeric: tabular-nums; }
+#fault-about { color: var(--muted); margin: 8px 0 0; }
+#fault-now { background: #3a2f1c; border-radius: 6px; padding: 8px 12px; margin: 0 0 12px; }
+#sensors .faulty td:first-child::after { content: " (fault)"; color: #d28e05; }
 .views { display: grid; grid-template-columns: 1fr 1fr minmax(330px, .8fr); gap: 12px; }
 figure, .side, .chart { margin: 0; background: var(--surface); border-radius: 8px; overflow: hidden; }
 figure { display: flex; flex-direction: column; height: min(52vh, 620px); min-height: 300px; }

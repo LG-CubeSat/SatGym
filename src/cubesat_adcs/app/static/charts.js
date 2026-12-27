@@ -12,7 +12,7 @@ function niceStep(span, count) {
 
 export class TimeChart {
   constructor(parent, { title, unit, series, read }) {
-    Object.assign(this, { unit, series, read, times: [], values: series.map(() => []) });
+    Object.assign(this, { unit, series, read, times: [], faulty: [], values: series.map(() => []) });
     const box = document.createElement("div");
     box.className = "chart";
     const head = document.createElement("h3");
@@ -42,8 +42,9 @@ export class TimeChart {
   add(sample) {
     const v = this.read(sample);
     this.times.push(sample.t);
+    this.faulty.push(sample.faults.length > 0);
     this.values.forEach((list, i) => list.push(v[i]));
-    if (this.times.length > LIMIT) { this.times.shift(); this.values.forEach((l) => l.shift()); }
+    if (this.times.length > LIMIT) { this.times.shift(); this.faulty.shift(); this.values.forEach((l) => l.shift()); }
     this.dirty = true;
   }
 
@@ -74,6 +75,15 @@ export class TimeChart {
     const left = 46, right = w - 6, top = 8, bottom = h - 20, t0 = this.times[0], t1 = this.times[n - 1];
     const X = (t) => left + ((t - t0) / (t1 - t0)) * (right - left);
     const Y = (v) => bottom - ((v - low) / (high - low)) * (bottom - top);
+    c.fillStyle = "#3a2f1c";  // a band behind the lines while any fault acts
+    for (let i = 0, from; i <= n; i++) {
+      if (i < n && this.faulty[i]) from ??= i;
+      else if (from != null) {
+        const x = X(this.times[from]);
+        c.fillRect(x, top, Math.max(X(this.times[Math.min(i, n - 1)]) - x, 1), bottom - top);
+        from = null;
+      }
+    }
     c.fillStyle = color("muted");
     c.strokeStyle = color("line");
     c.lineWidth = 1;
@@ -115,6 +125,7 @@ export class TimeChart {
       row.append(key, value, ` ${s.name}`);
       this.tip.append(row);
     });
+    if (this.faulty[i]) this.tip.append(Object.assign(document.createElement("div"), { textContent: "Fault active" }));
     const base = this.canvas.offsetLeft, wide = this.tip.offsetWidth;
     this.tip.style.left = `${base + (x + wide + 14 > w ? x - wide - 10 : x + 10)}px`;
     this.tip.style.top = `${this.canvas.offsetTop + 8}px`;

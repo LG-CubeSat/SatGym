@@ -141,3 +141,34 @@ def test_the_mock_camera_file_lists_every_setting():
     listed = preset["spacecraft"]["sensors"]["camera"]
     assert set(listed) == set(StarCamera.model_fields)
     assert describe(StarCamera(type="star_camera"))
+
+
+def test_inject_and_clear_faults_live(client):
+    with client.websocket_connect("/api/live") as ws:
+        ws.send_json({"cmd": "load", "yaml": text("lg_detumble")})
+        offered = {
+            p["target"]: {f["type"] for f in p["faults"]} for p in until(ws, "meta")["faults"]
+        }
+        assert "sensitivity" in offered["magnetorquers.2"] and "bias" in offered["gyro"]
+        assert "sensitivity" not in offered["gyro"]
+        fault = {"type": "bias", "targets": ["gyro"], "severity": 1, "duration_s": None}
+        ws.send_json({"cmd": "step"})
+        assert until(ws, "sample")["faults"] == []
+        ws.send_json({"cmd": "inject", "fault": fault})
+        for _ in range(3):
+            ws.send_json({"cmd": "step"})
+            sample = until(ws, "sample")
+            if sample["faults"]:
+                break
+        assert sample["faults"] == [{"target": "gyro", "type": "bias", "severity": 1.0}]
+        ws.send_json({"cmd": "step"})
+        assert until(ws, "sample")["sensors"]["gyro"]["error"] > 1
+        ws.send_json({"cmd": "clear_faults"})
+        for _ in range(3):
+            ws.send_json({"cmd": "step"})
+            sample = until(ws, "sample")
+        assert sample["faults"] == [] and sample["sensors"]["gyro"]["error"] < 1
+        ws.send_json({"cmd": "inject", "fault": fault | {"targets": ["nope"]}})
+        while (m := ws.receive_json())["type"] != "error":
+            pass
+        assert "nope" in m["text"]

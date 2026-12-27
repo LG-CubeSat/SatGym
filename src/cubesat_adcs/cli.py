@@ -37,6 +37,17 @@ def benchmark(
 
 
 @app.command()
+def scaling(
+    out: Annotated[Path, typer.Option(help="Folder for results and plots.")] = Path("runs/scaling"),
+    window: Annotated[float, typer.Option(help="Seconds per measurement.")] = 1.0,
+) -> None:
+    """Measure training environments and datasets against batch size (about a minute)."""
+    from cubesat_adcs.evaluation.scaling import run
+
+    run(out, window)
+
+
+@app.command()
 def validate(
     out: Annotated[Path, typer.Option(help="Folder for the report and plots.")] = Path(
         "runs/validation"
@@ -75,6 +86,7 @@ def simulate(
     vizard: Annotated[bool, typer.Option(help="Also save a Vizard file (one craft).")] = False,
 ) -> None:
     """Run a scenario and save truth and observations in separate files."""
+    import json
     import time
 
     import numpy as np
@@ -102,16 +114,19 @@ def simulate(
     start = time.perf_counter()
     viz_file = str(out / "vizard.bin") if vizard else None
     with Simulation(scenarios, workers, device, viz_file) as sim:
-        truth = sim.run(log, log_hz=log_hz)
+        truth, faults = sim.run(log, log_hz=log_hz), sim.fault_log
     took = time.perf_counter() - start
     save_truth(out / "truth.npz", truth, scenarios)
     log.save(out / "observations.npz")
+    (out / "faults.json").write_text(json.dumps(faults, indent=1) + "\n", encoding="utf-8")
 
     rate = torch.rad2deg(truth.omega_B.norm(dim=-1)).cpu().numpy()
     seconds = float(truth.time[-1, 0])
     typer.echo(f"{count} spacecraft for {seconds:g} s in {took:.1f} s")
     typer.echo(f"body rate  start {_spread(rate[0])} deg/s, end {_spread(rate[-1])} deg/s")
     typer.echo(f"mean power {_spread(np.asarray(truth.power.mean(0).cpu()))} W")
+    if faults:
+        typer.echo(f"{len(faults)} fault events, listed in faults.json")
     typer.echo(f"saved to {out}")
 
 

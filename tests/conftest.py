@@ -39,3 +39,8 @@ def make():
         return t.override(changes or {}).sample(seed)
 
     return build
+
+
+def pytest_collection_modifyitems(items):
+    """Start the slow tests first, so that a parallel run does not end waiting for one."""
+    items.sort(key=lambda item: item.get_closest_marker("slow") is None)

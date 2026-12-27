@@ -821,6 +821,102 @@ def camera_speed(plots: Path | None = None) -> list[Check]:
     ]
 
 
+def faults(plots: Path | None = None) -> list[Check]:
+    """Fly the same episodes with and without each fault, and measure the difference."""
+    from cubesat_adcs.simulation import Simulation
+
+    template = ScenarioTemplate({"include": "preset:train_lg", "duration_s": 40})
+    size, craft = 1e-5, 12  # T
+    fault = {"targets": ["mag"], "size": size}
+    cases = [
+        [],
+        [fault | {"type": "noise"}],
+        [fault | {"type": "bias", "severity": 0.5}],
+        [fault | {"type": "bias", "ramp_s": 40}],
+        [{"type": "dropout", "targets": ["mag"], "severity": 0.3}],
+    ]
+    crew = [template.override({"faults": f}).sample(i) for f in cases for i in range(craft)]
+    values, stamps = [], []
+    with Simulation(crew, workers=4) as sim:
+        for _ in range(round(40 / sim.dt)):
+            r = sim.step()["mag"]
+            values.append(r.value.reshape(len(cases), craft, 3).numpy())
+            stamps.append(r.timestamp.reshape(len(cases), craft).numpy())
+    values, stamps = np.stack(values, 1), np.stack(stamps, 1)  # [case, step, craft]
+    change = values - values[0]
+    offset = np.linalg.norm(change, axis=-1)
+    half_way = offset[3, len(offset[3]) // 2 - 1]
+    # A lost sample leaves the old reading in place, so its timestamp does not move.
+    arrived = np.diff(stamps, axis=1) > 0
+    lost = 1 - arrived[4].sum() / arrived[0].sum()
+
+    def percent(x, expected):
+        return 100 * float(np.abs(x / expected - 1).max())
+
+    return [
+        Check("Injected noise", percent(change[1].std(), size), 3, "%", "configured size"),
+        Check(
+            "Injected offset at half severity",
+            percent(offset[2], size / 2),
+            3,
+            "%",
+            "configured size",
+        ),
+        Check(
+            "Drift half way through its ramp",
+            percent(half_way, size / 2),
+            3,
+            "%",
+            "configured ramp",
+        ),
+        Check(
+            "Lost samples at 30% severity", 100 * abs(lost - 0.3), 3, "points", "configured rate"
+        ),
+    ]
+
+
+def episodes(plots: Path | None = None) -> list[Check]:
+    """A seed must give the same episode every time, and splits must share no trajectory."""
+    import tempfile
+
+    from cubesat_adcs.data import FrameDataset, SequenceDataset, record
+    from cubesat_adcs.envs import CubeSatEnv, CubeSatVectorEnv
+
+    template = ScenarioTemplate({"include": "preset:train_lg", "duration_s": 5})
+    actions = np.random.default_rng(0).uniform(-1, 1, (100, 3))
+
+    def fly(env, pick=None):
+        out = [env.reset(seed=40 if pick is None else 40 + pick)[0]]
+        for a in actions:
+            out.append(env.step(a if pick is not None else np.tile(a, (8, 1)))[0])
+        env.close()
+        return np.stack(out)
+
+    # The step that ends an episode shows the next one, so leave it out.
+    first = fly(CubeSatVectorEnv(template, 8, workers=2))[:-1]
+    again = fly(CubeSatVectorEnv(template, 8, workers=0))[:-1]
+    alone = fly(CubeSatEnv(scenario=template), 5)[:-1]
+    apart = max(np.abs(first - again).max(), np.abs(first[:, 5] - alone).max())
+
+    camera = template.override({"include": ["preset:train_lg", "preset:camera_mock"]})
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        store = record(camera, Path(folder) / "r", 40, seconds=2, workers=0)
+        used = []
+        for split in ("train", "validation", "test"):
+            sets = FrameDataset(store, split, device="cpu"), SequenceDataset(store, split, steps=20)
+            used.append({int(i) for d in sets for i in d.trajectories[d.craft]})
+        starts = {i: store.truth[i, 0].tobytes() for i in range(len(store))}
+        del store, sets
+    pairs = [(a, b) for i, a in enumerate(used) for b in used[i + 1 :]]
+    shared = sum(len(a & b) for a, b in pairs)
+    shared += sum(len({starts[i] for i in a} & {starts[i] for i in b}) for a, b in pairs)
+    shared += 40 - len(set.union(*used))  # none may be missing either
+    return [
+        Check("Same seed, episode differs by", float(apart), 0, "", "alone, and other processes"),
+        Check("Trajectories found in two splits", shared, 0, "", "contents of each split"),
+    ]
+
+
 CHECKS: dict[str, Callable[..., list[Check]]] = {
     f.__name__: f
     for f in (
@@ -838,6 +934,8 @@ CHECKS: dict[str, Callable[..., list[Check]]] = {
         photon_transfer,
         camera_bodies,
         camera_speed,
+        faults,
+        episodes,
     )
 }
 

@@ -20,8 +20,9 @@ from pydantic import ValidationError
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.control import BDot
-from cubesat_adcs.app import camera_settings
+from cubesat_adcs.app import camera_settings, fault_panel
 from cubesat_adcs.config import ScenarioTemplate
+from cubesat_adcs.config.faults import Fault
 from cubesat_adcs.config.schema import Scenario
 from cubesat_adcs.sensors.bank import Reading
 from cubesat_adcs.simulation import Simulation
@@ -145,6 +146,10 @@ class Session:
             self.speed = min(max(float(c["value"]), 0.1), 1000.0)
         elif kind == "controller":
             self._set_controller(str(c["name"]))
+        elif kind == "inject" and self.sim:
+            self.sim.inject(Fault.model_validate(c["fault"]))
+        elif kind == "clear_faults" and self.sim:
+            self.sim.clear_faults()
         elif kind == "step" and self.sim:
             self.playing = False
             self._step()
@@ -226,6 +231,7 @@ class Session:
             "wheels": self.sim.pool.layout.n_wheels,
             "controllers": controllers_for(s),
             "controller": self.controller_name,
+            "faults": fault_panel.options(craft),
             "camera": self.camera,
             "camera_settings": camera_settings.describe(camera) if camera else [],
             "camera_view_deg": [
@@ -258,6 +264,9 @@ class Session:
             "power": float(power),
             "dipole": numbers(dipole),
             "wheels": numbers(t.wheel_speed * 60 / (2 * np.pi)),
+            "faults": [
+                f | {"severity": round(f["severity"], 3)} for f in self.sim.sensors.faults.active()
+            ],
             "sensors": {k: self._assess(k, r) for k, r in self.sim.observation.items()},
         }
         with self.lock:
