@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 import numpy as np
@@ -13,11 +14,16 @@ from cubesat_adcs.config.schema import Scenario
 from cubesat_adcs.sensors.bank import Observation
 
 
+def quiet_steps(control_hz: float, sensor_hz: float) -> int:
+    """Control steps the coils must rest for a sensor to take at least one sample."""
+    return max(1, math.ceil(control_hz / sensor_hz - 1e-6))
+
+
 class BDot:
     """Command a dipole opposing the measured rate of change of the field: m = -k dB/dt.
 
-    A running coil can swamp the magnetometer, so the last step of every cycle is quiet and
-    only samples taken at the end of it are used. ``cycle`` counts control steps.
+    A running coil can swamp the magnetometer. The coils therefore rest for one of every
+    ``cycle`` parts, each long enough for one sample, and only samples from a rest are used.
     """
 
     def __init__(
@@ -29,11 +35,15 @@ class BDot:
         device="cpu",
     ):
         if cycle < 2:
-            raise ValueError("a cycle needs at least one active and one quiet step")
+            raise ValueError("a cycle needs at least one active and one quiet part")
         craft = [s.spacecraft for s in scenarios]
         if any(c.actuators.magnetorquers is None for c in craft):
             raise ValueError("B-dot needs magnetorquers")
-        self.gain, self.name, self.cycle = gain, magnetometer, cycle
+        rates = {s.timing.control_hz for s in scenarios}
+        sensors = {c.sensors[magnetometer].rate_hz for c in craft}
+        self.dt = 1 / min(rates)
+        self.quiet = quiet_steps(max(rates), min(sensors))
+        self.gain, self.name, self.cycle = gain, magnetometer, cycle * self.quiet
         self.width = sum(craft[0].actuators.counts())
 
         # Flight software knows the nominal mounting, not the true one.
@@ -64,10 +74,11 @@ class BDot:
                 before, stamp = self.last
                 dt = mag.timestamp - stamp
                 rate = (field - before) / dt.clamp_min(1e-6)[:, None]
-                usable = (mag.valid & (dt > 0) & dt.isfinite())[:, None]
+                rested = obs.time - mag.timestamp < self.quiet * self.dt - 1e-6
+                usable = (mag.valid & rested & (dt > 0) & dt.isfinite())[:, None]
                 dipole = F.matvec(self.allocate, -self.gain * rate) * usable
                 self.held = dipole.nan_to_num().clamp(-self.limit, self.limit)
             self.last = field, mag.timestamp
-        if self.held is not None and phase != self.cycle - 1:
+        if self.held is not None and phase < self.cycle - self.quiet:
             command[:, :coils] = self.held
         return command

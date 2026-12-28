@@ -18,8 +18,12 @@ class Directions:
     """Body directions from magnetometer, Sun and horizon sensors, with their usual errors.
 
     The best sensor comes first. Coarse Sun sensors stand in when there is no fine Sun sensor or
-    it does not see the Sun. The field of the coils is taken off the magnetometer.
+    it does not see the Sun. The field of the coils is taken off the magnetometer, but a coil can be
+    several percent stronger than designed. Readings under a strong coil field are therefore not
+    used, so a controller should rest its coils now and then.
     """
+
+    LOUD = 2e-6  # T, the coil field above which the magnetometer is ignored
 
     COARSE = math.radians(8.0)  # albedo and gain errors of coarse Sun sensors, roughly
 
@@ -82,10 +86,12 @@ class Directions:
         if self.mag:
             r = obs[self.mag]
             b = F.matvec(self.C_BS[self.mag], r.value)
+            ok = usable(r)
             if command is not None and self.coil.shape[1]:
-                b = b - command[:, : self.coil.shape[1]] @ self.coil.mT
+                added = command[:, : self.coil.shape[1]] @ self.coil.mT
+                b, ok = b - added, ok & (added.norm(dim=-1) < self.LOUD)
             size, expected = b.norm(dim=-1), ref.field.norm(dim=-1)
-            ok = usable(r) & ((size / expected - 1).abs() < 0.3)
+            ok = ok & ((size / expected - 1).abs() < 0.3)
             add(b, F.normalize(ref.field), self.sigma[self.mag], ok)
         if not body:
             empty = torch.zeros(n, 0, 3, dtype=torch.float64, device=self.device)

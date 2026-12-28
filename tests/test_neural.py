@@ -293,3 +293,45 @@ def test_benchmark_flies_and_reports():
     assert "Tumbling" in text and "mekf" in text
     _, crew = bench.crew("eclipse", "nominal", 1)
     assert crew[0].seed >= bench.FIRST_SEED
+
+
+def test_any_trained_filter_is_found(tmp_path, monkeypatch):
+    monkeypatch.setenv("CUBESAT_ADCS_MODELS", str(tmp_path))
+    for name in ("mine", "gru"):
+        save_model(tmp_path / f"fusion_{name}.pt", FusionNet(4, 0.05, "gru", width=16))
+    names = list(estimators(Design.from_template(CLEAN)))
+    assert names[-2:] == ["fusion_gru", "fusion_mine"]
+
+
+# ---------------------------------------------------------------- coils and the magnetometer
+
+
+def test_bdot_waits_for_a_quiet_sample_when_control_is_faster():
+    """The 3U runs control at 50 Hz and its magnetometer at 20 Hz."""
+    from cubesat_adcs.algorithms.control import BDot
+
+    slow = CLEAN.override({"attitude": {"omega_rad_s": [0.0, 0.035, 0.0]}})
+    crew = [slow.sample(i) for i in (1, 2)]
+    law, sizes = BDot(crew), []
+    assert law.quiet == 3
+    with Simulation(crew, workers=0) as sim:
+        for _ in range(500):
+            command = law(sim.observation)
+            sizes.append(command[:, :3].norm(dim=-1))
+            sim.step(command)
+    # 3e4 * 2 deg/s * 45 uT is at most 0.05. Its own field would ask for all of the 0.2.
+    assert torch.stack(sizes).max() < 0.06
+
+
+def test_strong_coils_hide_the_magnetometer():
+    from cubesat_adcs.algorithms.determination import SingleFrame
+
+    lg = ScenarioTemplate({"include": "preset:train_lg", "faults": []})
+    crew = [lg.sample(1)]
+    f = SingleFrame(Design.from_template(lg), Mission.from_scenarios(crew))
+    with Simulation(crew, workers=0) as sim:
+        obs = sim.step()
+        ref = f.navigate(obs)
+        off, on = torch.zeros(1, 3).double(), torch.full((1, 3), 0.2).double()
+        assert f.look(obs, ref, off)[2][0, -1] > 0
+        assert f.look(obs, ref, on)[2][0, -1] == 0

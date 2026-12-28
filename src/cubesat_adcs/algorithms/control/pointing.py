@@ -19,6 +19,7 @@ from torch import Tensor
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.base import Estimate
+from cubesat_adcs.algorithms.control.bdot import quiet_steps
 from cubesat_adcs.algorithms.design import Design
 from cubesat_adcs.algorithms.onboard import References
 
@@ -100,6 +101,7 @@ class Pointing:
         self.momentum: Tensor | None = None
         self.owed: Tensor | None = None
         self.sum: Tensor | None = None  # integral of small errors, rad s
+        self.resting = False  # keep the coils off, so that the magnetometer can be read
 
     def reset(self, index: Tensor) -> None:
         """Forget the momentum built up by spacecraft that start again."""
@@ -163,9 +165,11 @@ class Pointing:
         limit = self.design.coil_limit
         wanted = wanted * (limit / wanted.abs().amax(-1, keepdim=True).clamp_min(limit))
         if self.design.coil_drive != "on_off":
-            return wanted
+            return torch.zeros_like(wanted) if self.resting else wanted
         # Coils that are only on or off give a smaller dipole by being on part of the time.
-        self.owed = self.owed + wanted
+        self.owed = (self.owed + wanted).clamp(-2 * limit, 2 * limit)
+        if self.resting:
+            return torch.zeros_like(wanted)
         on = torch.where(self.owed.abs() > limit / 2, self.owed.sign() * limit, 0.0)
         self.owed = self.owed - on
         return on
@@ -176,9 +180,22 @@ class Autopilot:
 
     While the craft tumbles too fast for the wheels to stop it, or the attitude is unknown, it
     damps the rotation with the coils and the gyro.
+
+    The coils rest for one of every ``cycle`` parts, each long enough for one magnetometer sample.
+    They can be stronger than the Earth's field there, so only samples from a rest are used.
     """
 
-    def __init__(self, estimator, controller: Pointing, tumbling_rad_s: float | None = None):
+    def __init__(
+        self, estimator, controller: Pointing, tumbling_rad_s: float | None = None, cycle: int = 5
+    ):
+        if cycle < 2:
+            raise ValueError("a cycle needs at least one active and one quiet part")
+        design = controller.design
+        name = design.named("magnetometer")
+        hz = design.sensors[name].rate_hz if name else design.control_hz
+        self.quiet = quiet_steps(design.control_hz, hz)
+        self.cycle, self.count = cycle * self.quiet, 0
+        self.field: Tensor | None = None  # last quiet magnetometer reading, body axes
         self.estimate, self.control = estimator, controller
         self.limit = tumbling_rad_s or 2.5 * max(controller.slew, controller.spin)
         self.last: Estimate | None = None
@@ -192,6 +209,8 @@ class Autopilot:
 
     def __call__(self, obs) -> Tensor:
         e = self.last = self.estimate(obs, self.command)
+        self.control.resting = self.count % self.cycle >= self.cycle - self.quiet
+        self.count += 1
         command = self.control(e, self.estimate.navigate.at(obs.time))
         if self.control.coils:
             tumbling = e.omega_B.norm(dim=-1) > self.limit
@@ -210,8 +229,13 @@ class Autopilot:
             return out
         look = self.estimate.coarse.look if hasattr(self.estimate, "coarse") else self.estimate.look
         field = F.matvec(look.C_BS[name], obs[name].value)
-        if self.command is not None:
-            field = field - self.command[:, :coils] @ look.coil.mT
+        if self.command is not None and self.field is not None:
+            added = self.command[:, :coils] @ look.coil.mT
+            old = obs.time - obs[name].timestamp > 1 / self.control.design.control_hz - 1e-6
+            loud = (added.norm(dim=-1) > look.LOUD) | old
+            loud = loud[:, None]
+            field = torch.where(loud, self.field, field - added)
+        self.field = field
         size = F.dot(field, field)[..., None].clamp_min(1e-12)
         dipole = 5e-3 * F.cross(e.omega_B, field) / size
         limit = self.control.design.coil_limit

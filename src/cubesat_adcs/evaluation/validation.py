@@ -920,11 +920,15 @@ def episodes(plots: Path | None = None) -> list[Check]:
 SHARE = 16  # spacecraft per process
 
 
-def _filter_errors(preset: str, craft: int, seconds: float, seed: int):
-    """Errors [step, craft, axis] of the Kalman filter, its own sigma, and when it is valid."""
+def _filter_errors(preset: str, craft: int, seconds: float, seed: int, fly: bool = False):
+    """Errors [step, craft, axis] of the Kalman filter, its own sigma, and when it is valid.
+
+    With ``fly`` the filter also steers the spacecraft to the Sun, which runs the coils.
+    """
     import torch
 
     from cubesat_adcs import frames as F
+    from cubesat_adcs.algorithms.control import Autopilot, Pointing, Target
     from cubesat_adcs.algorithms.design import Design, Mission
     from cubesat_adcs.algorithms.determination import MEKF
     from cubesat_adcs.simulation import Simulation
@@ -932,23 +936,29 @@ def _filter_errors(preset: str, craft: int, seconds: float, seed: int):
     torch.set_num_threads(1)
     template = ScenarioTemplate({"include": f"preset:{preset}", "faults": []})
     scenarios = [template.sample(seed + i) for i in range(craft)]
-    mekf = MEKF(Design.from_template(template), Mission.from_scenarios(scenarios))
+    design = Design.from_template(template)
+    mekf = MEKF(design, Mission.from_scenarios(scenarios))
+    pilot = Autopilot(mekf, Pointing(design, Target("sun"))) if fly else None
     rows = []
     with Simulation(scenarios, workers=0) as sim:
         for k in range(round(seconds / sim.dt)):
-            e = mekf(sim.observation)
+            command = pilot(sim.observation) if fly else None
+            e = pilot.last if fly else mekf(sim.observation)
             if k % 5 == 0:
                 error = F.to_rotvec(F.mul(F.conj(e.q_BN), sim.truth.q_BN[-1]))
                 sigma = e.covariance.diagonal(dim1=-2, dim2=-1).sqrt()
                 rows.append((error.numpy(), sigma.numpy(), e.valid.numpy()))
-            sim.step()
+            sim.step(command)
     return tuple(np.stack(x) for x in zip(*rows, strict=True))
 
 
-def _consistency(preset: str, name: str, craft: int, seconds: float, plots: Path | None):
+def _consistency(
+    preset: str, name: str, craft: int, seconds: float, plots: Path | None, fly: bool = False
+):
+    share = SHARE // 2 if fly else SHARE
     # Seeds that were never used to tune the filter. An error often lasts for a whole flight, so
     # one unlucky spacecraft counts for a lot, and only many spacecraft give a steady share.
-    blocks = [(preset, SHARE, seconds, 1_000_000 + k) for k in range(0, craft, SHARE)]
+    blocks = [(preset, share, seconds, 1_000_000 + k, fly) for k in range(0, craft, share)]
     with ProcessPoolExecutor(4, get_context("spawn")) as pool:
         parts = list(pool.map(_filter_errors, *zip(*blocks, strict=True)))
     error, sigma, valid = (np.concatenate(x, axis=1) for x in zip(*parts, strict=True))
@@ -965,7 +975,7 @@ def _consistency(preset: str, name: str, craft: int, seconds: float, plots: Path
         ax.fill_between(time_s[on], -limit, limit, alpha=0.2, label="its own 3 sigma")
         ax.set_yscale("symlog", linthresh=0.01)
         ax.legend()
-        fig.savefig(plots / f"kalman_{preset}.png", bbox_inches="tight")
+        fig.savefig(plots / f"kalman_{preset}{'_flying' if fly else ''}.png", bbox_inches="tight")
     return Check(
         f"Filter errors beyond its 3 sigma, {name}",
         100 * float(outside.mean()),
@@ -982,6 +992,10 @@ def kalman_filter(plots: Path | None = None) -> list[Check]:
 
 def kalman_filter_lg(plots: Path | None = None) -> list[Check]:
     return [_consistency("train_lg", "LG", 64, 240, plots)]
+
+
+def kalman_filter_flying(plots: Path | None = None) -> list[Check]:
+    return [_consistency("train_lg", "LG while its coils steer", 32, 480, plots, fly=True)]
 
 
 def star_identification(plots: Path | None = None) -> list[Check]:
@@ -1039,6 +1053,7 @@ CHECKS: dict[str, Callable[..., list[Check]]] = {
         episodes,
         kalman_filter,
         kalman_filter_lg,
+        kalman_filter_flying,
         star_identification,
     )
 }

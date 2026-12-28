@@ -32,6 +32,9 @@ LEVELS = ("nominal", "degraded", "severe", "held_out")
 WRONG_DEG = 5.0  # an attitude this far off is a failure
 GOOD_DEG = 1.0  # recovered, for estimators
 SETTLED_DEG = 2.0  # settled, for controllers
+# LG's gain suits coils that are only on or off. Proportional ones would hardly push with it: this
+# one uses their full strength above about 1.5 deg/s.
+BDOT_GAIN = 2.0e5
 
 BASE = {"include": "preset:train_3u", "faults": [], "duration_s": 600}
 
@@ -353,7 +356,7 @@ def run_control(task: str, level: str, method: str, count: int) -> list[dict]:
     what = {"sun_pointing": "sun", "nadir_pointing": "nadir"}.get(task, "inertial")
     target = Target(what, wanted=goal)
     if method == "bdot":
-        law = BDot(scenarios)
+        law = BDot(scenarios, gain=BDOT_GAIN)
     else:
         law = Autopilot(estimators(design)[method](design, mission), Pointing(design, target))
     begin = 200.0 if task == "maneuver" else 0.0

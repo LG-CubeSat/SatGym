@@ -287,7 +287,7 @@ class Session:
             "wheels": self.sim.pool.layout.n_wheels,
             "controllers": controllers_for(s),
             "controller": self.controller_name,
-            "estimators": {"none": "None"} | {k: TITLES[k] for k in self.known},
+            "estimators": {"none": "None"} | {k: TITLES.get(k, k) for k in self.known},
             "estimator": self.estimator_name,
             "faults": fault_panel.options(craft),
             "camera": self.camera,

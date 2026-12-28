@@ -54,8 +54,8 @@ def estimators(design: Design) -> dict[str, Callable[[Design, Mission], Estimato
     out["mekf"] = MEKF
     every = {"fine_sun_sensor", "coarse_sun_sensors", "horizon_sensor", "magnetometer"}
     if every | {"star_tracker"} <= has:
-        for cell in CELLS:
-            path = models_dir() / f"fusion_{cell}.pt"
-            if path.exists():
-                out[f"fusion_{cell}"] = _learned(path)
+        found = {p.stem: p for p in sorted(models_dir().glob("fusion_*.pt"))}
+        usual = [f"fusion_{c}" for c in CELLS]
+        for name in [*(n for n in usual if n in found), *(n for n in found if n not in usual)]:
+            out[name] = _learned(found[name])
     return out
