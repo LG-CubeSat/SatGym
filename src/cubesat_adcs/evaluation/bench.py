@@ -664,7 +664,10 @@ def report(data: dict) -> str:
         f"Made by `cubesat-adcs bench` in {data['took_s']} s. Each estimator case flies "
         f"{data['spacecraft']} spacecraft, control cases half as many. Seeds start at "
         f"{data['first_seed']}. Errors count only while the method calls itself valid, so read "
-        "them together with *available*.\n"
+        "them together with *available*.\n\n"
+        "*Under 1° for good* counts from the moment the sensors fail or recover, or from the start "
+        "where none do. *Largest after arriving* counts from when the error first drops below 2° "
+        "(0.5°/s for detumble), so a value equal to that limit means no overshoot.\n"
     )
     if data.get("crashed"):
         parts.append("**These cases crashed and are missing below:**\n")
@@ -688,7 +691,7 @@ def report(data: dict) -> str:
         columns = estimate
         if t.kind == "determination":
             columns = estimate | {"in_3_sigma": "Inside 3σ"}
-            columns |= {"recovery_s": "Back to 1° after s", "recovered": "Got back"}
+            columns |= {"recovery_s": "Under 1° for good after s", "recovered": "Got there"}
         elif t.kind == "control":
             unit, sign = ("deg_s", "°/s") if name == "detumble" else ("deg", "°")
             columns = first | {
@@ -697,7 +700,7 @@ def report(data: dict) -> str:
                 f"p95_{unit}": f"95% {sign}",
                 f"max_{unit}": f"Max {sign}",
                 "settling_s": "Settling s",
-                f"overshoot_{unit}": f"Overshoot {sign}",
+                f"overshoot_{unit}": f"Largest after arriving {sign}",
                 "energy_j": "Energy J",
                 "failure_rate": "Not settled",
             }

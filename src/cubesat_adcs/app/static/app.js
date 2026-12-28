@@ -281,7 +281,7 @@ function showBenchmark(rows) {
       const size = error == null ? "No answer" : `${Number(error.toPrecision(2))}${r.unit}`;
       return `${size}, ${Math.round(100 * failed)}% failed`;
     };
-    const cells = [r.task === last ? "" : words(r.task), words(r.method), ...["nominal", "degraded", "severe", "held_out"].map(cell)];
+    const cells = [r.task === last ? "" : words(r.task), r.method, ...["nominal", "degraded", "severe", "held_out"].map(cell)];
     last = r.task;
     row.append(...cells.map((t) => Object.assign(document.createElement("td"), { textContent: t })));
     return row;

@@ -19,6 +19,9 @@ TITLES = {
     "fusion_gru": "Learned, recurrent",
     "fusion_transformer": "Learned, transformer",
     "fusion_spiking": "Learned, spiking",
+    "catalog": "Star catalogue",
+    "cnn": "Star CNN",
+    "bdot": "B-dot",
 }
 
 

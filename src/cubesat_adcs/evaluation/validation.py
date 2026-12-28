@@ -965,7 +965,7 @@ def _consistency(
     outside = np.abs(error[valid] / sigma[valid]) > 3
     if plots is not None:
         fig, ax = _axes(f"Kalman filter, {name}", "Time (s)", "Error about body x (deg)")
-        time_s = np.arange(len(error)) * 5 / 20
+        time_s = np.arange(len(error)) * seconds / len(error)
         # A spacecraft of ordinary accuracy, not the best one.
         final = np.where(valid[-1], np.linalg.norm(error[-1], axis=-1), np.inf)
         i = int(np.argsort(final)[int(valid[-1].sum()) // 2])

@@ -24,6 +24,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from cubesat_adcs.algorithms.library import TITLES
 from cubesat_adcs.app.session import Session
 from cubesat_adcs.config.loader import presets
 
@@ -105,7 +106,9 @@ def benchmark(folders: list[Path]) -> list[dict]:
     path = next((f / "results.json" for f in folders if (f / "results.json").exists()), None)
     rows: dict[tuple, dict] = {}
     for r in json.loads(path.read_text("utf-8"))["results"] if path else []:
-        row = rows.setdefault((r["task"], r["method"]), {"task": r["task"], "method": r["method"]})
+        name = r["method"].removeprefix("pointing+")
+        title = TITLES.get(name, name)
+        row = rows.setdefault((r["task"], name), {"task": r["task"], "method": title})
         unit = "deg_s" if "median_deg_s" in r else "deg"
         error = r[f"median_{unit}"]
         row["unit"] = "°/s" if unit == "deg_s" else "°"
