@@ -230,7 +230,7 @@ def export(
 
 @app.command()
 def train(
-    what: Annotated[str, typer.Argument(help="filter or tracker.")],
+    what: Annotated[str, typer.Argument(help="filter, tracker or detumble.")],
     cell: Annotated[
         str, typer.Option(help="Filter memory: mlp, gru, transformer, spiking.")
     ] = "gru",
@@ -244,13 +244,26 @@ def train(
     memory: Annotated[float, typer.Option(help="Share of the GPU's memory to use at most.")] = 0.4,
     workers: Annotated[int, typer.Option(help="Physics processes while recording.")] = 8,
 ) -> None:
-    """Train a learned attitude filter or star tracker. Set CUBESAT_ADCS_MODELS to try the result."""
+    """Train an attitude filter, a star tracker, or a detumble policy with PPO.
+
+    Set CUBESAT_ADCS_MODELS to the --out folder to try the result.
+    """
     import torch
+
+    if what not in ("filter", "tracker", "detumble"):
+        raise typer.BadParameter("train filter, tracker or detumble")
+    if what == "detumble":
+        from cubesat_adcs.rl import train_detumble
+
+        torch.set_num_threads(4)
+        path = train_detumble(
+            out / "ppo_detumble.pt", minutes=minutes, workers=workers, logs=logs, say=typer.echo
+        )
+        typer.echo(f"saved {path}")
+        return
 
     from cubesat_adcs.algorithms.neural import training
 
-    if what not in ("filter", "tracker"):
-        raise typer.BadParameter("train filter or tracker")
     if torch.cuda.is_available():
         torch.cuda.set_per_process_memory_fraction(memory)
     if what == "filter":
@@ -351,6 +364,56 @@ def cubesat_new(
     except (FileExistsError, ValueError) as e:
         raise typer.BadParameter(cubesats.explain(e)) from None
     typer.echo(f"saved {path}")
+
+
+@app.command("flight-software")
+def flight_software(
+    scenario: Annotated[Path, typer.Argument(help="Scenario YAML file.", exists=True)],
+    source: Annotated[
+        Path | None, typer.Option(help="Root of LG's flight software, to compile and call.")
+    ] = None,
+    connect: Annotated[
+        str | None, typer.Option(help="Or host:port of flight software that is running.")
+    ] = None,
+    cubesat: Annotated[str, typer.Option(help="The CubeSat to fly.")] = "lg_3u",
+    fix: Annotated[
+        list[str] | None, typer.Option(help="Try a fix on a copy: field-sign. Repeatable.")
+    ] = None,
+    count: Annotated[int, typer.Option(help="Number of spacecraft.", min=1)] = 1,
+    seed: Annotated[int, typer.Option(help="First seed. Each spacecraft adds one.")] = 0,
+    duration: Annotated[float | None, typer.Option(help="Seconds.")] = None,
+    workers: Annotated[int | None, typer.Option(help="Physics processes. 0: none.")] = None,
+    out: Annotated[Path, typer.Option(help="Log file.")] = Path("runs/flight_software/log.json"),
+) -> None:
+    """Let LG's real flight software fly the simulated spacecraft."""
+    import numpy as np
+    import torch
+
+    from cubesat_adcs.flight_software import FIXES, build, fly
+
+    if (source is None) == (connect is None):
+        raise typer.BadParameter("give either --source or --connect")
+    if unknown := set(fix or []) - set(FIXES):
+        raise typer.BadParameter(f"unknown fix {sorted(unknown)}; choose from {list(FIXES)}")
+    torch.set_num_threads(1)
+    try:
+        library = build(source, fixes=fix or []) if source else None
+        log = fly(
+            _template(scenario, cubesat),
+            library,
+            connect,
+            count,
+            seed,
+            duration,
+            workers=workers,
+            out=out,
+            progress=typer.echo,
+        )
+    except (FileNotFoundError, RuntimeError, ValueError, ConnectionError) as e:
+        raise typer.BadParameter(str(e)) from None
+    typer.echo(f"body rate at the end {_spread(np.asarray(log['rate_deg_s'][-1]))} deg/s")
+    typer.echo(f"modes at the end: {', '.join(log['mode'][-1])}")
+    typer.echo(f"saved {out}")
 
 
 @app.command("app")

@@ -1,0 +1,29 @@
+# Builds the CPU image and runs the test suite inside it.
+name: docker
+on:
+  push:
+    branches: [main, simulator]
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -f docker/Dockerfile -t cubesat-adcs .
+      - name: Style
+        run: docker run --rm --entrypoint ruff cubesat-adcs check src tests
+      - name: Tests
+        run: >
+          docker run --rm --entrypoint pytest cubesat-adcs
+          -n 4 -q -p no:cacheprovider --durations 10
+      - name: Fly the demo CubeSat
+        run: >
+          docker run --rm cubesat-adcs simulate configs/scenarios/demo_detumble.yaml
+          --controller bdot --duration 60 --out /tmp/out

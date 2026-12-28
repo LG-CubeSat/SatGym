@@ -323,8 +323,6 @@ def test_bdot_waits_for_a_quiet_sample_when_control_is_faster():
             sim.step(command)
     # 3e4 * 2 deg/s * 45 uT is at most 0.05. Its own field would ask for all of the 0.2.
     assert torch.stack(sizes).max() < 0.06
-    # Left to itself, it picks a gain that suits the coils.
-    assert torch.allclose(BDot(crew).gain, torch.tensor(2e5).double())
 
 
 def test_strong_coils_hide_the_magnetometer():

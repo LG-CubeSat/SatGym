@@ -19,6 +19,17 @@ def quiet_steps(control_hz: float, sensor_hz: float) -> int:
     return max(1, math.ceil(control_hz / sensor_hz - 1e-6))
 
 
+def best_gain(inertia_kg_m2: float) -> float:
+    """The gain (A m^2 s / T) that slows a tumble fastest in low Earth orbit.
+
+    A weaker one wastes torque. A stronger one leaves only the spin along the field, which no coil can
+    slow, and that spin then follows the field around the orbit. After Avanzini and Giulietti,
+    "Magnetic detumbling of a rigid spacecraft" (2012), for 52 degrees and a field of 35 uT.
+    """
+    orbit_rad_s, tilt, field_t = 1.11e-3, math.radians(51.6), 3.5e-5
+    return 2 * orbit_rad_s * (1 + math.sin(tilt)) * inertia_kg_m2 / field_t**2
+
+
 class BDot:
     """Command a dipole opposing the measured rate of change of the field: m = -k dB/dt.
 
@@ -56,8 +67,10 @@ class BDot:
         coils = [c.actuators.magnetorquers for c in craft]
         self.limit = stack([c.max_dipole for c in coils])[:, None]
         # Coils that are only on or off need just the sign, and LG's flight software uses 3e4.
-        # Proportional ones get a gain that uses their full strength above about 2 deg/s.
-        usual = [3e4 if c.drive == "on_off" else 1e6 * c.max_dipole for c in coils]
+        usual = [
+            3e4 if m.drive == "on_off" else best_gain(np.linalg.eigvalsh(c.inertia())[-1])
+            for c, m in zip(craft, coils, strict=True)
+        ]
         self.gain = stack(usual if gain is None else [gain] * len(craft))[:, None]
         self.reset()
 

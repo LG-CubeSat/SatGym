@@ -30,6 +30,9 @@ dev = ["httpx>=0.27", "pytest>=8", "pytest-xdist>=3.6", "ruff>=0.6"]
 validation = ["astropy>=6.1", "ppigrf>=2.0", "pymsis>=0.10", "matplotlib>=3.8"]
 # Training logs, export of trained networks, and energy readings.
 neural = ["tensorboard>=2.17", "onnx>=1.17", "onnxscript>=0.3", "onnxruntime>=1.20", "nvidia-ml-py>=12"]
+rl = ["stable-baselines3>=2.7"]
+# A C compiler for computers without one, to build flight software.
+flight = ["ziglang>=0.15"]
 # bsk-rl hard-pins pytest==7.3.1, so it cannot share an environment with [dev].
 bskrl = ["bsk-rl>=1.4"]
 
@@ -40,7 +43,7 @@ cubesat-adcs = "cubesat_adcs.cli:app"
 where = ["src"]
 
 [tool.setuptools.package-data]
-cubesat_adcs = ["presets/*.yaml", "cubesats/*.yaml", "physics/*.tpc", "app/*.yaml", "app/static/**/*", "models/*.pt"]
+cubesat_adcs = ["presets/*.yaml", "cubesats/*.yaml", "physics/*.tpc", "app/*.yaml", "app/static/**/*", "models/*.pt", "flight_software/c/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -185,3 +185,15 @@ def test_create_in_the_browser(folder):
         assert "ours" in {x["name"] for x in c.get("/api/cubesats").json()["cubesats"]}
         assert '<base href="/at/' in c.get("/").text and c.get("/at/x/app.js").status_code == 200
     page.state.session.close()
+
+
+def test_bdot_gain_follows_the_inertia():
+    from cubesat_adcs.algorithms.control import BDot
+
+    def gain(craft):
+        t = ScenarioTemplate({"include": "preset:train_demo"}).with_cubesat(craft)
+        return float(BDot([t.sample(0)]).gain)
+
+    assert 5e3 < gain("small_1u") < 1.2e4
+    assert 6e5 < gain("large_12u") < 1.1e6
+    assert gain("lg_3u") == 3e4  # what its flight software uses with coils that are on or off
