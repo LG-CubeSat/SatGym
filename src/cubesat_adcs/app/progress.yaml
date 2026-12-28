@@ -15,5 +15,5 @@
   status: done
   parts: [Kalman and learned attitude filters, Classical and neural star trackers, "Sun, Earth and inertial pointing", Benchmark tables, ONNX export]
 - name: Reinforcement learning and flight software
-  status: active
-  parts: [Own CubeSats from a few parameters, PPO, Docker, LG flight software in the loop]
+  status: done
+  parts: [Own CubeSats from a few parameters, PPO detumbling, BSK-RL example, Docker images, LG flight software in the loop]

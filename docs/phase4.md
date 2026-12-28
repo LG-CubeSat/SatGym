@@ -68,23 +68,27 @@ conditions (new fault types, faster tumbling, other orbits) were never trained o
 
 **Attitude, 95% error in degrees while the method calls itself valid**
 
-| Task | Level | Kalman | Recurrent | Transformer | Spiking | QUEST |
-|---|---|---|---|---|---|---|
-| Tracking, median | nominal | 0.16 | 0.42 | 0.47 | 0.69 | 1.2 |
-| Tracking | nominal | 10.9 | 5.9 | 7.1 | 7.6 | 7.9 |
-| Tracking | severe | 79 | **6.8** | 7.1 | 9.3 | 17 |
-| Eclipse | severe | 100 | **8.5** | 13 | 54 | 13 |
-| Tracking | held out | **13** | 39 | 102 | 107 | 36 |
-| Tumbling | severe | **0.5** | 35 | 76 | 76 | 9.0 |
-| Sensor failure | held out | **9.7** | 38 | 37 | 36 | 35 |
+| Task | Level | Kalman | MLP | Recurrent | Transformer | Spiking | QUEST |
+|---|---|---|---|---|---|---|---|
+| Tracking, median | nominal | **0.16** | 0.34 | 0.43 | 0.44 | 0.46 | 1.2 |
+| Tracking | nominal | 10.9 | **5.3** | 6.9 | 6.1 | 6.0 | 7.9 |
+| Tracking | severe | 79 | 12 | 11 | **8.8** | 19 | 17 |
+| Eclipse | severe | 100 | 23 | 19 | 20 | 23 | **13** |
+| Tracking | held out | **13** | 142 | 148 | 37 | 155 | 36 |
+| Tumbling | severe | **0.5** | 3.1 | 5.0 | 4.6 | 4.9 | 9.0 |
+| Sensor failure | held out | **9.7** | 34 | 33 | 35 | 32 | 35 |
 
 - **Use the Kalman filter by default.** Its median is the best in nominal conditions, it handles tumbling
   up to the 30 deg/s tested, and below the severe level it was never sure of a wrong answer.
 - **It breaks at the severe level**, where half the samples are lost, noise is high and the gyro
-  bias jumps. It was confidently wrong 28% of the time in tracking. The recurrent filter managed 1%.
-- **Learned filters do not generalize** to fault types they never saw, and are poor at tumbling.
-- **The spiking filter saves nothing yet.** Half of its neurons fire at every step, and a GPU gains
-  nothing from silent ones anyway.
+  bias jumps. It was confidently wrong 28% of the time in tracking. The transformer did best, with 10%.
+- **Learned filters do not generalize** to fault types they never saw. When tumbling they are now usable,
+  but the Kalman filter is still 6 to 10 times better.
+- **The simplest network does as well as the others** in nominal conditions, so memory gains little there.
+- **The spiking filter hardly uses its spikes.** Every neuron in its second layer is always on or always
+  off, so the network gives nearly constant corrections: it has learned a fixed-gain filter. Half of
+  all its neurons fire at every step, so it would save little energy either. The design needs work before
+  it says anything about spiking networks.
 - **The star CNN is a baseline**: 2.8 degrees median, where the catalogue tracker gets 6 arcsec. It fails
   completely at the severe level.
 
@@ -116,6 +120,12 @@ minutes and the others were 23 to 39 degrees away.
   outside its own 3 sigma. **Real LG flight software should rest them too whenever it reads the
   magnetometer.** (Until 28 December 2026 this page gave the size as more than twice the Earth's field.
   That was wrong.)
+
+- **The learned filters were trained with the wrong time step.** They were told 0.05 s when the data had
+  0.02 s, so they turned the gyro into angle wrongly. All four were trained again on 28 December 2026, and
+  the tables above are the new results. The tumbling error at the severe level fell from 35 to 76 degrees
+  to between 3 and 5. The recurrent filter lost ground in severe tracking, from 6.8 to 11 degrees.
+- **The benchmark measured the spike rate on blank input.** It now measures it over flights.
 
 ## Limits
 

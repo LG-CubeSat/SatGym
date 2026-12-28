@@ -123,10 +123,14 @@ def test_training_reduces_the_error():
     data = collect(CLEAN, range(100, 124), 15, workers=0)
     part = (data[0].map(lambda t: t[:18]), data[1][:18])
     held = (data[0].map(lambda t: t[18:]), data[1][18:])
-    before = check_fusion(FusionNet(4, 0.05, "gru", 32), held)
-    net = train_fusion(
-        part, held, 0.05, "gru", 32, 0.3, flight=100, window=25, device="cpu", say=lambda s: None
-    )
+    dt = 15 / data[1].shape[1]
+    before = check_fusion(FusionNet(4, dt, "gru", 32), held)
+    size = {
+        "flight": 100,
+        "window": 25,
+        "steps": 200,
+    }  # steps, so that a slow computer does as many
+    net = train_fusion(part, held, dt, "gru", 32, **size, device="cpu", say=lambda s: None)
     after = check_fusion(net, held)
     assert after["log_error"] < before["log_error"] - 0.1
 

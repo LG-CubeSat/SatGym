@@ -482,9 +482,23 @@ def run_cost() -> list[dict]:
                 if gpu:
                     row |= _batch_cost(f.net, design, gpu)
                 if name == "fusion_spiking":
-                    row["spike_rate"] = float(f.net.cell.activity)
+                    row["spike_rate"] = _spike_rate(f.net, template, design)
             rows.append(row)
     return rows + _image_cost(gpu)
+
+
+def _spike_rate(net, template, design, craft: int = 16, steps: int = 400) -> float:
+    """Mean share of neurons that fire at a step, over real flights and after the start."""
+    from cubesat_adcs.algorithms.neural.fusion import NeuralFusion
+
+    crew = [template.sample(FIRST_SEED + i) for i in range(craft)]
+    rates = []
+    with Simulation(crew, workers=0) as sim:
+        f = NeuralFusion(design, Mission.from_scenarios(crew), net)
+        for _ in range(steps):
+            f(sim.step())
+            rates.append(float(net.cell.activity))
+    return float(np.mean(rates[steps // 4 :]))
 
 
 def _batch_cost(net, design: Design, gpu: GpuMeter, batch: int = 1024) -> dict:

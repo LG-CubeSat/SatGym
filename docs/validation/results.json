@@ -1,5 +1,5 @@
 {
- "finished": "2026-12-28T03:47:04+00:00",
+ "finished": "2026-12-28T14:27:52+00:00",
  "checks": [
   {
    "name": "LG body rate left after 3000 s of B-dot, worst of 8",
@@ -203,10 +203,10 @@
   },
   {
    "name": "Time per 512x512 frame on the GPU",
-   "measured": 0.1944798828148464,
+   "measured": 0.18315068359697761,
    "limit": 0.2,
    "unit": "ms",
-   "reference": "target 5,000 frames/s; got 5,142",
+   "reference": "target 5,000 frames/s; got 5,460",
    "passed": true
   },
   {
@@ -299,7 +299,7 @@
   },
   {
    "name": "Star tracker error, median",
-   "measured": 6.147938740224866,
+   "measured": 6.12296225120109,
    "limit": 10,
    "unit": "arcsec",
    "reference": "truth",

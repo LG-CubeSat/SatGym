@@ -29,7 +29,7 @@ if __name__ == "__main__":  # worker processes import this file
 
 | Name | Spacecraft | Goal |
 |---|---|---|
-| `CubeSat/Detumble-v0` | LG, three coils | Body rate below 0.5 deg/s for 10 s |
+| `CubeSat/Detumble-v0` | Demo CubeSat, coils and wheels | Body rate below 0.5 deg/s for 10 s |
 | `CubeSat/SunPointing-v0` | Generic 3U, coils and wheels | Body +z at the Sun |
 | `CubeSat/NadirPointing-v0` | same | Body +z at the Earth |
 | `CubeSat/InertialPointing-v0` | same | A given random attitude |
@@ -78,7 +78,7 @@ severe failure**, not measurements; they are listed in `config/faults.py`.
 
 ## Randomization
 
-`preset:train_lg` and `preset:train_3u` draw a new orbit, date, attitude, mass, inertia, centre of
+`preset:train_demo`, `preset:train_3u` and `preset:train_lg` draw a new orbit, date, attitude, mass, inertia, centre of
 mass, drag, field error, air density, sensor errors, actuator errors and faults for every episode.
 Solar activity, residual dipole and sensor temperature may also change during an episode. Anything
 else is fixed within one, and trying to change it is an error.
@@ -108,7 +108,7 @@ Ryzen 9 9950X3D and RTX 5090, **with another job using half of the CPU**. Raw nu
 
 | 256 spacecraft | Physics alone, control steps/s | Whole environment, control steps/s |
 |---|---|---|
-| Detumble (LG, 20 Hz) | 37,000 | 26,000 |
+| Detumble (then LG, 20 Hz) | 37,000 | 26,000 |
 | Sun pointing (3U, 50 Hz) | 50,000 | 32,000 |
 
 - **The 50,000 target for physics is met by the 3U and missed by LG**, which does 2.5 times as much

@@ -103,4 +103,47 @@ def run(
     data = {"count": count, "seconds": seconds, "every_s": 60, "rows": rows}
     Path(out).mkdir(parents=True, exist_ok=True)
     (Path(out) / "detumble.json").write_text(json.dumps(data), encoding="utf-8")
+    for cubesat in cubesats:
+        plot(data, cubesat, Path(out) / f"{cubesat}.png")
     return data
+
+
+def plot(data: dict, cubesat: str, path: str | Path) -> None:
+    """Body rate against time: the median flight, and the rate that 90% of flights are below."""
+    try:
+        from matplotlib.figure import Figure
+    except ImportError:  # it comes with the validation extra
+        return
+    rows = [r for r in data["rows"] if r["cubesat"] == cubesat]
+    starts = sorted({r["start_deg_s"] for r in rows}, reverse=True)
+    ink, quiet = "#0b0b0b", "#6b6a66"
+    colors = dict(zip(LAWS, ("#2a78d6", "#1baf7a", "#eda100"), strict=True))
+    fig = Figure(figsize=(9.5, 4.2), layout="constrained")
+    axes = np.atleast_1d(fig.subplots(1, len(starts), sharey=True))
+    for ax, start in zip(axes, starts, strict=True):
+        for r in (r for r in rows if r["start_deg_s"] == start):
+            rate = np.array(r["rate_deg_s"])
+            minutes = np.arange(len(rate)) * data["every_s"] / 60
+            ax.plot(minutes, np.median(rate, 1), color=colors[r["law"]], lw=2, label=LAWS[r["law"]])
+            ax.plot(
+                minutes, np.percentile(rate, 90, axis=1), color=colors[r["law"]], lw=1.2, ls=":"
+            )
+        ax.axhline(DONE_DEG_S, color=quiet, lw=0.8)
+        ax.text(0.5, DONE_DEG_S * 0.94, "target", color=quiet, fontsize=8, va="top")
+        ax.set_title(f"Starting at {start:g}°/s", loc="left", fontsize=10, color=ink)
+        ax.set_yscale("log")
+        ax.set_yticks([0.1, 0.2, 0.5, 1, 2, 5], ["0.1", "0.2", "0.5", "1", "2", "5"])
+        ax.minorticks_off()
+        ax.set_xlabel("Minutes", color=quiet)
+        ax.grid(axis="y", color="#e8e7e3", lw=0.7)
+        ax.spines[["top", "right", "left"]].set_visible(False)
+        ax.tick_params(colors=quiet, length=0)
+    axes[0].set_ylabel("Body rate, °/s", color=quiet)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside upper left", ncols=3, frameon=False, fontsize=9)
+    fig.supxlabel(
+        f"Solid: median of {data['count']} flights. Dotted: 90% of flights are below this.",
+        fontsize=8,
+        color=quiet,
+    )
+    fig.savefig(path, dpi=150)

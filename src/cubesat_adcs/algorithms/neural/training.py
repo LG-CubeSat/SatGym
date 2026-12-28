@@ -112,11 +112,14 @@ def train_fusion(
     device: str | None = None,
     seed: int = 0,
     say: Callable[[str], None] = print,
+    steps: int | None = None,
 ) -> FusionNet:
     """Train on stretches of ``flight`` steps, cutting gradients every ``window`` steps.
 
     Each stretch begins at a random moment with an empty state, so the network learns to start
     under any conditions. A GPU takes as long for 100 spacecraft as for 1000: use many.
+
+    ``steps`` replaces ``minutes`` by a number of updates, the same on a fast and a slow computer.
     """
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(seed)
@@ -128,7 +131,11 @@ def train_fusion(
     n, length = truth.shape[:2]
     start, step, best, best_state = time.perf_counter(), 0, float("inf"), None
     flight, passes = min(flight, length), 0
-    while (gone := (time.perf_counter() - start) / 60) < minutes:
+
+    def progress() -> float:
+        return step / steps if steps else (time.perf_counter() - start) / 60 / minutes
+
+    while progress() < 1:
         order = torch.randperm(n, device=device)
         for who in order.split(batch):
             state = net.start(len(who), device)
@@ -137,7 +144,7 @@ def train_fusion(
             part = evidence.map(lambda t, w=who[:, None], at=at: t[w, at])
             goal = truth[who[:, None], at]
             for t in range(0, flight - window + 1, window):
-                done = min(1.0, (time.perf_counter() - start) / 60 / minutes)
+                done = min(1.0, progress())
                 for group in optimizer.param_groups:
                     group["lr"] = rate * min(1, step / 100) * (1 - 0.98 * done)
                 q, log_sigma, started, state = run_fusion(net, part, state, slice(t, t + window))
@@ -161,6 +168,7 @@ def train_fusion(
         if writer:
             for k, v in result.items():
                 writer.add_scalar(f"check/{k}", v, step)
+        gone = (time.perf_counter() - start) / 60
         say(f"{cell} {gone:4.1f} min  " + "  ".join(f"{k} {v:.3f}" for k, v in result.items()))
     if check_fusion(net, held)["log_error"] > best:
         net.load_state_dict(best_state)
