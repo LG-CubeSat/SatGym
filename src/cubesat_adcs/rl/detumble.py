@@ -67,9 +67,9 @@ class Slowdown(Detumble):
         return out._replace(reward=1e3 * slowed - cost)
 
 
-def training_scenario(cubesat: str = "demo", seconds: float = 1500) -> ScenarioTemplate:
-    """The CubeSat with only what the policy uses, and a coarser clock: 20 Hz physics gives the same
-    motion at these rates, 5 times sooner."""
+def training_scenario(cubesat: str = "demo", seconds: float = 300) -> ScenarioTemplate:
+    """The CubeSat with only what the policy uses, and a coarser clock: 10 Hz physics gives the same
+    motion at these rates, much sooner. Episodes are short so that the agent sees many tumbles."""
     from cubesat_adcs.config.cubesats import read
 
     given = read(cubesat)
@@ -79,7 +79,7 @@ def training_scenario(cubesat: str = "demo", seconds: float = 1500) -> ScenarioT
     )
     for name in ("gyro", "mag"):
         known = fitted.get(name)
-        given["sensors"][name] = (known if isinstance(known, dict) else {}) | {"rate_hz": 20}
+        given["sensors"][name] = (known if isinstance(known, dict) else {}) | {"rate_hz": 10}
     given["wheels"] = False
     given.pop("control_hz", None)
     base = ScenarioTemplate({"include": "preset:train_demo"}).with_cubesat(given)
@@ -87,7 +87,7 @@ def training_scenario(cubesat: str = "demo", seconds: float = 1500) -> ScenarioT
         {
             "duration_s": seconds,
             "faults": [],
-            "timing": {"dynamics_hz": 20, "environment_hz": 1, "control_hz": 5},
+            "timing": {"dynamics_hz": 10, "environment_hz": 1, "control_hz": 2},
             "attitude": {
                 "omega_rad_s": {
                     "dist": "direction",
@@ -117,7 +117,7 @@ def train_detumble(
     out: str | Path,
     cubesat: str = "demo",
     minutes: float = 10,
-    num_envs: int = 256,
+    num_envs: int = 512,
     workers: int | None = None,
     seed: int = 0,
     logs: str | Path | None = None,
@@ -153,10 +153,10 @@ def train_detumble(
         "MlpPolicy",
         env,
         learning_rate=3e-4,
-        n_steps=64,
-        batch_size=2048,
-        n_epochs=8,
-        gamma=0.997,  # looks about 1000 s ahead, a sixth of an orbit
+        n_steps=32,
+        batch_size=1024,
+        n_epochs=10,
+        gamma=0.98,  # looks about 150 s ahead
         gae_lambda=0.95,
         policy_kwargs={"net_arch": [64, 64], "log_std_init": -0.7},
         seed=seed,

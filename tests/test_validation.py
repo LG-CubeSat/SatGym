@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 from typer.testing import CliRunner
 
 from cubesat_adcs.cli import app
@@ -21,6 +22,8 @@ SLOW = {"detumble", "nodal_regression", "torque_free", "gyro_noise"}
     [pytest.param(n, marks=pytest.mark.slow if n in SLOW else ()) for n in validation.CHECKS],
 )
 def test_check(name):
+    if name == "camera_speed" and not torch.cuda.is_available():
+        pytest.skip("compares the CPU with a GPU")
     checks = validation.CHECKS[name]()
     assert checks and not [c for c in checks if not c.passed]
 

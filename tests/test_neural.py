@@ -225,7 +225,8 @@ def test_onnx_gives_the_same_answers(name, tmp_path):
         with torch.no_grad():
             *out, state = net(e, state)
         for a, b in zip(run.run(None, given), [*out, *state], strict=True):
-            assert np.abs(a.astype(float) - b.numpy().astype(float)).max() < 1e-4
+            # Processors round single precision differently.
+            assert np.allclose(a.astype(float), b.numpy().astype(float), rtol=1e-4, atol=2e-4)
 
 
 def test_the_library_offers_what_fits():

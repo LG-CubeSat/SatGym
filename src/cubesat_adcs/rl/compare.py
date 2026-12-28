@@ -26,6 +26,7 @@ def flights(cubesat: str, rate_deg_s: float, seconds: float):
     """Full-rate physics, every uncertain value drawn at random, and a given starting rate."""
     return training_scenario(cubesat, seconds).override(
         {
+            "spacecraft": {"sensors": {"gyro": {"rate_hz": 100}, "mag": {"rate_hz": 20}}},
             "timing": {"dynamics_hz": 100, "environment_hz": 10, "control_hz": 20},
             "attitude": {
                 "omega_rad_s": {"dist": "direction", "magnitude": math.radians(rate_deg_s)}
