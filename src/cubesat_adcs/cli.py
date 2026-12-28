@@ -192,6 +192,69 @@ def export(
     typer.echo(f"{n} images and labels.csv saved to {out}")
 
 
+@app.command()
+def train(
+    what: Annotated[str, typer.Argument(help="filter or tracker.")],
+    cell: Annotated[
+        str, typer.Option(help="Filter memory: mlp, gru, transformer, spiking.")
+    ] = "gru",
+    minutes: Annotated[float, typer.Option(help="Training time.")] = 10,
+    flights: Annotated[int, typer.Option(help="Flights to record for training.")] = 2048,
+    data: Annotated[Path, typer.Option(help="Recorded flights, reused if present.")] = Path(
+        "runs/training"
+    ),
+    out: Annotated[Path, typer.Option(help="Folder for the weights.")] = Path("runs/models"),
+    logs: Annotated[Path, typer.Option(help="Folder for TensorBoard.")] = Path("runs/tensorboard"),
+    memory: Annotated[float, typer.Option(help="Share of the GPU's memory to use at most.")] = 0.4,
+    workers: Annotated[int, typer.Option(help="Physics processes while recording.")] = 8,
+) -> None:
+    """Train a learned attitude filter or star tracker. Set CUBESAT_ADCS_MODELS to try the result."""
+    import torch
+
+    from cubesat_adcs.algorithms.neural import training
+
+    if what not in ("filter", "tracker"):
+        raise typer.BadParameter("train filter or tracker")
+    if torch.cuda.is_available():
+        torch.cuda.set_per_process_memory_fraction(memory)
+    if what == "filter":
+        path = training.make_filter(cell, minutes, flights, data, out, logs, workers, typer.echo)
+    else:
+        path = training.make_tracker(minutes, data, out, logs, workers, typer.echo)
+    typer.echo(f"saved {path}")
+
+
+@app.command()
+def bench(
+    out: Annotated[Path, typer.Option(help="Folder for the tables.")] = Path("runs/bench"),
+    task: Annotated[list[str] | None, typer.Option(help="Only this task. Repeatable.")] = None,
+    level: Annotated[list[str] | None, typer.Option(help="Only this level. Repeatable.")] = None,
+    spacecraft: Annotated[int, typer.Option(help="Spacecraft per estimator case.")] = 32,
+    images: Annotated[int, typer.Option(help="Images per star tracker case.")] = 256,
+    jobs: Annotated[int, typer.Option(help="Cases to run at the same time.")] = 8,
+    cost: Annotated[bool, typer.Option(help="Also measure speed, size and energy.")] = True,
+) -> None:
+    """Run every task, level and method, and write the benchmark tables."""
+    from cubesat_adcs.evaluation import bench as b
+
+    for given, known in ((task, b.TASKS), (level, b.LEVELS)):
+        if unknown := set(given or []) - set(known):
+            raise typer.BadParameter(f"unknown {sorted(unknown)}; choose from {list(known)}")
+    b.run(out, task, level, spacecraft, images, jobs, cost, typer.echo)
+    typer.echo(f"tables: {out / 'report.md'}")
+
+
+@app.command()
+def onnx(
+    weights: Annotated[Path, typer.Argument(help="A .pt file made by train.", exists=True)],
+    out: Annotated[Path | None, typer.Option(help="Default: next to the weights.")] = None,
+) -> None:
+    """Convert trained weights to ONNX."""
+    from cubesat_adcs.algorithms.neural.export import export
+
+    typer.echo(f"saved {export(weights, out or weights.with_suffix('.onnx'))}")
+
+
 @app.command("app")
 def app_(
     port: Annotated[int, typer.Option(help="Port on this computer.")] = 8050,

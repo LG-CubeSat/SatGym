@@ -80,6 +80,7 @@ RECOVERY = {
     "held_out": [_fault("frozen", ["sensors"], 1.0, 25, 45)],
 }
 SPEED = {"nominal": 5, "degraded": 10, "severe": 20, "held_out": 30}  # deg/s
+SLOWER = {"nominal": 2, "degraded": 4, "severe": 6, "held_out": 8}  # coils need time to stop these
 
 
 @dataclass(frozen=True)
@@ -99,6 +100,11 @@ def _stressed(level: str) -> dict:
 def _tumbling(level: str) -> dict:
     rate = {"dist": "direction", "magnitude": math.radians(SPEED[level])}
     return {"attitude": {"omega_rad_s": rate}}
+
+
+def _detumble(level: str) -> dict:
+    rate = {"dist": "direction", "magnitude": math.radians(SLOWER[level])}
+    return {"attitude": {"omega_rad_s": rate}, "duration_s": 1500}
 
 
 def _still(level: str) -> dict:
@@ -125,11 +131,11 @@ TASKS = {
         lambda level: {"faults": RECOVERY[level]},
         fault_end=45,
     ),
-    "detumble": Task("control", 300, "stop a tumble with coils", _tumbling),
+    "detumble": Task("control", 1500, "stop a tumble of 2, 4, 6 and 8 deg/s with coils", _detumble),
     "sun_pointing": Task("control", 300, "turn body +z to the Sun and hold", _still),
     "nadir_pointing": Task("control", 300, "turn body +z to the Earth and hold", _still),
     "inertial_pointing": Task("control", 300, "reach a random attitude and hold", _still),
-    "maneuver": Task("control", 300, "hold, then turn 60 deg at 200 s", _still),
+    "maneuver": Task("control", 360, "hold, then turn 60 deg at 200 s", _still),
 }
 
 

@@ -3,17 +3,20 @@
 The gyro carries the attitude forward and every other sensor corrects it. The state is a small
 rotation from the estimate, the gyro's bias and scale error, and the constant errors of the
 other sensors: bias, scale and misalignment. Estimating those too keeps the reported covariance
-honest, because averaging many readings does not remove a constant error.
+honest, because averaging many readings does not remove a constant error. The error of the onboard
+field model is separate from the magnetometer's bias: it stays fixed in space as the body turns.
 
 The small rotation is kept in inertial axes, not body axes. With a magnetometer alone, turning
-about the field changes nothing it can see. In inertial axes that blind direction does not and
+about the field changes nothing it can see. In inertial axes that blind direction does not move as
+the estimate changes, so the filter never fools itself into believing it has seen it (Barrau and
 Bonnabel, 2017). It also stays the same as the body turns, which makes late readings simple.
 
 A damaged sensor can be far noisier than designed. The filter compares each sensor's surprises
 with what it expected and raises that sensor's noise to match. If all of them keep pointing the
 same way, that is not noise. The gyro is the likely cause, and its bias becomes uncertain again.
- the filter never fools itself into believing it has seen it (Barrau and
-Bonnabel, 2017). It also stays the same as the body turns, which makes late readings simple.
+
+Corrections are linear, so a large one lands beside the truth by about half its square. While the
+attitude is still uncertain that miss counts as noise of the sensor ("underweighting").
 """
 
 from __future__ import annotations
@@ -34,7 +37,8 @@ from cubesat_adcs.algorithms.onboard import Navigator
 
 MODEL_ERROR = 1.3e-7  # T, how far the field model is from the real field
 MODEL_DRIFT = 1.0e-8  # T per sqrt(s), how fast that changes along an orbit
-EARTHSHINE_S = 30.0  # s for which the coarse Sun sensors keep the same error
+EARTHSHINE_S = 30.0  # s for which the coarse Sun sensors keep the same error, or longer:
+EARTHSHINE_TURN = 1.0  # rad, how far the craft must turn before that error changes
 GATE = 30.0  # largest squared innovation, in sigmas, for three degrees of freedom
 HISTORY_S = 0.7
 LEARN = 0.05  # how fast the noise of each sensor is learned, per reading
@@ -74,7 +78,9 @@ class MEKF:
         self.C_BG = self._tensor(g.C_SB.T)
         self.noise, self.walk = float(g.noise[0]), max(g.walk, 1e-7)
         self.guard = GyroGuard(self.n, self.noise, device)
-        self.from_field = FieldStart(self.n, self.C_BG, max(g.bias, 1e-6), self.noise, device)
+        self.from_field = FieldStart(
+            self.n, self.C_BG, max(g.bias, 1e-6), math.hypot(g.scale, 1e-4), self.noise, device
+        )
         self.sources = {
             name: s
             for name, s in design.sensors.items()
@@ -86,14 +92,15 @@ class MEKF:
         for name, s in self.sources.items():
             tilt = math.hypot(s.tilt, s.bias)
             if s.type == "magnetometer":
-                self._constant(sigma, f"{name}.bias", math.hypot(s.bias, MODEL_ERROR))
+                self._constant(sigma, f"{name}.bias", s.bias)
+                self._constant(sigma, f"{name}.field", MODEL_ERROR)
                 self._constant(sigma, f"{name}.scale", s.scale)
                 # One cross-axis term is half a shear and half a rotation.
                 self._constant(sigma, f"{name}.shear", s.shear / 2)
                 tilt = math.hypot(s.tilt, s.shear / 2)
             self._constant(sigma, f"{name}.tilt", tilt)
         self.prior = self._tensor(sigma) ** 2
-        fields = [f"{n}.bias" for n, s in self.sources.items() if s.type == "magnetometer"]
+        fields = [f"{n}.field" for n, s in self.sources.items() if s.type == "magnetometer"]
         self.walks = {"bias": self.walk} | dict.fromkeys(fields, MODEL_DRIFT)
         self.width = len(sigma)
         if self.navigate.gnss is None:
@@ -239,8 +246,11 @@ class MEKF:
 
     # ------------------------------------------------------------ correction
 
-    def _update(self, name: str, residual, H: dict, R, use) -> Tensor:
-        """Standard Kalman update for spacecraft ``use``. Returns which passed the gate."""
+    def _update(self, name: str, residual, H: dict, R, use, size=1.0) -> Tensor:
+        """Kalman update for spacecraft ``use``. Returns which passed the gate.
+
+        ``size`` is the length of the vector measured, in the sensor's units.
+        """
         wide = torch.zeros(self.n, 3, self.width, dtype=torch.float64, device=self.device)
         for part, block in H.items():
             if part == "attitude":
@@ -250,7 +260,10 @@ class MEKF:
         PH = self.P @ wide.mT
         louder = self.louder[name]
         self.helped[name] = torch.where(use, self.time, self.helped[name])
-        S = wide @ PH + R * louder[:, None, None]
+        turn = wide[:, :, :3] @ self.P[:, :3, :3] @ wide[:, :, :3].mT
+        miss = turn.diagonal(dim1=-2, dim2=-1).sum(-1) ** 2 / 2 / size**2
+        eye = torch.eye(3, dtype=torch.float64, device=self.device)
+        S = wide @ PH + R * louder[:, None, None] + miss[:, None, None] * eye
         solve = torch.linalg.inv(S)
         distance = (residual[:, None] @ solve @ residual[..., None])[:, 0, 0]
         change = (LEARN * (distance / 3 - 1).clamp(max=20)).exp()
@@ -303,14 +316,16 @@ class MEKF:
             H = {"attitude": C @ C_BN, f"{name}.tilt": eye}
             return use, self._update(name, residual, H, R, use)
 
-        ref = self.ref
+        ref, size = self.ref, 1.0
         if s.type == "magnetometer":
-            field_B = F.rotate(q_then, ref.field)
+            size = ref.field.norm(dim=-1).clamp_min(1e-6)
+            field = ref.field + self._part(f"{name}.field")
+            field_B = F.rotate(q_then, field)
             coil = torch.zeros_like(field_B)
             if command is not None and self.coil[name].shape[1]:
                 coil = command[:, : self.coil[name].shape[1]] @ self.coil[name].mT
             v = F.matvec(C, field_B + coil)
-            H = {f"{name}.tilt": F.skew(v)}
+            H = {f"{name}.tilt": F.skew(v), f"{name}.field": C @ C_BN}
             predicted = v
             if f"{name}.scale" in self.columns:
                 predicted = v * (1 + self._part(f"{name}.scale"))
@@ -324,7 +339,7 @@ class MEKF:
             if f"{name}.bias" in self.columns:
                 predicted = predicted + self._part(f"{name}.bias")
                 H[f"{name}.bias"] = eye
-            H["attitude"] = C @ C_BN @ F.skew(ref.field)
+            H["attitude"] = C @ C_BN @ F.skew(field)
             extra = (0.1 * coil.norm(dim=-1)) ** 2  # coil gain and position, about a tenth
             extra = extra + (self.lost_orbit * 5e-5) ** 2
         elif s.type == "coarse_sun_sensors":
@@ -332,9 +347,11 @@ class MEKF:
             value = F.normalize(self.coarse.look.coarse(value))
             predicted = F.rotate(q_then, ref.sun)
             H = {"attitude": C_BN @ F.skew(ref.sun)}
-            # Earthshine misleads them the same way for a while, so many readings are worth one.
+            # Earthshine misleads them the same way until the craft has turned, so many readings are
+            # worth one.
             sigma = self.coarse.look.COARSE
-            extra = torch.full_like(now, sigma**2 * max(1.0, EARTHSHINE_S * s.rate_hz))
+            same = EARTHSHINE_TURN / self.rate.norm(dim=-1).clamp_min(1e-3)
+            extra = sigma**2 * (same.clamp(EARTHSHINE_S, 600) * s.rate_hz).clamp_min(1.0)
         else:
             seen = ref.sun if s.type == "fine_sun_sensor" else ref.nadir
             body = F.rotate(q_then, seen)
@@ -342,7 +359,7 @@ class MEKF:
             H = {f"{name}.tilt": F.skew(predicted), "attitude": C @ C_BN @ F.skew(seen)}
             extra = torch.full_like(now, 2e-4**2 + self.lost_orbit**2)
         R = R + extra[:, None, None] * eye
-        return use, self._update(name, value - predicted, H, R, use)
+        return use, self._update(name, value - predicted, H, R, use, size)
 
     def _track(self, name: str, reading, fresh: Tensor, now: Tensor):
         """Attitudes and their errors from the images that are new."""
@@ -396,13 +413,12 @@ class MEKF:
         bias = torch.zeros(self.n, 3, dtype=torch.float64, device=self.device)
         mag = self.coarse.look.mag
         if mag:  # always the last of the directions
-            slow, drift, each, found = self.from_field(
+            slow, drift, joint, found = self.from_field(
                 waiting, self.raw, self.step, b[:, -1], r[:, -1], w[:, -1] > 0, self.time
             )
             found = found & ~ok
             q = torch.where(found[:, None], slow, q)
             bias = torch.where(found[:, None], drift, bias)
-            sigma = torch.where(found[:, None], 2 * each[:, None], sigma)
             ok = ok | found
         begin = waiting & ok
         if not begin.any():
@@ -410,6 +426,10 @@ class MEKF:
         self.q = torch.where(begin[:, None], F.normalize(q), self.q)
         P = torch.diag(self.prior).expand_as(self.P).clone()
         P[:, :3, :3] = torch.diag_embed(sigma**2)
+        if mag:
+            # Attitude and gyro bias were found together, so their errors are linked. The linear
+            # filter that found them is a little too sure of itself: allow twice the variance.
+            P[:, :6, :6] = torch.where(found[:, None, None], 2 * joint, P[:, :6, :6])
         self.P = torch.where(begin[:, None, None], P, self.P)
         self.x = torch.where(begin[:, None], 0.0, self.x)
         self.x[:, self.columns["bias"]] += torch.where(begin[:, None], bias, 0.0)

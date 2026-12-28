@@ -222,6 +222,7 @@ def train_tracker(
     logs: str | Path | None = None,
     seed: int = 0,
     say: Callable[[str], None] = print,
+    begin: StarNet | None = None,
 ) -> StarNet:
     """Learn the sky from made-up star patterns, then polish on rendered images.
 
@@ -229,24 +230,25 @@ def train_tracker(
     recordings cover the whole sky. ``polish`` is the share of time spent on rendered images.
 
     Shown the whole sky at once, the network learns nothing. It starts with a small range of
-    attitudes, and the range grows whenever it does well.
+    attitudes, and the range grows whenever it does well. ``begin`` continues with a trained one.
     """
     device = frames.device
     torch.manual_seed(seed)
     camera = frames.model.configs[0]
     noise = (camera.read_noise_e**2 + 10 * camera.gain) ** 0.5 / camera.gain + 0.3
     width, height = camera.resolution
-    net = StarNet(float(camera.black_level_dn), noise, height, width, size).to(device)
+    net = begin or StarNet(float(camera.black_level_dn), noise, height, width, size)
+    net = net.to(device).train()
     patterns = StarPatterns(frames.model.configs, device)
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.01, fused=True)
     writer, start, step, seen, epoch = _writer(logs), time.perf_counter(), 0, 0, 0
     recent: list[Tensor] = []
-    rendered, within = iter(()), 0.1  # rad
+    rendered, within = iter(()), 0.1 if begin is None else math.pi  # rad
     while (done := (time.perf_counter() - start) / 60 / minutes) < 1:
         first = 1 - polish
         polishing = done >= first
         if polishing:
-            now, top = (done - first) / polish, 0.15 * rate
+            now, top = (done - first) / polish, 0.3 * rate
             item = next(rendered, None)
             if item is None:
                 frames.set_epoch(epoch)
@@ -311,3 +313,63 @@ def check_tracker(net: StarNet, held, count: int = 1024, batch: int = 256) -> di
         "p95": angle.quantile(0.95).item(),
         "under_1_deg": (angle < 1).float().mean().item(),
     }
+
+
+# ------------------------------------------------------------------ from nothing to weights
+
+SHARD = 256  # flights recorded at a time
+
+
+def record_flights(count: int, folder: Path, workers: int, say=print) -> tuple[Evidence, Tensor]:
+    """Fly the ``train_fusion`` preset, half of the time with B-dot running, or load from disk."""
+    from cubesat_adcs.algorithms.control import BDot
+
+    template = ScenarioTemplate({"include": "preset:train_fusion"})
+    folder.mkdir(parents=True, exist_ok=True)
+    parts = []
+    for k in range(max(1, count // SHARD)):
+        path = folder / f"flights_{k}.pt"
+        if not path.exists():
+            first = 100_000 + SHARD * k
+            seeds = range(first, first + SHARD)
+            e, q = collect(template, seeds, 60, BDot if k % 2 else None, workers)
+            torch.save([vars(e), q], path)
+            say(f"recorded {(k + 1) * SHARD} of {count} flights")
+        parts.append(torch.load(path, weights_only=True))
+    keys = Evidence.__dataclass_fields__
+    e = Evidence(**{k: torch.cat([p[0][k] for p in parts]) for k in keys})
+    return e, torch.cat([p[1] for p in parts])
+
+
+def make_filter(cell, minutes, flights, data, out, logs, workers=8, say=print) -> Path:
+    e, q = record_flights(flights, Path(data), workers, say)
+    held = torch.arange(len(q)) % 12 == 0
+    net = train_fusion(
+        (e.map(lambda t: t[~held]), q[~held]),
+        (e.map(lambda t: t[held]), q[held]),
+        0.05,
+        cell,
+        minutes=minutes,
+        logs=Path(logs) / f"fusion_{cell}",
+        say=say,
+    )
+    path = Path(out) / f"fusion_{cell}.pt"
+    save_model(path, net, minutes=minutes, flights=len(q))
+    return path
+
+
+def make_tracker(minutes, data, out, logs, workers=8, say=print) -> Path:
+    from cubesat_adcs.data import FrameDataset, TrajectoryStore, record
+
+    folder = Path(data) / "camera"
+    if not folder.exists():
+        tree = {"include": ["preset:train_3u", "preset:camera_mock"], "faults": []}
+        template = ScenarioTemplate(tree | {"duration_s": 30})
+        record(template, folder, 192, 50_000, workers=workers)
+    store = TrajectoryStore(folder)
+    frames = FrameDataset(store, "train", reorient=True)
+    held = FrameDataset(store, "validation", reorient=True, seed=9)
+    net = train_tracker(frames, held, minutes, logs=Path(logs) / "star_cnn", say=say)
+    path = Path(out) / "star_cnn.pt"
+    save_model(path, net, minutes=minutes)
+    return path

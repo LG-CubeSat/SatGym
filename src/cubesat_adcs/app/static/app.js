@@ -266,9 +266,31 @@ function draw() {
 
 // ------------------------------------------------------------ progress page
 
+function showBenchmark(rows) {
+  $("bench").hidden = !rows.length;
+  $("bench-state").textContent = rows.length
+    ? "Median error, and the share of spacecraft or images that failed."
+    : "Not run yet. Run “cubesat-adcs bench” in a terminal.";
+  const words = (t) => t.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+  let last;
+  $("bench").tBodies[0].replaceChildren(...rows.map((r) => {
+    const row = document.createElement("tr");
+    const cell = (level) => {
+      if (!r[level]) return "";
+      const [error, failed] = r[level];
+      const size = error == null ? "No answer" : `${Number(error.toPrecision(2))}${r.unit}`;
+      return `${size}, ${Math.round(100 * failed)}% failed`;
+    };
+    const cells = [r.task === last ? "" : words(r.task), words(r.method), ...["nominal", "degraded", "severe", "held_out"].map(cell)];
+    last = r.task;
+    row.append(...cells.map((t) => Object.assign(document.createElement("td"), { textContent: t })));
+    return row;
+  }));
+}
+
 let timer;
 async function progress() {
-  const { phases, validation: v } = await (await fetch("api/progress")).json();
+  const { phases, validation: v, benchmark } = await (await fetch("api/progress")).json();
   const words = { done: "✓ Done", active: "● In progress", next: "○ Not started" };
   $("phases").replaceChildren(...phases.map((p) => {
     const li = document.createElement("li"), h = document.createElement("h3"), state = document.createElement("div"), ul = document.createElement("ul");
@@ -294,6 +316,7 @@ async function progress() {
   }));
   if (!v.running) $("plots").replaceChildren(...v.images.map((name) =>
     Object.assign(document.createElement("img"), { src: `api/plots/${name}?${v.finished}`, alt: name.replace(/_|\.png/g, " ") })));
+  showBenchmark(benchmark);
   clearTimeout(timer);
   if (v.running) timer = setTimeout(progress, 1500);
 }

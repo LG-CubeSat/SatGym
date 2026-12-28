@@ -100,6 +100,20 @@ class Validation:
         )
 
 
+def benchmark(folders: list[Path]) -> list[dict]:
+    """One row per task and method: median error and failures at each level."""
+    path = next((f / "results.json" for f in folders if (f / "results.json").exists()), None)
+    rows: dict[tuple, dict] = {}
+    for r in json.loads(path.read_text("utf-8"))["results"] if path else []:
+        row = rows.setdefault((r["task"], r["method"]), {"task": r["task"], "method": r["method"]})
+        unit = "deg_s" if "median_deg_s" in r else "deg"
+        error = r[f"median_{unit}"]
+        row["unit"] = "°/s" if unit == "deg_s" else "°"
+        # A method that never answered has no error, which JSON cannot hold as NaN.
+        row[r["level"]] = [None if math.isnan(error) else error, r["failure_rate"]]
+    return list(rows.values())
+
+
 def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
     hub = Hub()
     validation = Validation([Path("runs/validation"), Path("docs/validation")])
@@ -119,7 +133,10 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
 
     async def progress(request: Request):
         phases = yaml.safe_load((HERE / "progress.yaml").read_text(encoding="utf-8"))
-        return JSONResponse({"phases": phases, "validation": validation.report()})
+        results = benchmark([Path("runs/bench"), Path("docs/benchmarks/algorithms")])
+        return JSONResponse(
+            {"phases": phases, "validation": validation.report(), "benchmark": results}
+        )
 
     async def validate(request: Request):
         if not same_site(request.headers):

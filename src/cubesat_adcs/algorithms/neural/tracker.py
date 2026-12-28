@@ -126,8 +126,9 @@ class StarPatterns:
         self.reach = math.cos(math.radians(c.half_diagonal_deg))
         self.blur = math.hypot(c.blur_px, 0.29)
 
-    def batch(self, n: int, extra: float = 1.0, within: float = math.pi) -> tuple[Tensor, Tensor]:
-        """Cells [n, 3, rows, columns] and true attitudes. ``extra`` false stars on average.
+    def batch(self, n: int, extra: float = 3.0, within: float = math.pi) -> tuple[Tensor, Tensor]:
+        """Cells [n, 3, rows, columns] and true attitudes. ``extra`` false stars or hot
+        pixels on average.
 
         Attitudes are at most ``within`` radians from the identity, evenly spread.
         """
@@ -153,9 +154,9 @@ class StarPatterns:
         )
         light = torch.cat([light, 40 / torch.rand(len(who), device=device).clamp_min(0.02)])
         noise = 6 * torch.randn(len(light), device=device)
-        # Bright stars overflow a pixel, and faint ones may stay below the noise.
-        light = light + noise
-        inside = ((place > 0) & (place < size - 1)).all(-1) & (light > 30)
+        # Some light falls outside the lit pixels, and faint stars may stay below the noise.
+        light = 0.9 * light + noise
+        inside = ((place > 0) & (place < size - 1)).all(-1) & (light > 38)
         inside &= torch.rand(len(light), device=device) > 0.02
         frame, place, light = frame[inside], place[inside], light[inside]
         place = place + (4 / light.clamp_min(10))[:, None] * torch.randn_like(place)
@@ -169,7 +170,7 @@ class StarPatterns:
                 low, high = at * cell - 0.5, (at + 1) * cell - 0.5
                 part, mean = self._slice(place, low, high)
                 seen = light * part.prod(-1)
-                ok = (seen > 8) & (at >= 0).all(-1) & (at < at.new_tensor([columns, rows])).all(-1)
+                ok = (seen > 12) & (at >= 0).all(-1) & (at < at.new_tensor([columns, rows])).all(-1)
                 index = ((frame * rows + at[:, 1].long()) * columns + at[:, 0].long())[ok]
                 offset = mean - (low + high) / 2
                 value = torch.stack([seen, seen * offset[:, 0], seen * offset[:, 1]], -1)

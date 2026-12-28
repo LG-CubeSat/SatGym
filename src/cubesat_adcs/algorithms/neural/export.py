@@ -10,7 +10,7 @@ from torch import Tensor, nn
 
 from cubesat_adcs.algorithms.neural.fusion import Evidence, FusionNet
 from cubesat_adcs.algorithms.neural.tracker import StarNet
-from cubesat_adcs.algorithms.neural.training import blank_evidence
+from cubesat_adcs.algorithms.neural.training import blank_evidence, load_fusion, load_tracker
 
 PARTS = tuple(f.name for f in fields(Evidence))
 
@@ -45,6 +45,14 @@ def export_tracker(net: StarNet, path: str | Path) -> Path:
     image = torch.full((1, s["height"], s["width"]), s["black"], dtype=torch.float32)
     image[0, 100, 100:103] = 900.0
     return _export(net.cpu().eval(), (image,), path, ["image"], ["matrix", "log_sigma"])
+
+
+def export(weights: str | Path, path: str | Path) -> Path:
+    """Convert saved weights of either kind."""
+    settings = torch.load(weights, map_location="cpu", weights_only=True)["settings"]
+    if "cell" in settings:
+        return export_fusion(load_fusion(weights), path)
+    return export_tracker(load_tracker(weights), path)
 
 
 def _export(net: nn.Module, inputs: tuple, path, names: list[str], results: list[str]) -> Path:

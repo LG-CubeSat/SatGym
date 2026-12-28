@@ -917,6 +917,106 @@ def episodes(plots: Path | None = None) -> list[Check]:
     ]
 
 
+SHARE = 16  # spacecraft per process
+
+
+def _filter_errors(preset: str, craft: int, seconds: float, seed: int):
+    """Errors [step, craft, axis] of the Kalman filter, its own sigma, and when it is valid."""
+    import torch
+
+    from cubesat_adcs import frames as F
+    from cubesat_adcs.algorithms.design import Design, Mission
+    from cubesat_adcs.algorithms.determination import MEKF
+    from cubesat_adcs.simulation import Simulation
+
+    torch.set_num_threads(1)
+    template = ScenarioTemplate({"include": f"preset:{preset}", "faults": []})
+    scenarios = [template.sample(seed + i) for i in range(craft)]
+    mekf = MEKF(Design.from_template(template), Mission.from_scenarios(scenarios))
+    rows = []
+    with Simulation(scenarios, workers=0) as sim:
+        for k in range(round(seconds / sim.dt)):
+            e = mekf(sim.observation)
+            if k % 5 == 0:
+                error = F.to_rotvec(F.mul(F.conj(e.q_BN), sim.truth.q_BN[-1]))
+                sigma = e.covariance.diagonal(dim1=-2, dim2=-1).sqrt()
+                rows.append((error.numpy(), sigma.numpy(), e.valid.numpy()))
+            sim.step()
+    return tuple(np.stack(x) for x in zip(*rows, strict=True))
+
+
+def _consistency(preset: str, name: str, craft: int, seconds: float, plots: Path | None):
+    # Seeds that were never used to tune the filter. An error often lasts for a whole flight, so
+    # one unlucky spacecraft counts for a lot, and only many spacecraft give a steady share.
+    blocks = [(preset, SHARE, seconds, 1_000_000 + k) for k in range(0, craft, SHARE)]
+    with ProcessPoolExecutor(4, get_context("spawn")) as pool:
+        parts = list(pool.map(_filter_errors, *zip(*blocks, strict=True)))
+    error, sigma, valid = (np.concatenate(x, axis=1) for x in zip(*parts, strict=True))
+    outside = np.abs(error / sigma)[valid] > 3
+    if plots is not None:
+        fig, ax = _axes(f"Kalman filter, {name}", "Time (s)", "Error about body x (deg)")
+        time_s = np.arange(len(error)) * 5 / 20
+        # A spacecraft of ordinary accuracy, not the best one.
+        final = np.where(valid[-1], np.linalg.norm(error[-1], axis=-1), np.inf)
+        i = int(np.argsort(final)[int(valid[-1].sum()) // 2])
+        on = valid[:, i]
+        ax.plot(time_s[on], np.degrees(error[on, i, 0]), lw=1, label="error")
+        limit = np.degrees(3 * sigma[on, i, 0])
+        ax.fill_between(time_s[on], -limit, limit, alpha=0.2, label="its own 3 sigma")
+        ax.set_yscale("symlog", linthresh=0.01)
+        ax.legend()
+        fig.savefig(plots / f"kalman_{preset}.png", bbox_inches="tight")
+    return Check(
+        f"Filter errors beyond its 3 sigma, {name}",
+        100 * float(outside.mean()),
+        1.0,
+        "%",
+        f"truth, {craft} spacecraft for {seconds:g} s (0.27% if perfectly normal)",
+    )
+
+
+def kalman_filter(plots: Path | None = None) -> list[Check]:
+    return [_consistency("train_3u", "3U with all sensors", 128, 60, plots)]
+
+
+def kalman_filter_lg(plots: Path | None = None) -> list[Check]:
+    return [_consistency("train_lg", "LG", 64, 240, plots)]
+
+
+def star_identification(plots: Path | None = None) -> list[Check]:
+    """The catalogue star tracker with no starting guess, anywhere the Sun does not blind it.
+
+    Closer than about 20 degrees to the Sun, stray light washes out the mock camera's image.
+    """
+    import torch
+
+    from cubesat_adcs import frames as F
+    from cubesat_adcs.algorithms.determination import CatalogTracker
+
+    renderer, s = _camera(bodies=False)
+    q = _attitudes(400, 11)
+    scene = _still(renderer, s, q)
+    sun = F.normalize(scene.sun - scene.position)
+    axis = F.rotate(F.conj(q), q.new_tensor([0.0, 0.0, 1.0]).expand(len(q), 3))
+    q = q[F.dot(axis, sun) < math.cos(math.radians(25))][:256]
+    scene = _still(renderer, s, q)
+    image = renderer.render(scene, torch.Generator().manual_seed(0))
+    fix = CatalogTracker(renderer.configs)(image, scene.years, scene.velocity)
+    error = np.degrees(F.error_angle(fix.q_SN, q).numpy()) * 3600
+    good = fix.valid.numpy()
+    return [
+        Check(
+            "Star images not solved",
+            100 * float(1 - good.mean()),
+            1.0,
+            "%",
+            "256 random views over 25 deg from the Sun",
+        ),
+        Check("Star images solved wrongly", float((error[good] > 600).sum()), 0, "", "truth"),
+        Check("Star tracker error, median", float(np.median(error[good])), 10, "arcsec", "truth"),
+    ]
+
+
 CHECKS: dict[str, Callable[..., list[Check]]] = {
     f.__name__: f
     for f in (
@@ -936,6 +1036,9 @@ CHECKS: dict[str, Callable[..., list[Check]]] = {
         camera_speed,
         faults,
         episodes,
+        kalman_filter,
+        kalman_filter_lg,
+        star_identification,
     )
 }
 

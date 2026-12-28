@@ -230,4 +230,66 @@ def test_the_library_offers_what_fits():
     lg = Design.from_template(ScenarioTemplate({"include": "preset:train_lg", "faults": []}))
     assert {"triad", "quest", "mekf"} <= set(estimators(lg))
     assert not any(k.startswith("fusion") for k in estimators(lg))  # trained on other sensors
-    assert blank_evidence(2, 4).body.shape == (2, 4, 3) and math.isfinite(1)
+    assert blank_evidence(2, 4).body.shape == (2, 4, 3)
+
+
+# ---------------------------------------------------------------- starting and benchmarks
+
+
+def test_field_start_admits_to_competing_guesses():
+    from cubesat_adcs.algorithms.determination.field_start import GUESSES, FieldStart
+
+    start = FieldStart(1, torch.eye(3).double(), 1e-3, 1e-3, 1e-3)
+    start.begun[:] = True
+    start.q[:] = torch.tensor([1.0, 0, 0, 0]).double()
+    start.q[0, 1] = F.from_rotvec(torch.tensor([0.0, 0.5, 0]).double())
+    start.P[:] = 1e-4 * torch.eye(12).double()
+    off = torch.zeros(1, dtype=torch.bool)
+    one = torch.ones(1).double()
+    v = torch.tensor([[1.0, 0, 0]]).double()
+
+    def spread(misfit):
+        start.misfit[:] = 100.0
+        start.misfit[0, :2] = torch.tensor([0.0, misfit]).double()
+        P = start(off, v, one, v, v, off, one)[2]
+        return P[0].diagonal()[:3].sqrt()
+
+    assert GUESSES > 2
+    assert spread(0.0)[1] == pytest.approx(0.5 / 2**0.5, rel=0.01)  # both fit equally well
+    assert spread(50.0)[1] == pytest.approx(0.01, rel=0.01)  # the other one is ruled out
+
+
+def test_the_app_reads_benchmark_results(tmp_path):
+    import json
+
+    from cubesat_adcs.app.server import benchmark
+
+    assert benchmark([tmp_path]) == []
+    rows = [
+        {"task": "t", "level": "nominal", "method": "m", "median_deg": 0.5, "failure_rate": 0.0},
+        {"task": "t", "level": "severe", "method": "m", "median_deg": math.nan, "failure_rate": 1},
+        {"task": "d", "level": "nominal", "method": "b", "median_deg_s": 2.0, "failure_rate": 0.5},
+    ]
+    (tmp_path / "results.json").write_text(json.dumps({"results": rows}))
+    first, second = benchmark([tmp_path / "none", tmp_path])
+    assert first == {
+        "task": "t",
+        "method": "m",
+        "unit": "°",
+        "nominal": [0.5, 0.0],
+        "severe": [None, 1],
+    }
+    assert second["unit"] == "°/s" and second["nominal"] == [2.0, 0.5]
+    json.dumps([first, second], allow_nan=False)
+
+
+def test_benchmark_flies_and_reports():
+    from cubesat_adcs.evaluation import bench
+
+    rows = bench.run_estimators("tumbling", "nominal", 2)
+    assert {"triad", "quest", "mekf"} <= {r["method"] for r in rows}
+    data = {"results": rows, "cost": [], "took_s": 1, "spacecraft": 2, "first_seed": 1}
+    text = bench.report(data)
+    assert "Tumbling" in text and "mekf" in text
+    _, crew = bench.crew("eclipse", "nominal", 1)
+    assert crew[0].seed >= bench.FIRST_SEED
