@@ -380,3 +380,56 @@ def test_filter_gives_way_to_a_star_tracker_the_others_agree_with():
             sim.step()
         off = F.error_angle(e.q_BN, sim.truth.q_BN[-1])
     assert e.valid[sees].all() and torch.rad2deg(off[sees]).max() < 0.5
+
+
+@pytest.mark.parametrize("target", ["sun", "inertial"])
+def test_every_estimator_can_fly_the_autopilot(target, tmp_path, monkeypatch):
+    from cubesat_adcs.algorithms.control import Autopilot, Pointing, Target
+
+    monkeypatch.setenv("CUBESAT_ADCS_MODELS", str(tmp_path))
+    save_model(tmp_path / "fusion_gru.pt", FusionNet(4, 0.05, "gru", width=16))
+    design, crew = Design.from_template(CLEAN), [CLEAN.sample(i) for i in (1, 2)]
+    goal = F.normalize(torch.ones(2, 4).double())
+    for name, make in estimators(design).items():
+        pilot = Autopilot(
+            make(design, Mission.from_scenarios(crew)),
+            Pointing(design, Target(target, wanted=goal)),
+            tumbling_rad_s=1e-3 if target == "sun" else None,  # also exercise the damping
+        )
+        with Simulation(crew, workers=0) as sim:
+            for _ in range(20):
+                command = pilot(sim.observation)
+                sim.step(command)
+        assert command.isfinite().all(), name
+
+
+def test_benchmark_survives_and_names_a_crashed_case(tmp_path, monkeypatch):
+    from cubesat_adcs.evaluation import bench
+
+    class Pool:  # runs in this process, so that the patch below counts
+        def __init__(self, jobs): ...
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_): ...
+        def submit(self, f, *args):
+            from concurrent.futures import Future
+
+            future = Future()
+            try:
+                future.set_result(f(*args))
+            except RuntimeError as e:
+                future.set_exception(e)
+            return future
+
+    def job(item):
+        if item[2] == "severe":
+            raise RuntimeError("boom")
+        row = {"task": item[1], "level": item[2], "method": "mekf", "median_deg": 1.0}
+        return item, [row | {"p95_deg": 2.0}], 0.0
+
+    monkeypatch.setattr(bench, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(bench, "_job", job)
+    data = bench.run(tmp_path, ["tracking"], cost=False, say=lambda s: None)
+    assert len(data["results"]) == 3 and len(data["crashed"]) == 1
+    assert "tracking severe: RuntimeError: boom" in (tmp_path / "report.md").read_text("utf-8")

@@ -13,7 +13,7 @@
   parts: [Fault injection, Domain randomization, Training datasets, Gymnasium environments]
 - name: Algorithms and benchmarks
   status: active
-  parts: [Attitude filters, Classical and neural star trackers, Benchmark tables]
+  parts: [Kalman and learned attitude filters, Classical and neural star trackers, "Sun, Earth and inertial pointing", Benchmark tables, ONNX export]
 - name: Reinforcement learning and LG flight software
   status: next
   parts: [PPO, Docker, LG software in the loop]

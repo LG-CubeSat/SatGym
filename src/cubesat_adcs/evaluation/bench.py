@@ -607,9 +607,16 @@ def run(
     costs = run_cost() if cost else []
     order = {item: i for i, item in enumerate(items)}
     items.sort(key=lambda i: -TASKS[i[1]].seconds)  # the longest first
-    done = []
+    done, crashed = [], []
     with ProcessPoolExecutor(jobs) as pool:
-        for future in as_completed([pool.submit(_job, i) for i in items]):
+        waiting = {pool.submit(_job, i): i for i in items}
+        for future in as_completed(waiting):
+            if error := future.exception():
+                # One broken case must not cost the others, but it must not go unnoticed.
+                name = " ".join(str(x) for x in waiting[future][1:4]).strip()
+                crashed.append(f"{name}: {type(error).__name__}: {error}")
+                say(f"CRASHED  {crashed[-1]}")
+                continue
             item, result, took = future.result()
             done.append((order[item], result))
             say(f"{len(done)}/{len(items)}  {item[1]} {item[2]} {item[3]}  {took:.0f} s")
@@ -621,6 +628,7 @@ def run(
         "images": images,
         "took_s": round(time.perf_counter() - start),
         "results": rows,
+        "crashed": crashed,
         "cost": costs,
     }
     (out / "results.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
@@ -658,6 +666,9 @@ def report(data: dict) -> str:
         f"{data['first_seed']}. Errors count only while the method calls itself valid, so read "
         "them together with *available*.\n"
     )
+    if data.get("crashed"):
+        parts.append("**These cases crashed and are missing below:**\n")
+        parts.append("\n".join(f"- {x}" for x in data["crashed"]) + "\n")
     first = {"level": "Level", "method": "Method"}
     estimate = first | {
         "mean_deg": "Mean °",

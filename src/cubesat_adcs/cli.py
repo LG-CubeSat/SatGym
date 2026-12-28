@@ -256,8 +256,10 @@ def bench(
     for given, known in ((task, b.TASKS), (level, b.LEVELS)):
         if unknown := set(given or []) - set(known):
             raise typer.BadParameter(f"unknown {sorted(unknown)}; choose from {list(known)}")
-    b.run(out, task, level, spacecraft, images, jobs, cost, typer.echo)
+    data = b.run(out, task, level, spacecraft, images, jobs, cost, typer.echo)
     typer.echo(f"tables: {out / 'report.md'}")
+    if data["crashed"]:
+        raise typer.Exit(1)
 
 
 @app.command()

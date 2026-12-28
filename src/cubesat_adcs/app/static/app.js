@@ -305,7 +305,7 @@ async function progress() {
   $("validate").textContent = v.running ? "Running" : "Run checks";
   const good = v.checks.filter((c) => c.passed).length;
   $("validation-state").textContent = v.running
-    ? `${v.log.length} checks finished so far. Takes one to two minutes.`
+    ? `${v.log.length} checks finished so far. Takes a few minutes.`
     : v.finished ? `${good} of ${v.checks.length} passed on ${new Date(v.finished).toLocaleString()}.` : "Not run yet.";
   $("checks").tBodies[0].replaceChildren(...v.checks.map((c) => {
     const row = document.createElement("tr"), unit = c.unit ? ` ${c.unit}` : "";

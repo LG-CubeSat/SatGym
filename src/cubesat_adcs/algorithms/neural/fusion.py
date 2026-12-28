@@ -203,6 +203,8 @@ class NeuralFusion:
             net.to(device),
             device,
         )
+        # What an autopilot needs besides the attitude.
+        self.navigate, self.look = self.front.single.navigate, self.front.single.look
         self.net.eval()
         self.state = self.net.start(len(mission.epochs), device)
 
