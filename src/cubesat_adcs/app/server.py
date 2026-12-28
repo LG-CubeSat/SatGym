@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 import webbrowser
 from importlib.resources import files
@@ -30,6 +32,23 @@ from cubesat_adcs.config.loader import presets
 
 HERE = Path(str(files("cubesat_adcs") / "app"))
 LOCAL = ["127.0.0.1", "localhost"]
+
+
+def code_version() -> str:
+    """Fingerprint of the code on disk, to notice a server that started before an update."""
+    root, digest = HERE.parent, hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.suffix in (".py", ".js", ".html", ".css")):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+class Pages(StaticFiles):
+    """Static files that the browser checks again each time, so that it never mixes versions."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def same_site(headers) -> bool:
@@ -121,9 +140,13 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
     hub = Hub()
     validation = Validation([Path("runs/validation"), Path("docs/validation")])
     session = Session(hub.publish)
+    started = code_version()
 
     async def index(request: Request):
-        return FileResponse(HERE / "static" / "index.html")
+        return FileResponse(HERE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
+
+    def version(request: Request):
+        return JSONResponse({"running": started, "outdated": code_version() != started})
 
     async def list_scenarios(request: Request):
         items = []
@@ -185,11 +208,12 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
         routes=[
             Route("/", index),
             Route("/api/scenarios", list_scenarios),
+            Route("/api/version", version),
             Route("/api/progress", progress),
             Route("/api/validate", validate, methods=["POST"]),
             Route("/api/plots/{name}", plot),
             WebSocketRoute("/api/live", live),
-            Mount("/", StaticFiles(directory=HERE / "static")),
+            Mount("/", Pages(directory=HERE / "static")),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=[*LOCAL, "testserver"])],
     )
@@ -200,13 +224,22 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
 def serve(port: int = 8050, browser: bool = True) -> None:
     url = f"http://127.0.0.1:{port}"
     try:
-        with urllib.request.urlopen(f"{url}/api/scenarios", timeout=2):
-            print(f"Already running at {url}")
-            if browser:
-                webbrowser.open(url)
-            return
+        with urllib.request.urlopen(f"{url}/api/version", timeout=5) as reply:
+            outdated = json.load(reply)["outdated"]
+    except urllib.error.HTTPError:
+        outdated = True  # from before the app could tell its version
     except OSError:
-        pass  # nothing there yet
+        outdated = None  # nothing there yet
+    if outdated:
+        raise SystemExit(
+            f"An older version of the app is still running at {url}. "
+            "Stop it with Ctrl+C in its terminal, then start again."
+        )
+    if outdated is False:
+        print(f"Already running at {url}")
+        if browser:
+            webbrowser.open(url)
+        return
     app = create_app()
     print(f"CubeSat simulator: {url}  (Ctrl+C to stop)", flush=True)
     if browser:

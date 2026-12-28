@@ -172,3 +172,41 @@ def test_inject_and_clear_faults_live(client):
         while (m := ws.receive_json())["type"] != "error":
             pass
         assert "nope" in m["text"]
+
+
+def test_the_app_notices_that_it_is_outdated(client, monkeypatch):
+    from cubesat_adcs.app import server
+
+    assert client.get("/api/version").json()["outdated"] is False
+    monkeypatch.setattr(server, "code_version", lambda: "newer")
+    assert client.get("/api/version").json()["outdated"] is True
+    assert client.get("/app.js").headers["cache-control"] == "no-cache"
+
+
+@pytest.mark.parametrize("reply", [None, b'{"outdated": true}', b'{"outdated": false}'])
+def test_starting_twice_never_opens_an_outdated_app(reply, monkeypatch):
+    """``None`` stands for a server from before the version check, which answers 404."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from cubesat_adcs.app import server
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(404 if reply is None else 200)
+            self.end_headers()
+            self.wfile.write(reply or b"")
+
+        def log_message(self, *_): ...
+
+    opened = []
+    monkeypatch.setattr(server.webbrowser, "open", opened.append)
+    with HTTPServer(("127.0.0.1", 0), Handler) as old:
+        threading.Thread(target=old.handle_request, daemon=True).start()
+        if reply and b"false" in reply:
+            server.serve(old.server_port)
+            assert len(opened) == 1
+        else:
+            with pytest.raises(SystemExit, match="older version"):
+                server.serve(old.server_port)
+            assert not opened

@@ -13,7 +13,7 @@ const WHEELS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23"
 
 function connect() {
   socket = new WebSocket(`ws://${location.host}/api/live`);
-  socket.onopen = () => { $("connection").textContent = "Connected"; };
+  socket.onopen = () => { $("connection").textContent = "Connected"; checkVersion(); };
   socket.onclose = () => {
     $("connection").textContent = "Disconnected. Is the app still running?";
     setTimeout(connect, 1500);
@@ -35,6 +35,16 @@ function connect() {
       if (speeds.includes(String(m.speed))) $("speed").value = m.speed;
     }
   };
+}
+
+// The page comes from disk but the server keeps the code it started with, so they can differ.
+let served;
+async function checkVersion() {
+  const reply = await fetch("api/version");
+  const { running = "before versions", outdated = true } = reply.ok ? await reply.json() : {};
+  if (served && served !== running) location.reload();
+  served = running;
+  $("outdated").hidden = !outdated;
 }
 
 // Nothing loaded yet: open the LG detumble so there is something to see.
