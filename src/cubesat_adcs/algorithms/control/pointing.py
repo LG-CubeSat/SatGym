@@ -2,8 +2,11 @@
 
 The controller sees an attitude estimate, never the truth. It asks for a body torque from the
 error in attitude and rate (Wie, 1989). Wheels give that torque, and magnetorquers push on the
-Earth's field to stop the wheels from filling up. Without wheels the coils do what they can,
-which leaves the direction along the field uncontrolled at any one moment.
+Earth's field to stop the wheels from filling up.
+
+Coils alone cannot turn a craft about the field, and plain feedback through them never settles.
+Without wheels a craft therefore points at the Sun by spinning slowly about the axis that should
+face it. The coils only steer the angular momentum, which can wait for the field to change.
 """
 
 from __future__ import annotations
@@ -57,7 +60,8 @@ class Pointing:
     """Point at a :class:`Target` with wheels, or with coils alone.
 
     ``bandwidth`` is in rad/s. Large turns are limited to ``slew`` rad/s, so that the wheels do
-    not run out of speed on the way.
+    not run out of speed on the way. ``spin`` is the rate in rad/s about the pointed axis for
+    craft without wheels. Nadir and inertial targets need wheels to be held well.
     """
 
     def __init__(
@@ -67,6 +71,7 @@ class Pointing:
         bandwidth: float | None = None,
         damping: float = 0.9,
         slew: float | None = None,
+        spin: float = math.radians(6),
         device="cpu",
     ):
         self.design, self.target = design, target
@@ -89,6 +94,7 @@ class Pointing:
             room = 0.4 * store * np.linalg.norm(design.wheel_axes, axis=0).min()
             slew = slew or room / float(np.diag(design.inertia).max())
         self.slew = slew or math.radians(0.3)
+        self.spin = spin if not self.wheels and target.what == "sun" else 0.0
         if self.coils:
             self.to_coils = torch.linalg.pinv(tensor(design.coil_axes).mT)
         self.momentum: Tensor | None = None
@@ -100,7 +106,21 @@ class Pointing:
         if self.momentum is not None:
             self.momentum[index], self.owed[index], self.sum[index] = 0.0, 0.0, 0.0
 
+    def _spin_torque(self, e: Estimate, ref: References) -> Tensor:
+        """Bring the angular momentum to the Sun line, and the spin to the pointed axis.
+
+        The first term alone would be as content with the craft backwards and spinning the other
+        way. The second makes that state unstable, and it damps nutation.
+        """
+        stored = F.matvec(self.inertia, e.omega_B)
+        axis = torch.as_tensor(self.target.axis, dtype=stored.dtype, device=stored.device)
+        size = self.spin * (axis @ self.inertia @ axis)
+        sun = F.rotate(e.q_BN, ref.sun)
+        return 4e-3 * (size * sun - stored) + 6e-3 * (size * axis - stored)
+
     def torque(self, e: Estimate, ref: References) -> Tensor:
+        if self.spin:
+            return self._spin_torque(e, ref)
         turn, wanted = self.target.error(e, ref)
         # As the error grows, ask for a steady turn instead of an ever larger torque.
         # The integral removes the offset that wheel friction and drag would leave.
@@ -160,7 +180,7 @@ class Autopilot:
 
     def __init__(self, estimator, controller: Pointing, tumbling_rad_s: float | None = None):
         self.estimate, self.control = estimator, controller
-        self.limit = tumbling_rad_s or 2.5 * controller.slew
+        self.limit = tumbling_rad_s or 2.5 * max(controller.slew, controller.spin)
         self.last: Estimate | None = None
         self.command: Tensor | None = None
 
@@ -174,7 +194,9 @@ class Autopilot:
         e = self.last = self.estimate(obs, self.command)
         command = self.control(e, self.estimate.navigate.at(obs.time))
         if self.control.coils:
-            tumbling = (e.omega_B.norm(dim=-1) > self.limit) | ~e.valid
+            tumbling = e.omega_B.norm(dim=-1) > self.limit
+            if not self.control.spin:  # a slow spin is worth keeping while the attitude is lost
+                tumbling = tumbling | ~e.valid
             if tumbling.any():
                 command = torch.where(tumbling[:, None], self._damp(obs, e, command), command)
         self.command = command
