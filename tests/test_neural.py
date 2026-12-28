@@ -1,0 +1,233 @@
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from cubesat_adcs import frames as F
+from cubesat_adcs.algorithms.base import Estimator
+from cubesat_adcs.algorithms.design import Design, Mission
+from cubesat_adcs.algorithms.gyro import GyroGuard
+from cubesat_adcs.algorithms.library import CELLS, estimators
+from cubesat_adcs.algorithms.neural.cells import make_cell
+from cubesat_adcs.algorithms.neural.fusion import Evidence, FusionNet, NeuralFusion
+from cubesat_adcs.algorithms.neural.tracker import NeuralTracker, StarNet, nearest_rotation
+from cubesat_adcs.algorithms.neural.training import (
+    blank_evidence,
+    check_fusion,
+    collect,
+    load_fusion,
+    save_model,
+    train_fusion,
+)
+from cubesat_adcs.config import ScenarioTemplate
+from cubesat_adcs.simulation import Simulation
+
+CLEAN = ScenarioTemplate({"include": "preset:train_3u", "faults": []})
+
+
+def evidence(n, k=4, seed=0) -> Evidence:
+    """Random but possible evidence."""
+    g = torch.Generator().manual_seed(seed)
+
+    def unit(*shape):
+        return F.normalize(torch.randn(*shape, generator=g))
+
+    def coin(*shape):
+        return torch.rand(*shape, generator=g) > 0.3
+
+    q = F.canonical(unit(n, 4))
+    r = unit(n, k, 3)
+    b = F.normalize(F.rotate(q[:, None], r) + 0.02 * unit(n, k, 3))
+    return Evidence(
+        0.03 * unit(n, 3), coin(n), b, r, coin(n, k), q, coin(n), q.clone(), coin(n), coin(n, k + 2)
+    )
+
+
+@pytest.mark.parametrize("name", CELLS)
+def test_cells_keep_spacecraft_apart(name):
+    torch.manual_seed(0)
+    cell, x = make_cell(name, 6, 32).eval(), 2 * torch.randn(5, 3, 6)
+    both, state = [], cell.start(3)
+    for t in range(5):
+        y, state = cell(x[t], state)
+        both.append(y)
+    alone, state = [], cell.start(1)
+    for t in range(5):
+        y, state = cell(x[t, 1:2], state)
+        alone.append(y)
+    assert torch.allclose(torch.stack(both)[:, 1:2], torch.stack(alone), atol=1e-6)
+    assert all(len(s) == 1 for s in state)
+
+
+@pytest.mark.parametrize("name", CELLS)
+def test_every_cell_can_be_trained_through_time(name):
+    net = FusionNet(4, 0.05, name, width=32)
+    torch.nn.init.normal_(net.head.weight, std=0.01)
+    state, total = net.start(6), 0.0
+    for t in range(4):
+        q, _, log_sigma, _, state = net(evidence(6, seed=t), state)
+        total = total + q.square().sum() + q[:, 1].sum() + log_sigma.sum()
+    total.backward()
+    grads = [p.grad for p in net.cell.parameters()]
+    assert all(g is not None and g.isfinite().all() for g in grads)
+    assert sum(g.abs().sum() for g in grads) > 0
+
+
+def test_spikes_are_all_or_nothing():
+    cell = make_cell("spiking", 6, 32)
+    state = cell.start(4)
+    for _ in range(6):
+        _, state = cell(3 * torch.randn(4, 6), state)
+    assert set(state[2].unique().tolist()) <= {0.0, 1.0} and 0 < cell.activity < 1
+
+
+def test_the_learned_filter_corrects_towards_the_sensors():
+    """Even untrained, each step must shrink the error when the evidence is right."""
+    net, e = FusionNet(4, 0.05), evidence(200)
+    e.rate_ok[:], e.rate[:] = True, 0.0
+    e.fresh[:], e.star_fresh[:] = True, True
+    state = list(net.start(200))
+    start = F.mul(e.q_star, F.from_rotvec(0.05 * torch.ones(200, 3)))
+    state[0], state[2] = start, torch.ones(200)
+    q = net(e, tuple(state))[0]
+    assert (F.error_angle(q, e.q_star) < F.error_angle(start, e.q_star)).all()
+
+
+def test_learned_filter_in_the_loop_saves_and_restarts(tmp_path):
+    torch.manual_seed(1)
+    net = FusionNet(4, 0.05, "spiking", width=32)
+    save_model(tmp_path / "net.pt", net)
+    scenarios = [CLEAN.sample(i) for i in (3, 4)]
+    design = Design.from_template(CLEAN)
+    f = NeuralFusion(design, Mission.from_scenarios(scenarios), load_fusion(tmp_path / "net.pt"))
+    assert isinstance(f, Estimator)
+    with Simulation(scenarios, workers=0) as sim:
+        for _ in range(30):
+            f(sim.step())
+        new = CLEAN.sample(9)
+        obs = sim.reset({1: new})
+        f.reset(torch.tensor([1]), Mission.from_scenarios([new]))
+        after = f(obs)
+        alone = NeuralFusion(design, Mission.from_scenarios([new]), net)
+        with Simulation([new], workers=0) as other:
+            first = alone(other.observation)
+    assert torch.allclose(first.q_BN[0], after.q_BN[1], atol=1e-6)
+    assert after.q_BN.dtype == torch.float64
+
+
+@pytest.mark.slow
+def test_training_reduces_the_error():
+    data = collect(CLEAN, range(100, 124), 15, workers=0)
+    part = (data[0].map(lambda t: t[:18]), data[1][:18])
+    held = (data[0].map(lambda t: t[18:]), data[1][18:])
+    before = check_fusion(FusionNet(4, 0.05, "gru", 32), held)
+    net = train_fusion(
+        part, held, 0.05, "gru", 32, 0.3, flight=100, window=25, device="cpu", say=lambda s: None
+    )
+    after = check_fusion(net, held)
+    assert after["log_error"] < before["log_error"] - 0.1
+
+
+def test_gyro_guard_refuses_spikes_and_measures_noise():
+    g = torch.Generator().manual_seed(0)
+    guard = GyroGuard(2, 1e-3)
+    yes = torch.ones(2, dtype=torch.bool)
+    spread = torch.tensor([[1e-3], [2e-2]]).double()
+    for k in range(200):
+        steady = 0.1 + 1e-3 * k + spread * torch.randn(2, 3, generator=g).double()
+        ok, noise = guard(steady, yes)
+    assert noise[0] < 1.5e-3 and noise[1] == pytest.approx(2e-2, rel=0.35)
+    ok, _ = guard(steady + 3.0, yes)
+    assert not ok.any()
+    assert guard(steady, yes)[0].all()
+    for _ in range(4):  # a jump that stays is real
+        ok, _ = guard(steady + 3.0, yes)
+    assert ok.all()
+
+
+# ---------------------------------------------------------------- star tracker
+
+
+def test_nearest_rotation():
+    q = F.normalize(torch.randn(50, 4))
+    C = F.to_dcm(q)
+    assert torch.allclose(nearest_rotation(3 * C), C, atol=1e-5)
+    noisy = nearest_rotation(C + 0.1 * torch.randn(50, 3, 3))
+    assert torch.allclose(torch.linalg.det(noisy), torch.ones(50), atol=1e-5)
+
+
+def test_image_cells_find_the_light():
+    net = StarNet(64.0, 1.9)
+    image = torch.full((1, 512, 512), 66.0)
+    image[0, 100:103, 201:204] += torch.tensor([[50, 100, 50], [100, 400, 100], [50, 100, 50.0]])
+    image[0, 300, 300] += 6  # noise, not a star
+    cells = net.cells(image)
+    assert (cells[0, 0] > 0).sum() <= 4  # the star and its close neighbours
+    row, column = 101 // 8, 202 // 8
+    assert cells[0, 0].argmax() == row * 64 + column
+    assert cells[0, 1, row, column] == pytest.approx(202 - (column * 8 + 3.5), abs=0.3)
+    m, s = net(image)
+    fix = NeuralTracker(net)(image)
+    assert m.shape == (1, 3, 3) and s.shape == (1, 3) and fix.q_SN.shape == (1, 4)
+
+
+def test_made_up_skies_look_like_rendered_ones():
+    """Bright stars land in the same cells with the same light."""
+    from cubesat_adcs.algorithms.neural.tracker import StarPatterns
+    from test_algorithms import CAMERA, sky
+
+    camera = CAMERA.model_copy(update={"principal_offset_px": [0.0, 0.0]})
+    patterns, net = StarPatterns([camera], "cpu"), StarNet(64.0, 1.9)
+    torch.manual_seed(3)
+    made, q = patterns.batch(12, extra=0.0)
+    seen = net.cells(sky(q.double(), camera)[0])
+    bright = made[:, 0] > 400
+    assert bright.sum() > 60
+    ratio = seen[:, 0][bright] / made[:, 0][bright]
+    assert ratio.median() == pytest.approx(1, abs=0.15)
+    assert ((ratio > 0.6) & (ratio < 1.6)).float().mean() > 0.85
+    offset = (seen[:, 1:] - made[:, 1:]).movedim(1, -1)[bright]
+    assert offset.abs().median() < 0.4
+
+
+# ---------------------------------------------------------------- export
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", [*CELLS, "cnn"])
+def test_onnx_gives_the_same_answers(name, tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    pytest.importorskip("onnxscript")
+    from cubesat_adcs.algorithms.neural.export import PARTS, export_fusion, export_tracker
+
+    torch.manual_seed(0)
+    if name == "cnn":
+        net = StarNet(64.0, 1.9, size=16)
+        run = ort.InferenceSession(str(export_tracker(net, tmp_path / "x.onnx")))
+        image = 64 + 2 * torch.rand(1, 512, 512)
+        image[0, 50:400:37, 60:400:31] += 700
+        with torch.no_grad():
+            wanted = net(image)
+        for a, b in zip(run.run(None, {"image": image.numpy()}), wanted, strict=True):
+            assert np.abs(a - b.numpy()).max() < 1e-4
+        return
+    net = FusionNet(4, 0.05, name, width=32)
+    torch.nn.init.normal_(net.head.weight, std=0.05)
+    run = ort.InferenceSession(str(export_fusion(net, tmp_path / "x.onnx")))
+    state = net.start(1)
+    for k in range(20):
+        e = evidence(1, seed=k)
+        values = [*(getattr(e, p) for p in PARTS), *state]
+        given = {i.name: v.numpy() for i, v in zip(run.get_inputs(), values, strict=True)}
+        with torch.no_grad():
+            *out, state = net(e, state)
+        for a, b in zip(run.run(None, given), [*out, *state], strict=True):
+            assert np.abs(a.astype(float) - b.numpy().astype(float)).max() < 1e-4
+
+
+def test_the_library_offers_what_fits():
+    lg = Design.from_template(ScenarioTemplate({"include": "preset:train_lg", "faults": []}))
+    assert {"triad", "quest", "mekf"} <= set(estimators(lg))
+    assert not any(k.startswith("fusion") for k in estimators(lg))  # trained on other sensors
+    assert blank_evidence(2, 4).body.shape == (2, 4, 3) and math.isfinite(1)

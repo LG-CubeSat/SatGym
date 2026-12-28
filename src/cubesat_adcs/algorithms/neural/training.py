@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -12,7 +13,7 @@ from torch import Tensor
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.neural.fusion import Evidence, FrontEnd, FusionNet
-from cubesat_adcs.algorithms.neural.tracker import StarNet, nearest_rotation
+from cubesat_adcs.algorithms.neural.tracker import StarNet, StarPatterns, nearest_rotation
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.simulation import Simulation
 
@@ -67,7 +68,8 @@ def blank_evidence(n: int, directions: int, device="cpu") -> Evidence:
     q[:, 0] = 1
     many = yes[:, None].expand(n, k).clone()
     same = torch.zeros(n, k + 2, dtype=torch.bool, device=device)
-    return Evidence(unit[:, 0] * 0.01, yes, unit, unit.clone(), many, q, yes, q.clone(), yes, same)
+    e = Evidence(unit[:, 0] * 0.01, yes, unit, unit, many, q, yes, q, yes, same)
+    return e.map(torch.clone)  # an ONNX export would merge inputs that share a tensor
 
 
 def fusion_loss(q: Tensor, log_sigma: Tensor, started: Tensor, truth: Tensor) -> tuple:
@@ -213,60 +215,82 @@ def train_tracker(
     frames,
     held,
     minutes: float = 20,
-    batch: int = 256,
-    size: int = 48,
-    rate: float = 1e-3,
+    polish: float = 0.3,
+    batch: int = 768,
+    size: int = 96,
+    rate: float = 6e-4,
     logs: str | Path | None = None,
     seed: int = 0,
     say: Callable[[str], None] = print,
 ) -> StarNet:
-    """Train on images rendered as they are needed, so none is ever seen twice.
+    """Learn the sky from made-up star patterns, then polish on rendered images.
 
     ``frames`` and ``held`` are :class:`FrameDataset`, best with ``reorient=True`` so that a few
-    recordings cover the whole sky.
+    recordings cover the whole sky. ``polish`` is the share of time spent on rendered images.
+
+    Shown the whole sky at once, the network learns nothing. It starts with a small range of
+    attitudes, and the range grows whenever it does well.
     """
     device = frames.device
     torch.manual_seed(seed)
-    picture = next(iter(held.loader(2)))["inputs"]["image"]
     camera = frames.model.configs[0]
-    net = StarNet(float(camera.black_level_dn), *picture.shape[1:], size).to(device)
-    net = net.to(memory_format=torch.channels_last)
-    optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.02, fused=True)
-    writer, start, step, epoch = _writer(logs), time.perf_counter(), 0, 0
+    noise = (camera.read_noise_e**2 + 10 * camera.gain) ** 0.5 / camera.gain + 0.3
+    width, height = camera.resolution
+    net = StarNet(float(camera.black_level_dn), noise, height, width, size).to(device)
+    patterns = StarPatterns(frames.model.configs, device)
+    optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.01, fused=True)
+    writer, start, step, seen, epoch = _writer(logs), time.perf_counter(), 0, 0, 0
     recent: list[Tensor] = []
-    while True:
-        frames.set_epoch(epoch)
-        for item in frames.loader(batch, seed=seed + epoch):
-            done = (time.perf_counter() - start) / 60 / minutes
-            if done >= 1:
-                if writer:
-                    writer.close()
-                return net.eval()
-            for group in optimizer.param_groups:
-                group["lr"] = rate * min(1, step / 500) * (1 - 0.99 * done)
-            with torch.autocast(device.type, torch.bfloat16):
-                m, log_sigma = net(item["inputs"]["image"])
-            loss, error = tracker_loss(m, log_sigma, item["targets"]["q_SN"])
-            optimizer.zero_grad()
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-            optimizer.step()
-            recent.append(error.detach())
-            step += 1
-            if step % 200 == 0:
-                angle = torch.rad2deg(torch.cat(recent)).median().item()
-                recent.clear()
-                test = check_tracker(net, held)
-                if writer:
-                    writer.add_scalar("train/loss", loss.item(), step)
-                    writer.add_scalar("train/median_deg", angle, step)
-                    for k, v in test.items():
-                        writer.add_scalar(f"check/{k}", v, step)
-                text = "  ".join(f"{k} {v:.3f}" for k, v in test.items())
-                say(
-                    f"{done * minutes:5.1f} min  {step * batch:,} images  train {angle:.3f}  {text}"
-                )
-        epoch += 1
+    rendered, within = iter(()), 0.1  # rad
+    while (done := (time.perf_counter() - start) / 60 / minutes) < 1:
+        first = 1 - polish
+        polishing = done >= first
+        if polishing:
+            now, top = (done - first) / polish, 0.15 * rate
+            item = next(rendered, None)
+            if item is None:
+                frames.set_epoch(epoch)
+                rendered = iter(frames.loader(128, seed=seed + epoch))
+                epoch += 1
+                item = next(rendered)
+            with torch.no_grad():
+                cells, q = net.cells(item["inputs"]["image"]), item["targets"]["q_SN"]
+            # Mixed with made-up ones, which keep the whole sky in memory.
+            more, extra = patterns.batch(batch - len(q))
+            cells, q = torch.cat([cells, more]), torch.cat([q.float(), extra])
+        else:
+            now, top = done / first, rate
+            cells, q = patterns.batch(batch, within=within)
+        for group in optimizer.param_groups:
+            group["lr"] = top * min(1, (step + 1) / 500) * (1 - 0.97 * now)
+        with torch.autocast(device.type, torch.bfloat16):
+            m, log_sigma = net.solve(cells)
+        loss, error = tracker_loss(m, log_sigma, q)
+        optimizer.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+        optimizer.step()
+        recent.append(error.detach())
+        step, seen = step + 1, seen + len(q)
+        growing = step % 20 == 0 and within < math.pi and not polishing
+        # Guessing the middle would give an error near 0.8 of the range.
+        if growing and torch.cat(recent[-5:]).median().item() < 0.25 * min(within, 0.6):
+            within = min(within * 1.05, math.pi)
+        if step % 500 == 0:
+            angle = torch.rad2deg(torch.cat(recent[-20:])).median().item()
+            recent.clear()
+            test = check_tracker(net, held, 512)
+            if writer:
+                writer.add_scalar("train/loss", loss.item(), step)
+                writer.add_scalar("train/median_deg", angle, step)
+                for k, v in test.items():
+                    writer.add_scalar(f"check/{k}", v, step)
+            text = "  ".join(f"{k} {v:.3f}" for k, v in test.items())
+            reach = f"range {math.degrees(within):.0f}"
+            say(f"{done * minutes:5.1f} min  {seen:,} skies  {reach}  train {angle:.3f}  {text}")
+    if writer:
+        writer.close()
+    return net.eval()
 
 
 @torch.no_grad()

@@ -154,7 +154,7 @@ class FusionNet(nn.Module):
         expected = F.rotate(q[:, None], e.inertial)
         fresh = e.fresh.to(kind)[..., None]
         turn = F.cross(e.body, expected) * fresh
-        wrong_way = (1 - F.dot(e.body, expected))[..., None] * fresh
+        wrong_way = (1 - F.dot(e.body, expected)).clamp_min(0)[..., None] * fresh
         star_on = e.star_fresh.to(kind)[:, None]
         star = F.to_rotvec(F.mul(F.conj(q), e.q_star)) * star_on
         wide = torch.asinh(turn * 1e3) / 3

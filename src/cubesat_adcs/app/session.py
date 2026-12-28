@@ -19,7 +19,9 @@ from PIL import Image
 from pydantic import ValidationError
 
 from cubesat_adcs import frames as F
-from cubesat_adcs.algorithms.control import BDot
+from cubesat_adcs.algorithms.control import Autopilot, BDot, Pointing, Target
+from cubesat_adcs.algorithms.design import Design, Mission
+from cubesat_adcs.algorithms.library import TITLES, estimators
 from cubesat_adcs.app import camera_settings, fault_panel
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.config.faults import Fault
@@ -32,11 +34,21 @@ PERIOD = 0.05  # s of real time between snapshots
 HISTORY = 3000  # samples kept for browsers that connect late
 
 
+POINTING = {"sun": "sun", "nadir": "nadir", "inertial": "inertial"}
+
+
 def controllers_for(scenario: Scenario) -> list[str]:
     craft = scenario.spacecraft
-    return (
-        ["none", "bdot"] if craft.actuators.magnetorquers and "mag" in craft.sensors else ["none"]
-    )
+    kinds = {s.type for s in craft.sensors.values()}
+    out = ["none"]
+    if craft.actuators.magnetorquers and "mag" in craft.sensors:
+        out.append("bdot")
+    if "gyroscope" in kinds and kinds & {"magnetometer", "star_tracker", "star_camera"}:
+        if craft.actuators.wheels:
+            out += list(POINTING)
+        elif craft.actuators.magnetorquers:
+            out.append("sun")  # coils alone can only hold the Sun, by spinning
+    return out
 
 
 def visible(frame: np.ndarray, top: int, noise: float) -> np.ndarray:
@@ -145,7 +157,9 @@ class Session:
         elif kind == "speed":
             self.speed = min(max(float(c["value"]), 0.1), 1000.0)
         elif kind == "controller":
-            self._set_controller(str(c["name"]))
+            self._set_software(str(c["name"]), self.estimator_name)
+        elif kind == "estimator":
+            self._set_software(self.controller_name, str(c["name"]))
         elif kind == "inject" and self.sim:
             self.sim.inject(Fault.model_validate(c["fault"]))
         elif kind == "clear_faults" and self.sim:
@@ -161,40 +175,82 @@ class Session:
         tree = yaml.safe_load(c["yaml"])
         if not isinstance(tree, dict):
             raise TypeError("the scenario must be a YAML mapping")
-        scenario = ScenarioTemplate(tree, Path(c["folder"])).sample(int(c.get("seed", 0)))
+        template = ScenarioTemplate(tree, Path(c["folder"]))
+        scenario = template.sample(int(c.get("seed", 0)))
         kinds = {name: x.type for name, x in scenario.spacecraft.sensors.items()}
         cameras = [name for name, kind in kinds.items() if kind == "star_camera"]
         if cameras and c.get("camera"):
             scenario = camera_settings.apply(scenario, cameras[0], dict(c["camera"]))
+        design = Design.from_template(template)
         # For one spacecraft the CPU is faster than a GPU, which has a high cost per operation.
         sim = Simulation([scenario], workers=0)  # raises before the old one is discarded
         self.camera, self.frame = cameras[0] if cameras else None, None
         if self.sim:
             self.sim.close()
         self.sim, self.scenario, self.end = sim, scenario, scenario.duration_s
+        self.design, self.known = design, estimators(design)
         self.rows = torch.zeros(1000, sim.pool.layout.width, dtype=torch.float64)
         self._remember()
-        wanted = str(c.get("controller", "none"))
-        self._set_controller(wanted if wanted in controllers_for(scenario) else "none")
+        wanted, guess = str(c.get("controller", "none")), str(c.get("estimator", "none"))
+        self._set_software(
+            wanted if wanted in controllers_for(scenario) else "none",
+            guess if guess in self.known else "none",
+            announce=False,
+        )
         with self.lock:
             self.history.clear()
             self.meta = self._describe()
         self.publish(self.meta)
         self._emit(sim.truth.dipole[-1, 0], sim.truth.power[-1, 0])
 
-    def _set_controller(self, name: str) -> None:
+    def _set_software(self, name: str, estimator: str, announce: bool = True) -> None:
+        """Choose a controller and an estimator. Both start again from nothing."""
         if self.sim is None or name not in controllers_for(self.scenario):
             raise ValueError(f"controller {name!r} does not fit this spacecraft")
-        self.controller = BDot([self.scenario]) if name == "bdot" else None
-        self.controller_name = name
-        if self.meta:
-            self.meta = self.meta | {"controller": name}
-            self.publish({"type": "controller", "name": name})
+        if estimator != "none" and estimator not in self.known:
+            raise ValueError(f"estimator {estimator!r} does not fit this spacecraft")
+        if name in POINTING and estimator == "none":
+            estimator = "mekf"  # pointing needs to know the attitude
+        self.estimator = self.controller = None
+        self.command, self.estimate = None, None
+        if estimator != "none":
+            mission = Mission.from_scenarios([self.scenario])
+            self.estimator = self.known[estimator](self.design, mission)
+        if name == "bdot":
+            self.controller = BDot([self.scenario])
+        elif name in POINTING:
+            start = self.sim.truth.q_BN[-1]
+            # A quarter turn from here, so that there is something to see.
+            wanted = F.mul(start, F.from_rotvec(start.new_tensor([[0.0, np.pi / 2, 0.0]])))
+            law = Pointing(self.design, Target(POINTING[name], wanted=wanted))
+            self.controller = Autopilot(self.estimator, law)
+        self.controller_name, self.estimator_name = name, estimator
+        if self.meta and announce:
+            self.meta = self.meta | {"controller": name, "estimator": estimator}
+            self.publish({"type": "software", "controller": name, "estimator": estimator})
 
     def _step(self) -> None:
-        obs = self.sim.observation
-        self.sim.step(None if self.controller is None else self.controller(obs))
+        obs, q = self.sim.observation, self.sim.truth.q_BN[-1]
+        if isinstance(self.controller, Autopilot):
+            self.command = self.controller(obs)
+            self.estimate = self.controller.last, q
+        else:
+            if self.estimator:
+                self.estimate = self.estimator(obs, self.command), q
+            self.command = None if self.controller is None else self.controller(obs)
+        self.sim.step(self.command)
         self._remember()
+
+    def _judge(self) -> list[float] | None:
+        """Error of the latest estimate and the error it expects of itself (3 sigma), degrees."""
+        if self.estimate is None or not bool(self.estimate[0].valid[0]):
+            return None
+        e, q = self.estimate
+        out = [float(torch.rad2deg(F.error_angle(e.q_BN, q)[0]))]
+        if e.covariance is not None:
+            spread = e.covariance[0].diagonal().sum().sqrt()
+            out.append(float(torch.rad2deg(3 * spread)))
+        return [float(f"{x:.4g}") for x in out]
 
     # ------------------------------------------------------------ what the browser sees
 
@@ -231,6 +287,8 @@ class Session:
             "wheels": self.sim.pool.layout.n_wheels,
             "controllers": controllers_for(s),
             "controller": self.controller_name,
+            "estimators": {"none": "None"} | {k: TITLES[k] for k in self.known},
+            "estimator": self.estimator_name,
             "faults": fault_panel.options(craft),
             "camera": self.camera,
             "camera_settings": camera_settings.describe(camera) if camera else [],
@@ -261,6 +319,7 @@ class Session:
             "field_N": numbers(F.normalize(t.field_N)),
             "earth": numbers(t.dcm_PN),
             "lit": float(t.illumination),
+            "estimate": self._judge(),
             "power": float(power),
             "dipole": numbers(dipole),
             "wheels": numbers(t.wheel_speed * 60 / (2 * np.pi)),

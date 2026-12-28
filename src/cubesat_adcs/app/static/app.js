@@ -26,7 +26,7 @@ function connect() {
     else if (m.type === "history") m.samples.forEach(add);
     else if (m.type === "meta") show(m);
     else if (m.type === "frame") photo(m);
-    else if (m.type === "controller") $("controller").value = m.name;
+    else if (m.type === "software") software(m);
     else if (m.type === "error") fail(m.text);
     else if (m.type === "state") {
       playing = m.playing;
@@ -48,7 +48,7 @@ function start() {
 
 function load(controller) {
   $("error").hidden = true;
-  send({ cmd: "load", yaml: $("yaml").value, seed: Number($("seed").value), controller: controller ?? $("controller").value, camera: tuned });
+  send({ cmd: "load", yaml: $("yaml").value, seed: Number($("seed").value), controller: controller ?? $("controller").value, estimator: $("estimator").value || "mekf", camera: tuned });
 }
 
 let tuned = {};  // camera settings changed since the scenario was chosen
@@ -67,9 +67,9 @@ function show(m) {
   latest = null;
   $("seed").value = m.seed;
   if (scenarios.some((s) => s.name === m.name) && $("scenario").value !== m.name) { $("scenario").value = m.name; choose(); }
-  const names = { none: "None", bdot: "B-dot" };
+  const names = { none: "None", bdot: "B-dot", sun: "Point at the Sun", nadir: "Point at the Earth", inertial: "Turn 90° and hold" };
   $("controller").replaceChildren(...m.controllers.map((c) => new Option(names[c] ?? c, c)));
-  $("controller").value = m.controller;
+  $("estimator").replaceChildren(...Object.entries(m.estimators).map(([k, title]) => new Option(title, k)));
   attitude.load(m);
   orbit.aimed = false;
   frame = picture = null;
@@ -80,7 +80,13 @@ function show(m) {
   faultTargets(m);
   $("image").width = $("image").width;
   $("charts").replaceChildren();
-  charts = [new TimeChart($("charts"), { title: "Body rate", unit: "deg/s", series: XYZ(), read: (s) => s.rate })];
+  const error = new TimeChart($("charts"), {
+    title: "Attitude estimate", unit: "deg", log: true, read: (s) => s.estimate,
+    series: [{ name: "Error", color: color("x") }, { name: "Expected limit (3σ)", color: color("muted") }],
+  });
+  error.empty = "No estimate yet.";
+  charts = [error, new TimeChart($("charts"), { title: "Body rate", unit: "deg/s", series: XYZ(), read: (s) => s.rate })];
+  software(m);
   if (m.torquers === 3) charts.push(new TimeChart($("charts"), { title: "Coil dipole, average", unit: "A m²", series: XYZ(), read: (s) => s.dipole }));
   if (m.wheels) charts.push(new TimeChart($("charts"), {
     title: "Wheel speed", unit: "rpm", read: (s) => s.wheels,
@@ -93,6 +99,11 @@ function show(m) {
     return row;
   }));
   $("note").textContent = m.provisional.length ? `Placeholder values, not measurements: ${m.provisional.join(", ")}.` : "";
+}
+
+function software(m) {
+  $("controller").value = m.controller;
+  $("estimator").value = m.estimator;
 }
 
 // One box or tick per camera setting. Settings that were changed stand out.
@@ -222,6 +233,7 @@ function facts(s) {
     "Over": `${Math.abs(lat).toFixed(1)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(lon).toFixed(1)}° ${lon < 0 ? "W" : "E"}`,
     "Sunlight": s.lit >= 1 ? "Full" : s.lit > 0 ? "Partial" : "Eclipse",
     "Average power": `${s.power.toFixed(2)} W`,
+    ...($("estimator").value !== "none" ? { "Attitude error": s.estimate ? `${fixed(s.estimate[0])}°` : "No estimate yet" } : {}),
     ...(playing && s.pace ? { "Actual speed": `${s.pace < 10 ? s.pace.toFixed(1) : s.pace.toFixed(0)}x` } : {}),
   };
 }
@@ -303,6 +315,7 @@ $("play").onclick = () => send({ cmd: "play", on: !playing });
 $("step").onclick = () => send({ cmd: "step" });
 $("speed").onchange = () => send({ cmd: "speed", value: Number($("speed").value) });
 $("controller").onchange = () => send({ cmd: "controller", name: $("controller").value });
+$("estimator").onchange = () => send({ cmd: "estimator", name: $("estimator").value });
 $("frame").onchange = () => { attitude.frame = $("frame").value; fresh = true; };
 $("mark").onchange = drawPhoto;
 $("tune").onclick = () => {

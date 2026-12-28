@@ -1,0 +1,25 @@
+# train_3u with faster turns and more faults, for training estimators.
+#
+# The benchmark's held-out conditions are left out on purpose: turning at 30 deg/s, low retrograde
+# orbits, and quantization, misalignment, corruption and frozen faults.
+include: [preset:train_3u]
+name: train_fusion
+attitude:
+  omega_rad_s: {dist: direction, magnitude: {dist: loguniform, low: 0.001, high: 0.36}}
+faults:
+  - probability: 0.3
+    dist: choice
+    values:
+      - {type: noise, targets: [sensors], severity: {dist: loguniform, low: 0.03, high: 0.4}, duration_s: {dist: loguniform, low: 10, high: 200}, start_s: {dist: uniform, low: 0, high: 40}}
+      - {type: noise, targets: [sensors], severity: {dist: loguniform, low: 0.03, high: 0.4}}
+  - {probability: 0.3, type: dropout, targets: [sensors], severity: {dist: uniform, low: 0.1, high: 0.7}}
+  - {probability: 0.3, type: bias, targets: [gyro], severity: {dist: loguniform, low: 0.02, high: 0.4}, start_s: {dist: uniform, low: 0, high: 50}}
+  - probability: 0.3
+    dist: choice
+    values:
+      - {type: dropout, targets: [star_tracker, fss], start_s: {dist: uniform, low: 0, high: 40}, duration_s: {dist: uniform, low: 5, high: 40}}
+      - {type: dropout, targets: [sensors], start_s: {dist: uniform, low: 5, high: 40}, duration_s: {dist: uniform, low: 2, high: 25}}
+      - {type: failure, targets: [star_tracker], start_s: {dist: uniform, low: 0, high: 40}}
+      - {type: failure, targets: [star_tracker, fss, horizon], start_s: {dist: uniform, low: 0, high: 40}}
+      - {type: failure, targets: [gyro], start_s: {dist: uniform, low: 5, high: 50}}
+      - {type: bias, targets: [star_tracker], severity: {dist: uniform, low: 0.1, high: 1.0}, start_s: {dist: uniform, low: 0, high: 40}, duration_s: {dist: uniform, low: 5, high: 40}}

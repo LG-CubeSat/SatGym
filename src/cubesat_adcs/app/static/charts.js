@@ -11,8 +11,8 @@ function niceStep(span, count) {
 }
 
 export class TimeChart {
-  constructor(parent, { title, unit, series, read }) {
-    Object.assign(this, { unit, series, read, times: [], faulty: [], values: series.map(() => []) });
+  constructor(parent, { title, unit, series, read, log = false }) {
+    Object.assign(this, { unit, series, read, log, times: [], faulty: [], values: series.map(() => []) });
     const box = document.createElement("div");
     box.className = "chart";
     const head = document.createElement("h3");
@@ -43,7 +43,7 @@ export class TimeChart {
     const v = this.read(sample);
     this.times.push(sample.t);
     this.faulty.push(sample.faults.length > 0);
-    this.values.forEach((list, i) => list.push(v[i]));
+    this.values.forEach((list, i) => list.push(v?.[i] ?? null));
     if (this.times.length > LIMIT) { this.times.shift(); this.faulty.shift(); this.values.forEach((l) => l.shift()); }
     this.dirty = true;
   }
@@ -67,9 +67,17 @@ export class TimeChart {
       return;
     }
     let low = Infinity, high = -Infinity;
-    for (const list of this.values) for (const v of list) { if (v < low) low = v; if (v > high) high = v; }
+    // A logarithmic chart is drawn in powers of ten. Missing values leave gaps.
+    const scaled = this.log ? (v) => (v == null ? null : Math.log10(Math.max(v, 1e-4))) : (v) => v;
+    const lists = this.values.map((list) => list.map(scaled));
+    for (const list of lists) for (const v of list) if (v != null) { if (v < low) low = v; if (v > high) high = v; }
+    if (low > high) {
+      c.fillStyle = color("muted");
+      c.fillText(this.empty ?? "Nothing to show yet.", 8, h / 2);
+      return;
+    }
     if (high - low < 1e-9) { low -= 1; high += 1; }
-    const step = niceStep(high - low, 4);
+    const step = this.log ? 1 : niceStep(high - low, 4);
     low = Math.floor(low / step) * step;
     high = Math.ceil(high / step) * step;
     const left = 46, right = w - 6, top = 8, bottom = h - 20, t0 = this.times[0], t1 = this.times[n - 1];
@@ -91,7 +99,8 @@ export class TimeChart {
     const digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
     for (let v = low; v <= high + step / 2; v += step) {
       c.beginPath(); c.moveTo(left, Y(v)); c.lineTo(right, Y(v)); c.stroke();
-      c.fillText((Math.abs(v) < step / 1e3 ? 0 : v).toFixed(digits), left - 6, Y(v) + 4);
+      const mark = this.log ? `${+(10 ** v).toPrecision(1)}` : (Math.abs(v) < step / 1e3 ? 0 : v).toFixed(digits);
+      c.fillText(mark, left - 6, Y(v) + 4);
     }
     const minutes = t1 > 300, scale = minutes ? 60 : 1, ts = niceStep((t1 - t0) / scale, 6);
     c.textAlign = "center";
@@ -101,10 +110,14 @@ export class TimeChart {
     }
     c.lineJoin = "round";
     c.lineWidth = 1.75;
-    this.values.forEach((list, k) => {
+    lists.forEach((list, k) => {
       c.strokeStyle = this.series[k].color;
       c.beginPath();
-      for (let i = 0; i < n; i++) c.lineTo(X(this.times[i]), Y(list[i]));
+      for (let i = 0, pen = false; i < n; i++) {
+        if (list[i] == null) { pen = false; continue; }
+        c[pen ? "lineTo" : "moveTo"](X(this.times[i]), Y(list[i]));
+        pen = true;
+      }
       c.stroke();
     });
     this.tip.hidden = this.pointer == null;
@@ -121,7 +134,7 @@ export class TimeChart {
       const row = document.createElement("div"), key = document.createElement("i"), value = document.createElement("b");
       key.className = "key";
       key.style.background = s.color;
-      value.textContent = Number(this.values[k][i].toPrecision(4));
+      value.textContent = this.values[k][i] == null ? "none" : Number(this.values[k][i].toPrecision(4));
       row.append(key, value, ` ${s.name}`);
       this.tip.append(row);
     });

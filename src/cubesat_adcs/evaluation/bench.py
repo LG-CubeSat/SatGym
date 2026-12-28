@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -22,25 +21,19 @@ from torch import Tensor
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.control import Autopilot, BDot, Pointing, Target
 from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.determination import MEKF, CatalogTracker, SingleFrame
+from cubesat_adcs.algorithms.determination import CatalogTracker
+from cubesat_adcs.algorithms.library import estimators, models_dir
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.config.schema import Scenario
 from cubesat_adcs.simulation import Simulation
 
 FIRST_SEED = 900_000
 LEVELS = ("nominal", "degraded", "severe", "held_out")
-CELLS = ("mlp", "gru", "transformer", "spiking")
 WRONG_DEG = 5.0  # an attitude this far off is a failure
 GOOD_DEG = 1.0  # recovered, for estimators
 SETTLED_DEG = 2.0  # settled, for controllers
 
 BASE = {"include": "preset:train_3u", "faults": [], "duration_s": 600}
-
-
-def models_dir() -> Path:
-    """Trained weights: those in ``$CUBESAT_ADCS_MODELS``, or those shipped with the package."""
-    given = os.environ.get("CUBESAT_ADCS_MODELS")
-    return Path(given) if given else Path(__file__).parents[1] / "models"
 
 
 # ------------------------------------------------------------------ tasks
@@ -187,27 +180,6 @@ def crew(task: str, level: str, count: int) -> tuple[ScenarioTemplate, list[Scen
 # ------------------------------------------------------------------ methods
 
 
-def estimators(names=None) -> dict[str, Callable]:
-    """Every estimator, as functions of a design and a mission. Networks need trained weights."""
-    found: dict[str, Callable] = {
-        "triad": lambda d, m: SingleFrame(d, m, "triad"),
-        "quest": lambda d, m: SingleFrame(d, m, "quest"),
-        "mekf": MEKF,
-    }
-    for cell in CELLS:
-        path = models_dir() / f"fusion_{cell}.pt"
-        if path.exists():
-            found[f"fusion_{cell}"] = lambda d, m, path=path: _learned(d, m, path)
-    return {k: v for k, v in found.items() if names is None or k in names}
-
-
-def _learned(design: Design, mission: Mission, path: Path):
-    from cubesat_adcs.algorithms.neural.fusion import NeuralFusion
-    from cubesat_adcs.algorithms.neural.training import load_fusion
-
-    return NeuralFusion(design, mission, load_fusion(path))
-
-
 def _spread(x: Tensor) -> dict[str, float]:
     if not len(x):
         return dict.fromkeys(("mean", "median", "p95", "max"), math.nan)
@@ -232,7 +204,7 @@ def run_estimators(task: str, level: str, count: int) -> list[dict]:
     t = TASKS[task]
     template, scenarios = crew(task, level, count)
     design, mission = Design.from_template(template), Mission.from_scenarios(scenarios)
-    each = {k: make(design, mission) for k, make in estimators().items()}
+    each = {k: make(design, mission) for k, make in estimators(design).items()}
     error, valid = {k: [] for k in each}, {k: [] for k in each}
     sigma = {k: [] for k in each}
     with Simulation(scenarios, workers=0) as sim:
@@ -361,8 +333,8 @@ def run_images(level: str, count: int, device: str = "cpu") -> list[dict]:
 def controllers(task: str) -> list[str]:
     if task == "detumble":
         return ["bdot"]
-    learned = [k for k in estimators() if k == "fusion_gru"]
-    return ["mekf", *learned]
+    learned = models_dir() / "fusion_gru.pt"
+    return ["mekf", "fusion_gru"] if learned.exists() else ["mekf"]
 
 
 def run_control(task: str, level: str, method: str, count: int) -> list[dict]:
@@ -377,7 +349,7 @@ def run_control(task: str, level: str, method: str, count: int) -> list[dict]:
     if method == "bdot":
         law = BDot(scenarios)
     else:
-        law = Autopilot(estimators()[method](design, mission), Pointing(design, target))
+        law = Autopilot(estimators(design)[method](design, mission), Pointing(design, target))
     begin = 200.0 if task == "maneuver" else 0.0
     error, energy = [], torch.zeros(count, dtype=torch.float64)
     idle = sum(c.power_w for c in scenarios[0].spacecraft.sensors.values())
@@ -492,7 +464,7 @@ def run_cost() -> list[dict]:
         for _ in range(60):
             obs = sim.step()
         mission = Mission.from_scenarios([template.sample(FIRST_SEED)])
-        for name, make in estimators().items():
+        for name, make in estimators(design).items():
             f = make(design, mission)
             seconds, _ = _time(lambda f=f: f(obs))
             row = {"method": name, "runs_on": "one CPU core", "latency_ms": seconds * 1e3}
