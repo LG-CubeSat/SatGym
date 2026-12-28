@@ -201,6 +201,9 @@ def load_tracker(path: str | Path, device="cpu") -> StarNet:
     return net.eval()
 
 
+FLOODED = 0.12  # share of image cells with light. Stars alone fill about 5%.
+
+
 def tracker_loss(m: Tensor, log_sigma: Tensor, q: Tensor) -> tuple[Tensor, Tensor]:
     C = F.to_dcm(q.float())
     error = F.to_rotvec(F.mul(F.conj(F.from_dcm(nearest_rotation(m))), q.float()))
@@ -297,18 +300,26 @@ def train_tracker(
 
 @torch.no_grad()
 def check_tracker(net: StarNet, held, count: int = 1024, batch: int = 256) -> dict[str, float]:
-    """Errors in degrees on spacecraft and cameras kept out of training."""
+    """Errors in degrees on spacecraft and cameras kept out of training.
+
+    Frames flooded by the Earth or the Sun show too few stars for any method, so they are only
+    counted. ``flooded`` is their share.
+    """
     net.eval()
-    errors = []
+    errors, floods = [], []
     pick = torch.linspace(0, len(held) - 1, count).long().numpy()
     for k in range(0, count, batch):
         item = held.batch(pick[k : k + batch])
         with torch.autocast(held.device.type, torch.bfloat16):
-            m, s = net(item["inputs"]["image"])
+            cells = net.cells(item["inputs"]["image"])
+            m, s = net.solve(cells)
+        floods.append((cells[:, 0] > 0).flatten(1).float().mean(-1) > FLOODED)
         errors.append(tracker_loss(m, s, item["targets"]["q_SN"])[1])
     net.train()
-    angle = torch.rad2deg(torch.cat(errors))
+    flooded = torch.cat(floods)
+    angle = torch.rad2deg(torch.cat(errors))[~flooded]
     return {
+        "flooded": flooded.float().mean().item(),
         "median": angle.median().item(),
         "p95": angle.quantile(0.95).item(),
         "under_1_deg": (angle < 1).float().mean().item(),

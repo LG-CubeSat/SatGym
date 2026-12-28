@@ -952,7 +952,7 @@ def _consistency(preset: str, name: str, craft: int, seconds: float, plots: Path
     with ProcessPoolExecutor(4, get_context("spawn")) as pool:
         parts = list(pool.map(_filter_errors, *zip(*blocks, strict=True)))
     error, sigma, valid = (np.concatenate(x, axis=1) for x in zip(*parts, strict=True))
-    outside = np.abs(error / sigma)[valid] > 3
+    outside = np.abs(error[valid] / sigma[valid]) > 3
     if plots is not None:
         fig, ax = _axes(f"Kalman filter, {name}", "Time (s)", "Error about body x (deg)")
         time_s = np.arange(len(error)) * 5 / 20
@@ -971,7 +971,8 @@ def _consistency(preset: str, name: str, craft: int, seconds: float, plots: Path
         100 * float(outside.mean()),
         1.0,
         "%",
-        f"truth, {craft} spacecraft for {seconds:g} s (0.27% if perfectly normal)",
+        f"truth, {craft} new spacecraft for {seconds:g} s, answering {100 * valid.mean():.0f}% of the "
+        f"time and {100 * valid[-1].mean():.0f}% at the end (0.27% outside if perfectly normal)",
     )
 
 

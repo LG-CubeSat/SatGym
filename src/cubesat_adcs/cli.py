@@ -74,7 +74,10 @@ def simulate(
     scenario: Annotated[Path, typer.Argument(help="Scenario YAML file.", exists=True)],
     seed: Annotated[int, typer.Option(help="First seed. Each spacecraft adds one.")] = 0,
     count: Annotated[int, typer.Option(help="Number of spacecraft.", min=1)] = 1,
-    controller: Annotated[str, typer.Option(help="none or bdot.")] = "none",
+    controller: Annotated[
+        str, typer.Option(help="none, bdot, or point at the sun or nadir.")
+    ] = "none",
+    estimator: Annotated[str, typer.Option(help="Attitude filter for sun and nadir.")] = "mekf",
     duration: Annotated[
         float | None, typer.Option(help="Seconds. Default: the scenario's.")
     ] = None,
@@ -97,8 +100,8 @@ def simulate(
     from cubesat_adcs.simulation import ObservationLog, Simulation
     from cubesat_adcs.truth import save_truth
 
-    if controller not in ("none", "bdot"):
-        raise typer.BadParameter("controller must be none or bdot")
+    if controller not in ("none", "bdot", "sun", "nadir"):
+        raise typer.BadParameter("controller must be none, bdot, sun or nadir")
     if vizard and count > 1:
         raise typer.BadParameter("--vizard needs --count 1")
     template = ScenarioTemplate.load(scenario)
@@ -110,6 +113,19 @@ def simulate(
 
     torch.set_num_threads(1)  # idle torch threads would compete with the physics processes
     law = BDot(scenarios, device=device) if controller == "bdot" else None
+    if controller in ("sun", "nadir"):
+        from cubesat_adcs.algorithms.control import Autopilot, Pointing, Target
+        from cubesat_adcs.algorithms.design import Design, Mission
+        from cubesat_adcs.algorithms.library import estimators
+
+        if device != "cpu":
+            raise typer.BadParameter("sun and nadir need --device cpu")
+        design = Design.from_template(template)
+        known = estimators(design)
+        if estimator not in known:
+            raise typer.BadParameter(f"choose an estimator from {', '.join(known)}")
+        watch = known[estimator](design, Mission.from_scenarios(scenarios))
+        law = Autopilot(watch, Pointing(design, Target(controller)))
     log = ObservationLog(law, out / "frames" if frames else None)
     start = time.perf_counter()
     viz_file = str(out / "vizard.bin") if vizard else None
