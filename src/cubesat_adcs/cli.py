@@ -60,11 +60,12 @@ def benchmark(
 def scaling(
     out: Annotated[Path, typer.Option(help="Folder for results and plots.")] = Path("runs/scaling"),
     window: Annotated[float, typer.Option(help="Seconds per measurement.")] = 1.0,
+    gpu: Annotated[bool, typer.Option(help="Compare physics on the GPU with Basilisk.")] = False,
 ) -> None:
     """Measure training environments and datasets against batch size (about a minute)."""
-    from cubesat_adcs.evaluation.scaling import run
+    from cubesat_adcs.evaluation import scaling as s
 
-    run(out, window)
+    (s.compare_physics if gpu else s.run)(out, window)
 
 
 @app.command()
@@ -105,6 +106,9 @@ def simulate(
     log_hz: Annotated[float, typer.Option(help="Rate of the saved truth.")] = 10.0,
     workers: Annotated[int | None, typer.Option(help="Physics processes. 0: none.")] = None,
     device: Annotated[str, typer.Option(help="Where sensors run: cpu or cuda.")] = "cpu",
+    physics: Annotated[
+        str, typer.Option(help="basilisk, or gpu for large batches with --device cuda.")
+    ] = "basilisk",
     out: Annotated[Path | None, typer.Option(help="Output folder.")] = None,
     frames: Annotated[bool, typer.Option(help="Save camera images as 16-bit PNG files.")] = False,
     vizard: Annotated[bool, typer.Option(help="Also save a Vizard file (one craft).")] = False,
@@ -122,6 +126,10 @@ def simulate(
 
     if controller not in ("none", "bdot", "ppo", "sun", "nadir"):
         raise typer.BadParameter("controller must be none, bdot, ppo, sun or nadir")
+    if physics not in ("basilisk", "gpu"):
+        raise typer.BadParameter("physics must be basilisk or gpu")
+    if vizard and physics == "gpu":
+        raise typer.BadParameter("--vizard needs --physics basilisk")
     if vizard and count > 1:
         raise typer.BadParameter("--vizard needs --count 1")
     template = _template(scenario, cubesat)
@@ -157,7 +165,7 @@ def simulate(
     log = ObservationLog(law, out / "frames" if frames else None)
     start = time.perf_counter()
     viz_file = str(out / "vizard.bin") if vizard else None
-    with Simulation(scenarios, workers, device, viz_file) as sim:
+    with Simulation(scenarios, workers, device, viz_file, physics=physics) as sim:
         truth, faults = sim.run(log, log_hz=log_hz), sim.fault_log
     took = time.perf_counter() - start
     save_truth(out / "truth.npz", truth, scenarios)
@@ -251,6 +259,10 @@ def train(
     logs: Annotated[Path, typer.Option(help="Folder for TensorBoard.")] = Path("runs/tensorboard"),
     memory: Annotated[float, typer.Option(help="Share of the GPU's memory to use at most.")] = 0.4,
     workers: Annotated[int, typer.Option(help="Physics processes while recording.")] = 8,
+    gpu: Annotated[
+        bool | None, typer.Option(help="detumble: physics on the GPU. Default: if there is one.")
+    ] = None,
+    seed: Annotated[int, typer.Option(help="detumble on the GPU: random seed.")] = 0,
 ) -> None:
     """Train an attitude filter, a star tracker, or a detumble policy with PPO.
 
@@ -261,6 +273,13 @@ def train(
     if what not in ("filter", "tracker", "detumble"):
         raise typer.BadParameter("train filter, tracker or detumble")
     if what == "detumble":
+        if gpu if gpu is not None else torch.cuda.is_available():
+            from cubesat_adcs.rl import gpu_ppo
+
+            path = out / "ppo_detumble.pt"
+            gpu_ppo.train(path, minutes=minutes, seed=seed, logs=logs, say=typer.echo)
+            typer.echo(f"saved {path}")
+            return
         from cubesat_adcs.rl import train_detumble
 
         torch.set_num_threads(4)
@@ -310,6 +329,9 @@ def detumble(
     count: Annotated[int, typer.Option(help="Flights per case.")] = 32,
     seconds: Annotated[float, typer.Option(help="Longest flight.")] = 5000,
     weights: Annotated[Path | None, typer.Option(help="A policy made by train detumble.")] = None,
+    device: Annotated[
+        str, typer.Option(help="cpu: Basilisk. cuda: all on the GPU, for many flights.")
+    ] = "cpu",
 ) -> None:
     """Compare the learned detumble policy with B-dot on the same flights."""
     from cubesat_adcs.rl import compare
@@ -317,7 +339,13 @@ def detumble(
 
     craft = tuple(cubesat or ["demo"])
     compare.run(
-        out, craft, seconds=seconds, count=count, weights=weights or SHIPPED, say=typer.echo
+        out,
+        craft,
+        seconds=seconds,
+        count=count,
+        weights=weights or SHIPPED,
+        say=typer.echo,
+        device=device,
     )
     typer.echo(f"saved {out / 'detumble.json'}")
 

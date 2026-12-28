@@ -169,10 +169,15 @@ def train_detumble(
         env.close()
     policy = model.policy
     net = nn.Sequential(*policy.mlp_extractor.policy_net, policy.action_net)
+    about = {"cubesat": cubesat, "decisions": model.num_timesteps, "seed": seed}
+    return save_policy(out, net, about)
+
+
+def save_policy(out: str | Path, net: nn.Sequential, about: dict) -> Path:
+    """Write the weights in the form that :class:`LearnedDetumble` reads."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    about = {"cubesat": cubesat, "decisions": model.num_timesteps, "seed": seed}
-    weights = {k: v.detach().clone() for k, v in net.state_dict().items()}
+    weights = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
     torch.save({"about": about, "weights": weights}, out)
     return out
 

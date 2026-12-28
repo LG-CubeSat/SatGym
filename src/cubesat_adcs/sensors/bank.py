@@ -101,8 +101,14 @@ class SensorBank:
     """
 
     def __init__(
-        self, scenarios: Sequence[Scenario], device="cpu", draw: bool = True, track: bool = False
+        self,
+        scenarios: Sequence[Scenario],
+        device="cpu",
+        draw: bool = True,
+        track: bool = False,
+        fast_noise: bool = False,
     ):
+        self.fast_noise = fast_noise
         self.scenarios, self.device, self.draw = list(scenarios), torch.device(device), draw
         self.n, self.hz = len(scenarios), scenarios[0].timing.dynamics_hz
         self.dt = 1 / self.hz
@@ -129,6 +135,7 @@ class SensorBank:
         for name in wanted:
             kind = scenarios[0].spacecraft.sensors[name].type
             out[name] = MODELS[kind](name, scenarios, self.device)
+            out[name].fast_noise = self.fast_noise
             if not self.draw and hasattr(out[name], "draw"):
                 out[name].draw = False
         return out

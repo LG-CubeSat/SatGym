@@ -78,15 +78,25 @@ class Simulation:
         viz_file: str | None = None,
         draw: bool = True,  # False leaves camera images empty
         track: bool = False,  # keep sensors.held_truth, the truth about each current reading
+        physics: str = "basilisk",  # or "gpu", which runs on ``device`` and suits large batches
     ):
-        self.device = device
-        self.pool = SimPool(scenarios, workers, viz_file)
+        if physics not in ("basilisk", "gpu"):
+            raise ValueError("physics is basilisk or gpu")
+        self.device, self.on_gpu = device, physics == "gpu"
+        if self.on_gpu:
+            if viz_file:
+                raise ValueError("a Vizard recording needs physics='basilisk'")
+            from cubesat_adcs.physics.gpu import GpuPool
+
+            self.pool = GpuPool(scenarios, device)
+        else:
+            self.pool = SimPool(scenarios, workers, viz_file)
         timing = scenarios[0].timing
         self.ticks = round(timing.dynamics_hz / timing.control_hz)
         self.dt = 1 / timing.control_hz
-        self.sensors = SensorBank(scenarios, device, draw, track)
+        self.sensors = SensorBank(scenarios, device, draw, track, fast_noise=self.on_gpu)
         self._stuck: np.ndarray | None = None  # commands that frozen actuators repeat
-        self.truth = Truth.from_numpy(self.pool.initial, self.pool.layout, device)
+        self.truth = self._read(self.pool.initial)
         self.observation = self.sensors.step(self.truth)
 
     @property
@@ -100,12 +110,19 @@ class Simulation:
 
     def step(self, command: Tensor | np.ndarray | None = None) -> Observation:
         if isinstance(command, Tensor):
-            command = command.detach().cpu().numpy()
+            command = command.detach()
+            if not self.on_gpu:
+                command = command.cpu().numpy()
         command, health = self._break_actuators(command)
         rows = self.pool.step(command, self.ticks, health)
-        self.truth = Truth.from_numpy(rows, self.pool.layout, self.device)
-        self.observation = self.sensors.step(self.truth, rows)
+        self.truth = self._read(rows)
+        self.observation = self.sensors.step(self.truth, None if self.on_gpu else rows)
         return self.observation
+
+    def _read(self, rows) -> Truth:
+        if self.on_gpu:
+            return Truth(rows, self.pool.layout)
+        return Truth.from_numpy(rows, self.pool.layout, self.device)
 
     def _break_actuators(self, command):
         """Apply actuator faults to a command."""
@@ -114,6 +131,8 @@ class Simulation:
             self._stuck = None
             return command, None
         health, stuck = state
+        if isinstance(command, Tensor):
+            command = command.cpu().numpy()
         command = np.zeros(health.shape) if command is None else np.asarray(command, float)
         if self._stuck is not None:
             command = np.where(stuck & np.isfinite(self._stuck), self._stuck, command)
@@ -123,9 +142,7 @@ class Simulation:
     def reset(self, scenarios: Mapping[int, Scenario]) -> Observation:
         """Restart some spacecraft with new scenarios while the others carry on."""
         rows = self.pool.reset(scenarios)
-        self.observation = self.sensors.reset(
-            scenarios, Truth.from_numpy(rows, self.pool.layout, self.device)
-        )
+        self.observation = self.sensors.reset(scenarios, self._read(rows))
         if self._stuck is not None:
             self._stuck[list(scenarios)] = np.nan
         last = self.truth.data.clone()

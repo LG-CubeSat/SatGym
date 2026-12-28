@@ -83,6 +83,7 @@ class CubeSatVectorEnv(VectorEnv):
         autoreset: bool = True,
         render_mode: None = None,
         cubesat: str | dict | None = None,  # fly this one instead of the scenario's
+        physics: str = "basilisk",  # or "gpu", which runs on ``device`` and suits large batches
     ):
         if observation not in ("flat", "dict") or output not in ("numpy", "torch"):
             raise ValueError("observation is flat or dict, and output is numpy or torch")
@@ -91,7 +92,7 @@ class CubeSatVectorEnv(VectorEnv):
             self.template = self.template.with_cubesat(cubesat)
         self.task = TASKS[task]() if isinstance(task, str) else task
         self.flat, self.numpy, self.device = observation == "flat", output == "numpy", device
-        self.workers, self.sim = workers, None
+        self.workers, self.sim, self.physics = workers, None, physics
         mode = AutoresetMode.SAME_STEP if autoreset else AutoresetMode.DISABLED
         self.metadata = {"autoreset_mode": mode, "render_modes": []}
         self.autoreset, self.render_mode = autoreset, None
@@ -178,6 +179,7 @@ class CubeSatVectorEnv(VectorEnv):
                 self.workers,
                 self.device,
                 draw=self.draw,
+                physics=self.physics,
             )
             self._remember(chosen)
             self._limits, self._ends = self._constants(range(self.num_envs))

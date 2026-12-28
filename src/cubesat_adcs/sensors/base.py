@@ -102,6 +102,7 @@ class SensorModel:
     dtype = DTYPE
     history = 0  # earlier truth rows each sample needs, for example to cover an exposure
     lag: Tensor | float = 0.0  # s from the moment a reading describes to its sample time
+    fast_noise = False  # make random numbers on the GPU, which gives other numbers
 
     def __init__(self, name: str, scenarios: Sequence[Scenario], device):
         self.name, self.device = name, torch.device(device)
@@ -178,7 +179,10 @@ class SensorModel:
         """Random numbers for the current samples. Each stream is independent of the others."""
         if stream not in self._tapes:
             name = f"{self.name}.{stream}"
-            self._tapes[stream] = NoiseTape(name, self.seeds, normals, uniforms, self.device)
+            kind = NoiseTape
+            if self.fast_noise:
+                from cubesat_adcs.sensors.noise import FastTape as kind
+            self._tapes[stream] = kind(name, self.seeds, normals, uniforms, self.device)
         return self._tapes[stream].draw(self.now.number)
 
     # ------------------------------------------------------------ sampling times

@@ -1032,6 +1032,71 @@ def star_identification(plots: Path | None = None) -> list[Check]:
     ]
 
 
+def against_basilisk(
+    preset: str, craft: int, seconds: float, device: str, changes: dict | None = None
+) -> dict[str, float]:
+    """Largest differences between the GPU physics and Basilisk under the same random commands."""
+    from cubesat_adcs.physics.gpu import GpuPool
+    from cubesat_adcs.physics.pool import SimPool
+
+    template = ScenarioTemplate({"include": f"preset:{preset}", "faults": []})
+    template = template.override(changes or {})
+    crew = [template.sample(i) for i in range(craft)]
+    timing, act = crew[0].timing, crew[0].spacecraft.actuators
+    ticks = round(timing.dynamics_hz / timing.control_hz)
+    reference, pool = SimPool(crew, 0), GpuPool(crew, device)
+    at = pool.layout.slices
+    # Wheels are commanded gently, so that they stay below their top speed.
+    limit = np.zeros(pool.layout.command_width)
+    limit[: pool.layout.n_torquers] = act.magnetorquers.max_dipole
+    if act.wheels:
+        first = pool.layout.n_torquers
+        limit[first : first + pool.layout.n_wheels] = 0.2 * act.wheels.max_torque_nm
+    rng, seen, torque = np.random.default_rng(0), [], 0.0
+    for k in range(round(seconds * timing.control_hz)):
+        if k % timing.control_hz == 0:
+            command = rng.uniform(-1, 1, (craft, len(limit))) * limit
+        a = reference.step(command, ticks)
+        b = pool.step(command, ticks).cpu().numpy()
+        gap = {n: np.abs(a[..., s] - b[..., s]) for n, s in at.items() if s.stop > s.start}
+        torque = max(torque, np.abs(a[..., at["actuator_torque_B"]]).max())
+        dot = np.abs((a[..., at["q_BN"]] * b[..., at["q_BN"]]).sum(-1))
+        density = gap["density"] / np.maximum(a[..., at["density"]], 1e-30)
+        seen.append(
+            {
+                "position_m": gap["position_N"].max(),
+                "attitude_deg": np.degrees(2 * np.arccos(np.clip(dot, 0, 1))).max(),
+                "rate_deg_s": np.degrees(gap["omega_B"].max()),
+                "field_nt": 1e9 * gap["field_N"].max(),
+                "density_%": 100 * density.max(),
+                "illumination_%": 100 * gap["illumination"].max(),
+                "dipole_a_m2": gap["dipole"].max(),
+                "torque": gap["actuator_torque_B"].max(),
+            }
+        )
+    reference.close(), pool.close()
+    worst = {name: float(max(s[name] for s in seen)) for name in seen[0]}
+    return worst | {"torque_%": 100 * worst.pop("torque") / max(torque, 1e-30)}
+
+
+def gpu_physics(plots: Path | None = None) -> list[Check]:
+    """The GPU kernels against Basilisk. They run on the CPU where there is no GPU."""
+    import torch
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    out = []
+    for preset in ("train_demo", "train_lg"):
+        worst = against_basilisk(preset, 4, 60, device)
+        where = f"GPU physics on {device}, {preset}"
+        out += [
+            Check(f"{where}: position", 1e3 * worst["position_m"], 0.1, "mm", "Basilisk, 60 s"),
+            Check(f"{where}: attitude", worst["attitude_deg"], 0.001, "deg", "Basilisk, 60 s"),
+            Check(f"{where}: field", worst["field_nt"], 0.1, "nT", "Basilisk, 60 s"),
+            Check(f"{where}: density", worst["density_%"], 0.5, "%", "Basilisk, 60 s"),
+        ]
+    return out
+
+
 CHECKS: dict[str, Callable[..., list[Check]]] = {
     f.__name__: f
     for f in (
@@ -1055,6 +1120,7 @@ CHECKS: dict[str, Callable[..., list[Check]]] = {
         kalman_filter_lg,
         kalman_filter_flying,
         star_identification,
+        gpu_physics,
     )
 }
 

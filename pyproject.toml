@@ -31,6 +31,8 @@ validation = ["astropy>=6.1", "ppigrf>=2.0", "pymsis>=0.10", "matplotlib>=3.8"]
 # Training logs, export of trained networks, and energy readings.
 neural = ["tensorboard>=2.17", "onnx>=1.17", "onnxscript>=0.3", "onnxruntime>=1.20", "nvidia-ml-py>=12"]
 rl = ["stable-baselines3>=2.7"]
+# Physics on an NVIDIA GPU. It also runs on a CPU, slowly.
+gpu = ["warp-lang>=1.20", "pymsis>=0.10"]
 # A C compiler for computers without one, to build flight software.
 flight = ["ziglang>=0.15"]
 # bsk-rl hard-pins pytest==7.3.1, so it cannot share an environment with [dev].

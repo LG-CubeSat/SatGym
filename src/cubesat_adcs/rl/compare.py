@@ -59,6 +59,56 @@ def fly(law: str, cubesat: str, rate_deg_s: float, seconds: float, count: int, w
     return {"rate_deg_s": torch.stack(rates).tolist(), "full_coil_s": energy.tolist()}
 
 
+def laws_for(crew, weights, device) -> dict[str, Callable]:
+    from cubesat_adcs.algorithms.control import BDot
+
+    return {
+        "bdot": BDot(crew, device=device),
+        "gyro": BDot(crew, device=device, gyro="gyro"),
+        "ppo": LearnedDetumble(crew, weights, device),
+    }
+
+
+def fly_together(
+    cubesat: str, rates, seconds: float, count: int, weights, device="cuda", make=laws_for
+) -> dict[tuple[str, float], dict]:
+    """Every law from every starting rate in one batch on the GPU. Results as from :func:`fly`.
+
+    Each law works out a command for all spacecraft and flies its own share of them. That changes
+    nothing, because a law looks at each spacecraft by itself.
+    """
+    from cubesat_adcs.simulation import Simulation
+
+    each = [
+        [flights(cubesat, r, seconds).sample(FIRST_SEED + i) for i in range(count)] for r in rates
+    ]
+    names = list(make(each[0][:1], weights, device))
+    crew = [s for part in each for _ in names for s in part]
+    cases = [(name, r) for r in rates for name in names]
+    laws = make(crew, weights, device)
+    share = torch.arange(len(crew), device=device) // count % len(names)
+    seen, energy = [], torch.zeros(len(crew), dtype=torch.float64, device=device)
+    with Simulation(crew, device=device, physics="gpu") as sim:
+        limit = laws["ppo"].limit if "ppo" in laws else next(iter(laws.values())).limit
+        every = round(10 / sim.dt)
+        for k in range(round(seconds / sim.dt)):
+            if k % every == 0:
+                seen.append(torch.rad2deg(sim.truth.omega_B[-1].norm(dim=-1)))
+            command = 0.0
+            for j, law in enumerate(laws.values()):
+                command = command + law(sim.observation) * (share == j)[:, None]
+            energy += (command[:, :3].abs() / limit).sum(-1) * sim.dt
+            sim.step(command)
+    seen = torch.stack(seen).cpu()
+    return {
+        case: {
+            "rate_deg_s": seen[:, i * count : (i + 1) * count].tolist(),
+            "full_coil_s": energy[i * count : (i + 1) * count].tolist(),
+        }
+        for i, case in enumerate(cases)
+    }
+
+
 def summary(flight: dict) -> dict:
     """Time until the rate stays below the target, over all flights."""
     rate = np.array(flight["rate_deg_s"])
@@ -85,22 +135,30 @@ def run(
     count: int = 32,
     weights: str | Path = SHIPPED,
     say: Callable[[str], None] = print,
+    device: str = "cpu",
 ) -> dict:
-    """Fly every law on every CubeSat and starting rate, and write ``detumble.json``."""
+    """Fly every law on every CubeSat and starting rate, and write ``detumble.json``.
+
+    On ``device="cuda"`` a thousand flights take about as long as one.
+    """
     cases = [(law, c, r) for c in cubesats for r in rates for law in LAWS]
+    rows = []
     with ProcessPoolExecutor(min(6, len(cases))) as pool:
-        jobs = [pool.submit(fly, *case, seconds, count, weights) for case in cases]
-        rows = []
-        for (law, cubesat, rate), job in zip(cases, jobs, strict=True):
-            flight = job.result()
+        if device == "cpu":
+            jobs = [pool.submit(fly, *case, seconds, count, weights) for case in cases]
+            results = (job.result() for job in jobs)
+        else:
+            done = {c: fly_together(c, rates, seconds, count, weights, device) for c in cubesats}
+            results = (done[c][law, r] for law, c, r in cases)
+        for (law, cubesat, rate), flight in zip(cases, results, strict=True):
             rows.append({"law": law, "cubesat": cubesat, "start_deg_s": rate, **summary(flight)})
-            rows[-1]["rate_deg_s"] = np.round(flight["rate_deg_s"], 3)[::6].tolist()
+            rows[-1]["rate_deg_s"] = np.round(flight["rate_deg_s"], 3)[::6, :256].tolist()
             s = rows[-1]
             say(
                 f"{cubesat:10s} {rate:4.1f} deg/s  {LAWS[law]:38s} median {s['median_s']:6.0f} s  "
                 f"90% {s['p90_s']:6.0f} s  settled {100 * s['settled']:3.0f}%"
             )
-    data = {"count": count, "seconds": seconds, "every_s": 60, "rows": rows}
+    data = {"count": count, "seconds": seconds, "every_s": 60, "physics": device, "rows": rows}
     Path(out).mkdir(parents=True, exist_ok=True)
     (Path(out) / "detumble.json").write_text(json.dumps(data), encoding="utf-8")
     for cubesat in cubesats:
@@ -142,7 +200,7 @@ def plot(data: dict, cubesat: str, path: str | Path) -> None:
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside upper left", ncols=3, frameon=False, fontsize=9)
     fig.supxlabel(
-        f"Solid: median of {data['count']} flights. Dotted: 90% of flights are below this.",
+        f"Solid: median of {len(rate[0])} flights. Dotted: 90% of flights are below this.",
         fontsize=8,
         color=quiet,
     )

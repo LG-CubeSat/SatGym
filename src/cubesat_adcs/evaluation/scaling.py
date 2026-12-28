@@ -1,6 +1,6 @@
 """How speed grows with batch size, for training environments and datasets.
 
-cubesat-adcs scaling [--out runs/scaling]
+cubesat-adcs scaling [--out runs/scaling] [--gpu]
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.data import FrameDataset, SequenceDataset, record
 from cubesat_adcs.envs import CubeSatVectorEnv
 from cubesat_adcs.evaluation.validation import BLUE, ORANGE, _axes
+from cubesat_adcs.simulation import Simulation
 
 TARGET = 50_000  # control steps per second, physics only, from docs/phase0.md
 CASES = {
@@ -139,6 +140,86 @@ def plot(rows: list[dict], out: Path) -> None:
     dotted = ax.plot([], [], ":", color="#404040", lw=2, label="physics alone")
     ax.legend(handles=[*solid, *dotted], frameon=False, loc="lower right", labelcolor="#404040")
     fig.savefig(out / "environment_scaling.png")
+
+
+def _closed_loop(crew, physics: str, window: float) -> dict[str, dict]:
+    """Physics alone, and with every sensor, waiting for the GPU after each control step."""
+    where = "cuda" if physics == "gpu" else "cpu"
+    with Simulation(crew, device=where, physics=physics) as sim:
+        command = torch.zeros(len(crew), sim.command_width, dtype=torch.float64, device=where)
+        given = command if physics == "gpu" else command.numpy()
+
+        def finish():
+            if physics == "gpu":
+                torch.cuda.synchronize()
+
+        def alone():
+            sim.pool.step(given, sim.ticks)
+            finish()
+
+        def whole():
+            sim.step(command)
+            finish()
+
+        # The first steps ask for the atmosphere, which happens every 30 s of simulated time.
+        return {
+            "sensors": _rate(whole, len(crew), window),
+            "physics": _rate(alone, len(crew), window),
+        }
+
+
+def compare_physics(out: Path, window: float = 1.0) -> dict:
+    """Basilisk on all processor cores against the kernels on the GPU, on the same spacecraft."""
+    import psutil
+
+    out.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(1)
+    busy = psutil.cpu_percent(1.0)
+    template = ScenarioTemplate({"include": "preset:train_3u", "faults": []})
+    some = [template.sample(i) for i in range(256)]
+    rows = []
+    for physics, sizes in (
+        ("basilisk", (1, 16, 64, 256, 512)),
+        ("gpu", (1, 16, 256, 1024, 4096, 16384)),
+    ):
+        for n in sizes:
+            rate = _closed_loop([some[i % 256] for i in range(n)], physics, window)
+            rows.append({"physics": physics, "size": n, **rate})
+            print(
+                f"{physics:9s} {n:6d} craft  physics alone {rate['physics']['median']:12,.0f}"
+                f"  with sensors {rate['sensors']['median']:12,.0f} steps/s",
+                flush=True,
+            )
+    report = {
+        "gpu": torch.cuda.get_device_name(),
+        "logical_cpus": os.cpu_count(),
+        "cpu_busy_before_percent": busy,
+        "window_s": window,
+        "rows": rows,
+    }
+    text = json.dumps(report, indent=1) + "\n"
+    (out / "gpu_scaling.json").write_text(text, encoding="utf-8", newline="\n")
+
+    fig, ax = _axes("Physics on the GPU", "Spacecraft stepped together", "Control steps/s")
+    for physics, label, color in (("basilisk", "Basilisk, CPU", BLUE), ("gpu", "GPU", ORANGE)):
+        mine = [r for r in rows if r["physics"] == physics]
+        x = [r["size"] for r in mine]
+        y = [r["physics"]["median"] for r in mine]
+        ax.plot(x, y, "-o", color=color, lw=2, ms=6)
+        ax.plot(x, [r["sensors"]["median"] for r in mine], ":", color=color, lw=2)
+        ax.annotate(
+            label, (x[-1], y[-1]), (0, 9), textcoords="offset points", ha="right", color="#404040"
+        )
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    sizes = sorted({r["size"] for r in rows} - {512})
+    ax.set_xticks(sizes, [f"{s:,}" for s in sizes])
+    solid = ax.plot([], [], "-o", color="#404040", lw=2, ms=6, label="physics alone")
+    dotted = ax.plot([], [], ":", color="#404040", lw=2, label="with all sensors")
+    ax.legend(handles=[*solid, *dotted], frameon=False, loc="lower right", labelcolor="#404040")
+    fig.savefig(out / "gpu_scaling.png")
+    print(f"saved to {out}")
+    return report
 
 
 def run(out: Path, window: float = 1.0) -> dict:
