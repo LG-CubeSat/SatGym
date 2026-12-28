@@ -86,8 +86,9 @@ class Tumbles:
             self.sim.step(command)
         after = self._rate()
         # Every halving of the rate earns the same, from a fast tumble to a slow one.
-        reward = torch.log((before + FLOOR) / (after + FLOOR))
-        reward = reward - self.effort * action.abs().sum(-1) * HOLD_S
+        # Large enough numbers for the critic to learn from: one decision removes about 0.3%.
+        reward = 100 * torch.log((before + FLOOR) / (after + FLOOR))
+        reward = reward - self.effort * action.abs().mean(-1)
         self.age += 1
         done = self.age >= self.length
         now = self.sim.truth[-1]
@@ -108,9 +109,10 @@ def train(
     num_envs: int = 8192,
     seed: int = 0,
     episode_s: float = 1800,
-    effort: float = 1.5e-4,
-    gamma: float = 0.997,  # looks about 1000 s ahead, as long as the field takes to turn
+    effort: float = 0.3,  # cost of a decision at full coil power
+    gamma: float = 0.99,  # looks about 300 s ahead
     horizon: int = 32,
+    batch: int = 8192,
     device: str = "cuda",
     logs: str | Path | None = None,
     say: Callable[[str], None] = print,
@@ -163,7 +165,7 @@ def train(
         flat = [x.flatten(0, 1) for x in (views, actions, chances, gains, gains + values)]
         total = num_envs * horizon
         for _ in range(5):
-            for part in torch.randperm(total, device=device).chunk(8):
+            for part in torch.randperm(total, device=device).split(batch):
                 see, act, old, gain, goal = (x[part] for x in flat)
                 gain = (gain - gain.mean()) / (gain.std() + 1e-8)
                 policy = torch.distributions.Normal(actor(see), spread.exp())

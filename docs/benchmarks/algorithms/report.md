@@ -1,6 +1,6 @@
 # Benchmark results
 
-Made by `cubesat-adcs bench` in 1668 s. Each estimator case flies 32 spacecraft, control cases half as many. Seeds start at 900000. Errors count only while the method calls itself valid, so read them together with *available*.
+Made by `cubesat-adcs bench` in 1453 s. Each estimator case flies 32 spacecraft, control cases half as many. Seeds start at 900000. Errors count only while the method calls itself valid, so read them together with *available*.
 
 *Under 1° for good* counts from the moment the sensors fail or recover, or from the start where none do. *Largest after arriving* counts from when the error first drops below 2° (0.5°/s for detumble), so a value equal to that limit means no overshoot.
 
@@ -31,28 +31,28 @@ Slow turn, attitude at every step.
 | nominal | fusion_mlp | 1.03 | 0.343 | 5.25 | 6.74 | 91% | 69% | 12% | 5% | 87% | 0.1 | 62% |
 | nominal | fusion_gru | 1.42 | 0.432 | 6.88 | 20.4 | 91% | 63% | 19% | 8% | 91% | 0.1 | 53% |
 | nominal | fusion_transformer | 1.44 | 0.439 | 6.09 | 23.5 | 91% | 64% | 16% | 7% | 95% | 0.1 | 59% |
-| nominal | fusion_spiking | 1.13 | 0.46 | 6.04 | 7.6 | 91% | 64% | 12% | 9% | 93% | 0.1 | 56% |
+| nominal | fusion_spiking | 1.09 | 0.398 | 5.26 | 7.25 | 91% | 67% | 9% | 7% | 94% | 0.1 | 56% |
 | degraded | triad | 3.47 | 2.03 | 11.4 | 59.5 | 82% | 17% | 78% | 16% | – | 59.9 | 9% |
 | degraded | quest | 3.4 | 1.98 | 11.3 | 59.5 | 82% | 17% | 78% | 16% | – | 59.9 | 9% |
 | degraded | mekf | 1.66 | 0.286 | 9.64 | 20.5 | 94% | 61% | 16% | 0% | 100% | 0.3 | 59% |
 | degraded | fusion_mlp | 1.11 | 0.463 | 5.93 | 6.83 | 94% | 69% | 16% | 8% | 85% | 0.1 | 62% |
 | degraded | fusion_gru | 1.43 | 0.48 | 6.61 | 19.2 | 94% | 63% | 19% | 8% | 89% | 0.16 | 50% |
 | degraded | fusion_transformer | 1.52 | 0.573 | 6.61 | 20.3 | 94% | 60% | 16% | 8% | 95% | 0.1 | 47% |
-| degraded | fusion_spiking | 1.37 | 0.687 | 6.51 | 8.99 | 94% | 59% | 16% | 9% | 92% | 0.3 | 53% |
+| degraded | fusion_spiking | 1.26 | 0.6 | 6.09 | 7.08 | 94% | 57% | 12% | 8% | 94% | 0.3 | 44% |
 | severe | triad | 6.83 | 4.68 | 18 | 180 | 82% | 2% | 97% | 38% | – | – | 0% |
 | severe | quest | 6.69 | 4.61 | 17.4 | 180 | 82% | 2% | 97% | 38% | – | – | 0% |
 | severe | mekf | 12.8 | 3.15 | 79.3 | 128 | 94% | 23% | 47% | 28% | 60% | 24.2 | 28% |
 | severe | fusion_mlp | 3.23 | 1.42 | 12.4 | 25.8 | 94% | 42% | 41% | 19% | 55% | 1.5 | 28% |
 | severe | fusion_gru | 2.89 | 1.47 | 10.7 | 27.7 | 94% | 39% | 34% | 17% | 63% | 11.5 | 44% |
 | severe | fusion_transformer | 2.43 | 1.23 | 8.75 | 22.2 | 94% | 41% | 22% | 10% | 86% | 44.4 | 28% |
-| severe | fusion_spiking | 6.5 | 3.56 | 18.9 | 34.4 | 94% | 34% | 56% | 43% | 61% | 1.5 | 25% |
+| severe | fusion_spiking | 5.5 | 3.06 | 16.1 | 31 | 94% | 37% | 56% | 41% | 68% | 10.9 | 28% |
 | held_out | triad | 10.4 | 3.83 | 35.5 | 180 | 66% | 1% | 100% | 26% | – | – | 0% |
 | held_out | quest | 10.4 | 3.8 | 35.5 | 180 | 66% | 1% | 100% | 25% | – | – | 0% |
 | held_out | mekf | 4.85 | 1.98 | 13.1 | 130 | 80% | 30% | 56% | 12% | 78% | 28.3 | 22% |
 | held_out | fusion_mlp | 13.1 | 2.7 | 142 | 180 | 88% | 30% | 69% | 21% | 62% | 55.3 | 25% |
 | held_out | fusion_gru | 13.3 | 2.23 | 148 | 179 | 88% | 31% | 69% | 20% | 72% | 55.5 | 28% |
 | held_out | fusion_transformer | 9.19 | 3.28 | 36.7 | 160 | 88% | 21% | 78% | 31% | 65% | 55.5 | 19% |
-| held_out | fusion_spiking | 16.2 | 3.4 | 155 | 175 | 88% | 28% | 69% | 31% | 63% | 55.7 | 28% |
+| held_out | fusion_spiking | 15.5 | 3.2 | 146 | 170 | 88% | 29% | 72% | 28% | 69% | 55.7 | 28% |
 
 ## Tumbling
 
@@ -66,28 +66,28 @@ Turning at 5, 10, 20 and 30 deg/s.
 | nominal | fusion_mlp | 1.92 | 1.15 | 5.55 | 15.4 | 91% | 39% | 12% | 6% | 90% | 41 | 34% |
 | nominal | fusion_gru | 3.05 | 1.58 | 9.29 | 38.4 | 91% | 35% | 28% | 15% | 78% | 34.8 | 22% |
 | nominal | fusion_transformer | 2.46 | 1.3 | 8.77 | 18.8 | 91% | 36% | 28% | 10% | 90% | 34.5 | 19% |
-| nominal | fusion_spiking | 2 | 1.11 | 6.44 | 14.1 | 91% | 41% | 16% | 12% | 88% | 17 | 25% |
+| nominal | fusion_spiking | 2.37 | 1.22 | 7.57 | 19.3 | 91% | 38% | 28% | 12% | 89% | 36.8 | 28% |
 | degraded | triad | 2.93 | 1.65 | 8.26 | 33.4 | 84% | 24% | 50% | 12% | – | 58.6 | 16% |
 | degraded | quest | 2.91 | 1.63 | 8.26 | 33.4 | 84% | 24% | 50% | 11% | – | 58.6 | 19% |
 | degraded | mekf | 0.462 | 0.227 | 0.795 | 16.9 | 95% | 91% | 3% | 0% | 100% | 8 | 97% |
 | degraded | fusion_mlp | 1.56 | 1.08 | 4.63 | 15.4 | 95% | 43% | 9% | 3% | 93% | 47.6 | 53% |
 | degraded | fusion_gru | 2.49 | 1.58 | 7.32 | 36.9 | 95% | 31% | 16% | 9% | 84% | 43.7 | 31% |
 | degraded | fusion_transformer | 2.16 | 1.44 | 6.94 | 18.1 | 95% | 35% | 16% | 9% | 92% | 48.6 | 41% |
-| degraded | fusion_spiking | 1.6 | 0.923 | 5.26 | 13.7 | 95% | 50% | 9% | 6% | 91% | 31.8 | 50% |
+| degraded | fusion_spiking | 1.85 | 1.13 | 5.29 | 15.1 | 95% | 41% | 9% | 6% | 93% | 40.9 | 31% |
 | severe | triad | 3.21 | 1.83 | 9.38 | 35 | 84% | 20% | 69% | 15% | – | 59.2 | 12% |
 | severe | quest | 3.17 | 1.81 | 9.04 | 35 | 84% | 21% | 69% | 14% | – | 59.2 | 12% |
 | severe | mekf | 0.217 | 0.154 | 0.495 | 12.2 | 96% | 96% | 3% | 0% | 100% | 4.2 | 97% |
 | severe | fusion_mlp | 1.25 | 0.938 | 3.05 | 12.6 | 96% | 52% | 6% | 1% | 97% | 53.8 | 59% |
 | severe | fusion_gru | 1.77 | 1.26 | 5.01 | 18.9 | 96% | 37% | 12% | 4% | 94% | 55 | 38% |
 | severe | fusion_transformer | 1.61 | 1.2 | 4.62 | 13.7 | 96% | 40% | 9% | 3% | 96% | 55.2 | 53% |
-| severe | fusion_spiking | 1.43 | 0.828 | 4.88 | 13 | 96% | 58% | 9% | 4% | 94% | 24.4 | 62% |
+| severe | fusion_spiking | 1.53 | 0.915 | 4.23 | 13.4 | 96% | 53% | 6% | 4% | 95% | 49.7 | 53% |
 | held_out | triad | 3.46 | 2 | 10.9 | 34 | 84% | 17% | 81% | 17% | – | 60 | 12% |
 | held_out | quest | 3.4 | 1.98 | 10.3 | 34 | 84% | 17% | 78% | 17% | – | 60 | 12% |
 | held_out | mekf | 0.159 | 0.119 | 0.402 | 2.41 | 97% | 97% | 3% | 0% | 99% | 2.7 | 97% |
 | held_out | fusion_mlp | 1.12 | 0.912 | 2.5 | 10.7 | 97% | 54% | 3% | 1% | 99% | 56.2 | 50% |
 | held_out | fusion_gru | 1.56 | 1.08 | 4.12 | 20.6 | 97% | 45% | 9% | 3% | 96% | 56 | 44% |
 | held_out | fusion_transformer | 1.34 | 1.06 | 3.45 | 10.4 | 97% | 45% | 6% | 1% | 98% | 56.4 | 44% |
-| held_out | fusion_spiking | 1.45 | 0.818 | 5.13 | 12.4 | 97% | 58% | 9% | 6% | 93% | 31.6 | 53% |
+| held_out | fusion_spiking | 1.62 | 0.924 | 4.68 | 13.1 | 97% | 53% | 9% | 4% | 95% | 44.6 | 56% |
 
 ## Eclipse
 
@@ -101,28 +101,28 @@ Into or out of the shadow at 30 s.
 | nominal | fusion_mlp | 0.879 | 0.2 | 4.18 | 7.25 | 96% | 71% | 12% | 3% | 82% | 0.1 | 66% |
 | nominal | fusion_gru | 0.986 | 0.19 | 3.6 | 27.2 | 96% | 73% | 9% | 3% | 93% | 0.1 | 69% |
 | nominal | fusion_transformer | 0.787 | 0.247 | 2.61 | 10.7 | 96% | 69% | 3% | 2% | 97% | 0.1 | 62% |
-| nominal | fusion_spiking | 0.687 | 0.191 | 3.6 | 5.21 | 96% | 75% | 3% | 0% | 97% | 0.3 | 72% |
+| nominal | fusion_spiking | 0.828 | 0.201 | 3.33 | 6.97 | 96% | 68% | 6% | 2% | 98% | 0.3 | 66% |
 | degraded | triad | 2.3 | 1.7 | 6.01 | 22.1 | 50% | 12% | 72% | 4% | – | 89.5 | 12% |
 | degraded | quest | 2.27 | 1.67 | 5.9 | 22.1 | 50% | 13% | 72% | 4% | – | 89.8 | 12% |
 | degraded | mekf | 1.34 | 0.141 | 8.15 | 22.7 | 98% | 78% | 9% | 0% | 100% | 0.5 | 84% |
 | degraded | fusion_mlp | 0.95 | 0.312 | 4.33 | 7.48 | 99% | 75% | 12% | 4% | 79% | 0.1 | 66% |
 | degraded | fusion_gru | 1.31 | 0.346 | 4.92 | 33.5 | 99% | 68% | 16% | 5% | 87% | 0.5 | 66% |
 | degraded | fusion_transformer | 1.31 | 0.415 | 6.09 | 12.2 | 99% | 63% | 19% | 7% | 94% | 0.5 | 59% |
-| degraded | fusion_spiking | 0.973 | 0.353 | 4.68 | 7.44 | 99% | 72% | 6% | 4% | 95% | 0.3 | 69% |
+| degraded | fusion_spiking | 1.06 | 0.333 | 3.84 | 9.68 | 99% | 66% | 6% | 3% | 96% | 0.5 | 59% |
 | severe | triad | 5.19 | 3.98 | 12.9 | 49.2 | 50% | 1% | 97% | 19% | – | – | 0% |
 | severe | quest | 5.11 | 3.91 | 12.7 | 49.2 | 50% | 1% | 100% | 18% | – | – | 0% |
 | severe | mekf | 16.1 | 1.75 | 99.6 | 180 | 98% | 39% | 34% | 30% | 61% | 38.3 | 62% |
 | severe | fusion_mlp | 4.87 | 1.27 | 22.7 | 52.9 | 99% | 47% | 38% | 27% | 38% | 10.9 | 50% |
 | severe | fusion_gru | 3.69 | 0.904 | 19.3 | 62.4 | 99% | 51% | 25% | 15% | 60% | 10.9 | 50% |
 | severe | fusion_transformer | 3.88 | 0.975 | 19.6 | 44 | 99% | 50% | 28% | 19% | 77% | 43.7 | 50% |
-| severe | fusion_spiking | 5.54 | 1.15 | 22.8 | 53.4 | 99% | 48% | 34% | 30% | 71% | 11.5 | 50% |
+| severe | fusion_spiking | 4.57 | 0.898 | 21.4 | 53.4 | 99% | 51% | 25% | 26% | 79% | 11.5 | 53% |
 | held_out | triad | 7.01 | 2.64 | 11.1 | 180 | 61% | 2% | 100% | 11% | – | 89.4 | 6% |
 | held_out | quest | 6.88 | 2.62 | 10.5 | 180 | 61% | 2% | 100% | 11% | – | 89.4 | 6% |
 | held_out | mekf | 3.83 | 1.02 | 14.8 | 55 | 88% | 44% | 44% | 14% | 76% | 31.9 | 41% |
 | held_out | fusion_mlp | 5.71 | 1.67 | 10.9 | 180 | 99% | 45% | 69% | 17% | 71% | 86.7 | 44% |
 | held_out | fusion_gru | 5.59 | 1.37 | 14.6 | 179 | 99% | 46% | 66% | 14% | 76% | 86.7 | 47% |
 | held_out | fusion_transformer | 8.59 | 2.22 | 42.2 | 160 | 99% | 32% | 69% | 30% | 63% | 86.3 | 28% |
-| held_out | fusion_spiking | 5.89 | 2.02 | 11.7 | 176 | 99% | 42% | 84% | 22% | 75% | 86.5 | 41% |
+| held_out | fusion_spiking | 5.44 | 1.77 | 10.2 | 174 | 99% | 43% | 75% | 14% | 84% | 86.3 | 47% |
 
 ## Sensor failure
 
@@ -136,28 +136,28 @@ Sensors fail for good at 25 s.
 | nominal | fusion_mlp | 1.09 | 0.432 | 5.25 | 6.74 | 91% | 68% | 12% | 5% | 77% | 0 | 56% |
 | nominal | fusion_gru | 1.67 | 0.631 | 6.95 | 20.4 | 91% | 57% | 22% | 10% | 89% | 0 | 41% |
 | nominal | fusion_transformer | 1.8 | 0.679 | 6.9 | 24.9 | 91% | 55% | 16% | 8% | 94% | 0 | 47% |
-| nominal | fusion_spiking | 1.23 | 0.648 | 6.04 | 7.6 | 91% | 60% | 12% | 9% | 93% | 0 | 41% |
+| nominal | fusion_spiking | 1.29 | 0.594 | 5.26 | 7.25 | 91% | 59% | 9% | 7% | 94% | 0 | 44% |
 | degraded | triad | 3.01 | 1.88 | 8.14 | 24.8 | 82% | 25% | 50% | 12% | – | 34.9 | 9% |
 | degraded | quest | 2.96 | 1.77 | 8.14 | 24.8 | 82% | 25% | 50% | 12% | – | 34.9 | 12% |
 | degraded | mekf | 1.5 | 0.177 | 10.9 | 20.7 | 91% | 66% | 16% | 0% | 100% | 0 | 66% |
 | degraded | fusion_mlp | 1.27 | 0.549 | 5.25 | 6.74 | 91% | 60% | 12% | 5% | 74% | 0 | 47% |
 | degraded | fusion_gru | 1.96 | 0.92 | 6.95 | 20.4 | 91% | 48% | 25% | 10% | 86% | 0 | 28% |
 | degraded | fusion_transformer | 2.14 | 1 | 6.92 | 24.9 | 91% | 45% | 19% | 9% | 94% | 0 | 34% |
-| degraded | fusion_spiking | 1.41 | 0.867 | 6.04 | 7.6 | 91% | 50% | 12% | 9% | 92% | 0 | 25% |
+| degraded | fusion_spiking | 1.52 | 0.872 | 5.26 | 7.25 | 91% | 49% | 9% | 7% | 93% | 0 | 28% |
 | severe | triad | 3.38 | 2.14 | 10.2 | 24.8 | 81% | 21% | 62% | 16% | – | 34.9 | 9% |
 | severe | quest | 3.36 | 2.09 | 10.2 | 24.8 | 81% | 22% | 62% | 16% | – | 34.9 | 9% |
 | severe | mekf | 1.93 | 0.822 | 9.58 | 20.7 | 93% | 50% | 16% | 1% | 96% | 0 | 22% |
 | severe | fusion_mlp | 2.13 | 1.25 | 6.59 | 10 | 93% | 37% | 22% | 3% | 74% | 0 | 12% |
 | severe | fusion_gru | 2.1 | 1.36 | 7.27 | 17 | 93% | 40% | 28% | 8% | 91% | 0 | 12% |
 | severe | fusion_transformer | 2.43 | 1.58 | 7.05 | 14.7 | 93% | 34% | 28% | 7% | 95% | 0 | 12% |
-| severe | fusion_spiking | 1.94 | 1.39 | 6.35 | 7.85 | 93% | 35% | 34% | 11% | 87% | 0 | 6% |
+| severe | fusion_spiking | 2.04 | 1.56 | 6.48 | 7.95 | 93% | 33% | 28% | 10% | 90% | 0 | 3% |
 | held_out | triad | 11.8 | 5.84 | 34.7 | 122 | 82% | 15% | 97% | 45% | – | 31.1 | 3% |
 | held_out | quest | 11.6 | 5.78 | 34.5 | 122 | 82% | 15% | 97% | 44% | – | – | 0% |
 | held_out | mekf | 1.46 | 0.162 | 9.71 | 20.7 | 91% | 64% | 16% | 0% | 100% | 0 | 66% |
 | held_out | fusion_mlp | 8.9 | 3.96 | 33.5 | 65.2 | 91% | 30% | 91% | 39% | 53% | – | 0% |
 | held_out | fusion_gru | 8.91 | 4.44 | 32.6 | 64.9 | 91% | 28% | 94% | 43% | 49% | – | 0% |
 | held_out | fusion_transformer | 9.41 | 4.6 | 34.7 | 68.2 | 91% | 27% | 91% | 42% | 56% | – | 0% |
-| held_out | fusion_spiking | 7.23 | 2.47 | 31.5 | 56.4 | 91% | 29% | 75% | 37% | 62% | 32.4 | 3% |
+| held_out | fusion_spiking | 7.41 | 2.74 | 32 | 56.9 | 91% | 32% | 78% | 37% | 66% | – | 0% |
 
 ## Fault recovery
 
@@ -171,28 +171,28 @@ Sensors fail from 25 s to 45 s.
 | nominal | fusion_mlp | 1.16 | 0.478 | 5.32 | 6.74 | 92% | 61% | 12% | 5% | 81% | 0 | 50% |
 | nominal | fusion_gru | 1.9 | 0.711 | 7.08 | 29.6 | 92% | 54% | 19% | 9% | 86% | 0 | 50% |
 | nominal | fusion_transformer | 1.92 | 0.741 | 6.91 | 24 | 92% | 54% | 12% | 9% | 93% | 0.06 | 62% |
-| nominal | fusion_spiking | 1.31 | 0.727 | 6.07 | 8.05 | 92% | 56% | 12% | 8% | 92% | 0.1 | 47% |
+| nominal | fusion_spiking | 1.35 | 0.648 | 5.31 | 7.28 | 92% | 56% | 12% | 6% | 94% | 0.1 | 56% |
 | degraded | triad | 2.66 | 1.35 | 7.77 | 24.8 | 82% | 34% | 41% | 12% | – | 11.1 | 25% |
 | degraded | quest | 2.61 | 1.28 | 7.77 | 24.8 | 82% | 35% | 41% | 11% | – | 11.1 | 25% |
 | degraded | mekf | 1.48 | 0.329 | 10.4 | 20.7 | 92% | 67% | 12% | 0% | 89% | 0 | 69% |
 | degraded | fusion_mlp | 1.25 | 0.685 | 5.19 | 6.74 | 92% | 57% | 12% | 5% | 72% | 0 | 50% |
 | degraded | fusion_gru | 1.81 | 0.746 | 7.05 | 29.7 | 92% | 56% | 19% | 9% | 80% | 0 | 50% |
 | degraded | fusion_transformer | 1.71 | 0.753 | 6.67 | 24.5 | 92% | 58% | 16% | 7% | 85% | 0 | 62% |
-| degraded | fusion_spiking | 1.37 | 0.85 | 6.07 | 8.05 | 92% | 54% | 12% | 8% | 92% | 0 | 50% |
+| degraded | fusion_spiking | 1.31 | 0.739 | 5.41 | 7.64 | 92% | 58% | 12% | 7% | 94% | 0 | 53% |
 | severe | triad | 2.67 | 1.45 | 7.69 | 24.8 | 58% | 23% | 41% | 8% | – | 11.1 | 25% |
 | severe | quest | 2.62 | 1.36 | 7.69 | 24.8 | 58% | 23% | 41% | 8% | – | 11.1 | 25% |
 | severe | mekf | 1.91 | 0.666 | 11 | 20.7 | 92% | 54% | 16% | 0% | 100% | 0 | 59% |
 | severe | fusion_mlp | 1.51 | 0.89 | 6.1 | 7.46 | 93% | 49% | 12% | 4% | 78% | 0.1 | 50% |
 | severe | fusion_gru | 2.42 | 0.967 | 9.51 | 24.6 | 93% | 47% | 19% | 14% | 79% | 0.1 | 50% |
 | severe | fusion_transformer | 2.12 | 0.922 | 7.26 | 24.1 | 93% | 48% | 16% | 12% | 92% | 0.1 | 56% |
-| severe | fusion_spiking | 1.61 | 1.04 | 6.15 | 7.99 | 93% | 45% | 16% | 9% | 89% | 0.1 | 50% |
+| severe | fusion_spiking | 1.61 | 0.84 | 6.55 | 10.5 | 93% | 51% | 12% | 9% | 92% | 0.48 | 62% |
 | held_out | triad | 5.08 | 2.55 | 20.1 | 33.9 | 82% | 19% | 41% | 25% | – | 11.1 | 25% |
 | held_out | quest | 5.04 | 2.43 | 20.1 | 33.9 | 82% | 20% | 41% | 25% | – | 11.1 | 25% |
 | held_out | mekf | 2.99 | 1.09 | 15.5 | 40.3 | 92% | 45% | 28% | 5% | 89% | 0.12 | 44% |
 | held_out | fusion_mlp | 4.92 | 1.99 | 23.1 | 45 | 92% | 36% | 19% | 24% | 64% | 0.1 | 44% |
 | held_out | fusion_gru | 4.88 | 2.17 | 17.6 | 32.7 | 92% | 35% | 31% | 33% | 63% | 0.1 | 44% |
 | held_out | fusion_transformer | 4.74 | 2.22 | 17.9 | 33.5 | 92% | 34% | 38% | 27% | 72% | 2.5 | 41% |
-| held_out | fusion_spiking | 4.73 | 2.33 | 20.6 | 31.8 | 92% | 31% | 28% | 29% | 67% | 0.1 | 31% |
+| held_out | fusion_spiking | 5 | 2.63 | 20.6 | 31.7 | 92% | 34% | 25% | 31% | 70% | 0.3 | 34% |
 
 ## Detumble
 
@@ -279,35 +279,35 @@ How many times larger the 95% error is than at the nominal level. Held-out condi
 | tracking | fusion_mlp | 1.13 | 2.37 | 27 |
 | tracking | fusion_gru | 0.961 | 1.55 | 21.5 |
 | tracking | fusion_transformer | 1.08 | 1.44 | 6.02 |
-| tracking | fusion_spiking | 1.08 | 3.12 | 25.6 |
+| tracking | fusion_spiking | 1.16 | 3.06 | 27.7 |
 | tumbling | triad | 0.956 | 1.08 | 1.26 |
 | tumbling | quest | 0.956 | 1.05 | 1.19 |
 | tumbling | mekf | 0.141 | 0.088 | 0.0714 |
 | tumbling | fusion_mlp | 0.834 | 0.549 | 0.45 |
 | tumbling | fusion_gru | 0.789 | 0.54 | 0.444 |
 | tumbling | fusion_transformer | 0.792 | 0.527 | 0.394 |
-| tumbling | fusion_spiking | 0.817 | 0.757 | 0.796 |
+| tumbling | fusion_spiking | 0.698 | 0.559 | 0.619 |
 | eclipse | triad | 1.4 | 3.02 | 2.59 |
 | eclipse | quest | 1.41 | 3.04 | 2.51 |
 | eclipse | mekf | 1.68 | 20.6 | 3.07 |
 | eclipse | fusion_mlp | 1.04 | 5.44 | 2.6 |
 | eclipse | fusion_gru | 1.37 | 5.35 | 4.04 |
 | eclipse | fusion_transformer | 2.34 | 7.54 | 16.2 |
-| eclipse | fusion_spiking | 1.3 | 6.31 | 3.24 |
+| eclipse | fusion_spiking | 1.15 | 6.42 | 3.08 |
 | sensor failure | triad | 1.03 | 1.28 | 4.38 |
 | sensor failure | quest | 1.03 | 1.29 | 4.36 |
 | sensor failure | mekf | 1 | 0.88 | 0.891 |
 | sensor failure | fusion_mlp | 1 | 1.26 | 6.38 |
 | sensor failure | fusion_gru | 1 | 1.05 | 4.69 |
 | sensor failure | fusion_transformer | 1 | 1.02 | 5.03 |
-| sensor failure | fusion_spiking | 1 | 1.05 | 5.22 |
+| sensor failure | fusion_spiking | 1 | 1.23 | 6.07 |
 | fault recovery | triad | 0.979 | 0.968 | 2.53 |
 | fault recovery | quest | 0.979 | 0.969 | 2.53 |
 | fault recovery | mekf | 1 | 1.05 | 1.49 |
 | fault recovery | fusion_mlp | 0.976 | 1.15 | 4.34 |
 | fault recovery | fusion_gru | 0.997 | 1.34 | 2.48 |
 | fault recovery | fusion_transformer | 0.966 | 1.05 | 2.59 |
-| fault recovery | fusion_spiking | 1 | 1.01 | 3.39 |
+| fault recovery | fusion_spiking | 1.02 | 1.23 | 3.88 |
 | detumble | bdot | 1.91 | 2.85 | 3.8 |
 | sun pointing | pointing+mekf | 1.03 | 2.08 | 60.3 |
 | sun pointing | pointing+fusion_gru | 3.69 | 1.05 | 6.89 |
@@ -324,12 +324,12 @@ One spacecraft or image at a time on one CPU core, and batches on the GPU. GPU e
 
 | Method | Latency ms | Updates/s | Parameters | Storage kB | Memory kB | GPU batch | GPU ms | GPU µJ each | Spike rate |
 |---|---|---|---|---|---|---|---|---|---|
-| triad | 0.43 | 2,325 | 0 | 0 | 6.28 | – | – | – | – |
-| quest | 1.15 | 868 | 0 | 0 | 6.28 | – | – | – | – |
-| mekf | 1.03 | 969 | 0 | 0 | 35.2 | – | – | – | – |
-| fusion_mlp | 1.79 | 558 | 15,757 | 63 | 0.044 | 1,024 | 1.97 | 188 | – |
-| fusion_gru | 1.24 | 807 | 62,317 | 249 | 0.428 | 1,024 | 1.91 | 186 | – |
-| fusion_transformer | 2.17 | 462 | 159,085 | 636 | 24.7 | 1,024 | 3.59 | 543 | – |
-| fusion_spiking | 1.8 | 556 | 25,261 | 101 | 1.58 | 1,024 | 2.72 | 363 | 52% |
-| catalog | 45.8 | 21.8 | 0 | 28,623 | – | 16 | 13.6 | 113,918 | – |
-| cnn | 24.5 | 40.9 | 14,083,820 | 56,335 | – | 16 | 2.27 | 34,116 | – |
+| triad | 0.428 | 2,335 | 0 | 0 | 6.28 | – | – | – | – |
+| quest | 0.778 | 1,285 | 0 | 0 | 6.28 | – | – | – | – |
+| mekf | 0.7 | 1,428 | 0 | 0 | 35.2 | – | – | – | – |
+| fusion_mlp | 1.24 | 804 | 15,757 | 63 | 0.044 | 1,024 | 1.58 | 118 | – |
+| fusion_gru | 1.29 | 778 | 62,317 | 249 | 0.428 | 1,024 | 1.76 | 110 | – |
+| fusion_transformer | 1.53 | 656 | 159,085 | 636 | 24.7 | 1,024 | 2.44 | 254 | – |
+| fusion_spiking | 1.42 | 705 | 25,261 | 101 | 1.96 | 1,024 | 1.92 | 126 | 20% |
+| catalog | 37.8 | 26.4 | 0 | 28,623 | – | 16 | 12.5 | 78,498 | – |
+| cnn | 16.9 | 59.1 | 14,083,820 | 56,335 | – | 16 | 1.77 | 28,724 | – |

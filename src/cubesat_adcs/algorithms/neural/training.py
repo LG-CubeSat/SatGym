@@ -149,6 +149,8 @@ def train_fusion(
                     group["lr"] = rate * min(1, step / 100) * (1 - 0.98 * done)
                 q, log_sigma, started, state = run_fusion(net, part, state, slice(t, t + window))
                 loss, _ = fusion_loss(q, log_sigma, started, goal[:, t : t + window])
+                if hasattr(net.cell, "habit"):
+                    loss = loss + net.cell.habit()
                 optimizer.zero_grad()
                 loss.backward()
                 norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)

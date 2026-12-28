@@ -136,9 +136,13 @@ class Spiking(Cell):
     """Two layers of leaky integrate-and-fire neurons with recurrent spikes.
 
     Neurons talk only in ones and zeros. The output is a leaky sum of the last layer's spikes.
-    ``activity`` is the mean spike rate of the last step, which sets the energy used on
-    neuromorphic hardware.
+    A spike empties its neuron, which then stays silent for one step, so none can be always on.
+    ``habit`` is a training cost for neurons that hardly ever fire or fire most of the time,
+    because both say nothing. ``activity`` is the mean spike rate of the last step, which sets
+    the energy used on neuromorphic hardware.
     """
+
+    QUIET, BUSY = 0.02, 0.25  # mean firing rates that cost nothing
 
     def __init__(self, inputs: int, width: int):
         super().__init__()
@@ -149,23 +153,30 @@ class Spiking(Cell):
         nn.init.orthogonal_(self.again.weight, 0.3)
         self.leak = nn.Parameter(torch.linspace(0.5, 4.0, width).repeat(3, 1))
         self.activity = torch.zeros(())
+        self.fired: list[Tensor] = []
 
     def start(self, n, device=None, dtype=torch.float32):
-        return tuple(torch.zeros(n, self.width, device=device, dtype=dtype) for _ in range(4))
+        return tuple(torch.zeros(n, self.width, device=device, dtype=dtype) for _ in range(5))
 
     def forward(self, x, state):
-        v1, v2, s2, out = state
+        v1, v2, s1, s2, out = state
         a, b, c = self.leak.sigmoid()
-        v1 = a * v1 + self.enter(x)
-        s1 = self._fire(v1)
-        v1 = v1 - s1
-        v2 = b * v2 + self.deeper(s1) + self.again(s2)
-        s2 = self._fire(v2)
-        v2 = v2 - s2
+        v1 = a * v1 * (1 - s1) + self.enter(x)
+        s1 = self._fire(v1) * (1 - s1)
+        v2 = b * v2 * (1 - s2) + self.deeper(s1) + self.again(s2)
+        s2 = self._fire(v2) * (1 - s2)
         out = c * out + (1 - c) * s2
         if not torch.onnx.is_in_onnx_export():
             self.activity = (s1.mean() + s2.mean()).detach() / 2
-        return out, (v1, v2, s2, out)
+            if self.training and torch.is_grad_enabled():
+                self.fired.append(torch.cat([s1.mean(0), s2.mean(0)]))
+        return out, (v1, v2, s1, s2, out)
+
+    def habit(self) -> Tensor:
+        """The cost of the steps since the last call."""
+        rate = torch.stack(self.fired).mean(0)
+        self.fired = []
+        return ((self.QUIET - rate).relu() / self.QUIET + (rate - self.BUSY).relu()).mean()
 
     def _fire(self, v: Tensor) -> Tensor:
         if torch.onnx.is_in_onnx_export():

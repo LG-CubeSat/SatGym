@@ -168,6 +168,29 @@ def _closed_loop(crew, physics: str, window: float) -> dict[str, dict]:
         }
 
 
+def plot_physics(rows: list[dict], out: Path) -> None:
+    fig, ax = _axes("Physics on the GPU", "Spacecraft stepped together", "Control steps/s")
+    for physics, label, color in (("basilisk", "Basilisk, CPU", BLUE), ("gpu", "GPU", ORANGE)):
+        mine = [r for r in rows if r["engine"] == physics]
+        x = [r["size"] for r in mine]
+        y = [r["physics"]["median"] for r in mine]
+        ax.plot(x, y, "-o", color=color, lw=2, ms=6)
+        ax.plot(x, [r["sensors"]["median"] for r in mine], ":", color=color, lw=2)
+        # Beside the last point, or above it at the edge of the plot.
+        near, side = ((9, -4), "left") if physics == "basilisk" else ((0, 9), "right")
+        ax.annotate(
+            label, (x[-1], y[-1]), near, textcoords="offset points", ha=side, color="#404040"
+        )
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    sizes = sorted({r["size"] for r in rows} - {512})
+    ax.set_xticks(sizes, [f"{s:,}" for s in sizes])
+    solid = ax.plot([], [], "-o", color="#404040", lw=2, ms=6, label="physics alone")
+    dotted = ax.plot([], [], ":", color="#404040", lw=2, label="with all sensors")
+    ax.legend(handles=[*solid, *dotted], frameon=False, loc="lower right", labelcolor="#404040")
+    fig.savefig(out / "gpu_scaling.png")
+
+
 def compare_physics(out: Path, window: float = 1.0) -> dict:
     """Basilisk on all processor cores against the kernels on the GPU, on the same spacecraft."""
     import psutil
@@ -184,7 +207,7 @@ def compare_physics(out: Path, window: float = 1.0) -> dict:
     ):
         for n in sizes:
             rate = _closed_loop([some[i % 256] for i in range(n)], physics, window)
-            rows.append({"physics": physics, "size": n, **rate})
+            rows.append({"engine": physics, "size": n, **rate})
             print(
                 f"{physics:9s} {n:6d} craft  physics alone {rate['physics']['median']:12,.0f}"
                 f"  with sensors {rate['sensors']['median']:12,.0f} steps/s",
@@ -200,24 +223,7 @@ def compare_physics(out: Path, window: float = 1.0) -> dict:
     text = json.dumps(report, indent=1) + "\n"
     (out / "gpu_scaling.json").write_text(text, encoding="utf-8", newline="\n")
 
-    fig, ax = _axes("Physics on the GPU", "Spacecraft stepped together", "Control steps/s")
-    for physics, label, color in (("basilisk", "Basilisk, CPU", BLUE), ("gpu", "GPU", ORANGE)):
-        mine = [r for r in rows if r["physics"] == physics]
-        x = [r["size"] for r in mine]
-        y = [r["physics"]["median"] for r in mine]
-        ax.plot(x, y, "-o", color=color, lw=2, ms=6)
-        ax.plot(x, [r["sensors"]["median"] for r in mine], ":", color=color, lw=2)
-        ax.annotate(
-            label, (x[-1], y[-1]), (0, 9), textcoords="offset points", ha="right", color="#404040"
-        )
-    ax.set_xscale("log", base=2)
-    ax.set_yscale("log")
-    sizes = sorted({r["size"] for r in rows} - {512})
-    ax.set_xticks(sizes, [f"{s:,}" for s in sizes])
-    solid = ax.plot([], [], "-o", color="#404040", lw=2, ms=6, label="physics alone")
-    dotted = ax.plot([], [], ":", color="#404040", lw=2, label="with all sensors")
-    ax.legend(handles=[*solid, *dotted], frameon=False, loc="lower right", labelcolor="#404040")
-    fig.savefig(out / "gpu_scaling.png")
+    plot_physics(rows, out)
     print(f"saved to {out}")
     return report
 

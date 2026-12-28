@@ -76,12 +76,40 @@ def test_every_cell_can_be_trained_through_time(name):
     assert sum(g.abs().sum() for g in grads) > 0
 
 
-def test_spikes_are_all_or_nothing():
+def test_spikes_are_all_or_nothing_and_never_constant():
     cell = make_cell("spiking", 6, 32)
-    state = cell.start(4)
-    for _ in range(6):
-        _, state = cell(3 * torch.randn(4, 6), state)
-    assert set(state[2].unique().tolist()) <= {0.0, 1.0} and 0 < cell.activity < 1
+    state, before = cell.start(4), torch.zeros(4, 64)
+    for _ in range(20):
+        _, state = cell(30 * torch.randn(4, 6).abs(), state)  # far more than it takes to fire
+        spikes = torch.cat(state[2:4], 1)
+        assert set(spikes.unique().tolist()) <= {0.0, 1.0} and 0 < cell.activity <= 0.5
+        assert not (spikes * before).any()  # a step of silence after every spike
+        before = spikes
+    assert cell.habit().isfinite() and not cell.fired
+
+
+def test_no_neuron_of_the_shipped_spiking_filter_is_stuck():
+    from cubesat_adcs.algorithms.library import models_dir
+    from cubesat_adcs.algorithms.neural.fusion import NeuralFusion
+    from cubesat_adcs.algorithms.neural.training import load_fusion
+
+    net = load_fusion(models_dir() / "fusion_spiking.pt")
+    template = ScenarioTemplate({"include": "preset:train_fusion"})
+    crew = [template.sample(i) for i in range(8)]
+    spikes, forward = [], net.cell.forward
+
+    def watch(x, state):
+        out = forward(x, state)
+        spikes.append(torch.cat(out[1][2:4], 1))
+        return out
+
+    net.cell.forward = watch
+    with Simulation(crew, workers=0) as sim, torch.no_grad():
+        f = NeuralFusion(Design.from_template(template), Mission.from_scenarios(crew), net)
+        for _ in range(400):
+            f(sim.step())
+    rate = torch.stack(spikes[100:]).mean((0, 1))
+    assert (rate > 0.98).sum() == 0 and (rate == 0).double().mean() < 0.1
 
 
 def test_the_learned_filter_corrects_towards_the_sensors():
