@@ -21,6 +21,7 @@ from torch import Tensor
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.base import Estimate, everyone
 from cubesat_adcs.algorithms.design import Design, Mission
+from cubesat_adcs.algorithms.determination.field_start import FieldStart
 from cubesat_adcs.algorithms.determination.single_frame import SingleFrame
 from cubesat_adcs.algorithms.determination.star_tracker import CatalogTracker
 from cubesat_adcs.algorithms.onboard import Navigator
@@ -64,6 +65,7 @@ class MEKF:
         g = design.sensors[self.gyro]
         self.C_BG = self._tensor(g.C_SB.T)
         self.noise, self.walk = float(g.noise[0]), max(g.walk, 1e-7)
+        self.from_field = FieldStart(self.n, self.C_BG, max(g.bias, 1e-6), self.noise, device)
         self.sources = {
             name: s
             for name, s in design.sensors.items()
@@ -96,6 +98,12 @@ class MEKF:
         }
         self.C_SB = {name: self._tensor(s.C_SB) for name, s in self.sources.items()}
         self.sigma = {name: self._tensor(s.noise) for name, s in self.sources.items()}
+        for name in self.coil:
+            # Its errors are mostly constant. Counting them as noise too stops thousands of
+            # readings from looking like proof.
+            self.sigma[name] = torch.hypot(
+                self.sigma[name], self._tensor(0.6 * self.sources[name].bias)
+            )
 
         n, double = self.n, {"dtype": torch.float64, "device": device}
         self.q, self.x = torch.zeros(n, 4, **double), torch.zeros(n, self.width, **double)
@@ -134,6 +142,7 @@ class MEKF:
             self.used[name][index] = -1.0
         for name in self.moved:
             self.moved[name][index] = 0.0
+        self.from_field.reset(index)
         self.path[:, index] = self.q.new_tensor([1.0, 0, 0, 0])
         self.path_time[:, index], self.path_rate[:, index] = -1e9, 0.0
         for name, tracker in self.trackers.items():
@@ -163,7 +172,7 @@ class MEKF:
         alive = self._alive(self.gyro, reading, now, 0.1)
         sane = reading.value.norm(dim=-1) < 20
         alive = alive & sane
-        dt = torch.where(self.time < 0, 0.0, now - self.time)
+        dt = self.step = torch.where(self.time < 0, 0.0, now - self.time)
         self.time = now.clone()
 
         raw = torch.where(alive[:, None], reading.value, self.raw)
@@ -356,6 +365,17 @@ class MEKF:
             q = torch.where(good[:, None], direct, q)
             sigma = torch.where(good[:, None], torch.as_tensor(error, device=self.device), sigma)
             ok = ok | good
+        bias = torch.zeros(self.n, 3, dtype=torch.float64, device=self.device)
+        mag = self.coarse.look.mag
+        if mag:  # always the last of the directions
+            slow, drift, each, found = self.from_field(
+                waiting, self.raw, self.step, b[:, -1], r[:, -1], w[:, -1] > 0, self.time
+            )
+            found = found & ~ok
+            q = torch.where(found[:, None], slow, q)
+            bias = torch.where(found[:, None], drift, bias)
+            sigma = torch.where(found[:, None], 2 * each[:, None], sigma)
+            ok = ok | found
         begin = waiting & ok
         if not begin.any():
             return
@@ -364,6 +384,8 @@ class MEKF:
         P[:, :3, :3] = torch.diag_embed(sigma**2)
         self.P = torch.where(begin[:, None, None], P, self.P)
         self.x = torch.where(begin[:, None], 0.0, self.x)
+        self.x[:, self.columns["bias"]] += torch.where(begin[:, None], bias, 0.0)
+        self.from_field.reset(begin.nonzero()[:, 0])
         self.agreed = torch.where(begin, self.time, self.agreed)
         self.ready = self.ready | begin
 

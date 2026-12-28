@@ -1,0 +1,276 @@
+"""Train the learned filter and the learned star tracker, with TensorBoard logs."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import torch
+from torch import Tensor
+
+from cubesat_adcs import frames as F
+from cubesat_adcs.algorithms.design import Design, Mission
+from cubesat_adcs.algorithms.neural.fusion import Evidence, FrontEnd, FusionNet
+from cubesat_adcs.algorithms.neural.tracker import StarNet, nearest_rotation
+from cubesat_adcs.config import ScenarioTemplate
+from cubesat_adcs.simulation import Simulation
+
+
+def save_model(path: str | Path, model: torch.nn.Module, **about) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    state = {k: v.cpu() for k, v in model.state_dict().items()}
+    torch.save({"settings": model.settings, "state": state, "about": about}, path)
+
+
+def load_fusion(path: str | Path, device="cpu") -> FusionNet:
+    saved = torch.load(path, map_location=device, weights_only=True)
+    net = FusionNet(**saved["settings"]).to(device)
+    net.load_state_dict(saved["state"])
+    return net.eval()
+
+
+def collect(
+    template: ScenarioTemplate,
+    seeds,
+    seconds: float,
+    controller: Callable | None = None,
+    workers: int | None = None,
+) -> tuple[Evidence, Tensor]:
+    """Fly spacecraft and keep the evidence [craft, step, ...] with the true attitude."""
+    crew = [template.sample(s) for s in seeds]
+    rows, truth, command = [], [], None
+    with Simulation(crew, workers) as sim:
+        front = FrontEnd(Design.from_template(template), Mission.from_scenarios(crew))
+        law = controller(crew) if controller else None
+        for _ in range(round(seconds / sim.dt)):
+            obs = sim.observation
+            e = front(obs, command)
+            rows.append(e.map(lambda t: t.float() if t.is_floating_point() else t))
+            truth.append(sim.truth.q_BN[-1].float())
+            command = law(obs) if law else None
+            sim.step(command)
+    keys = Evidence.__dataclass_fields__
+    return (
+        Evidence(**{k: torch.stack([getattr(r, k) for r in rows], 1) for k in keys}),
+        torch.stack(truth, 1),
+    )
+
+
+def fusion_loss(q: Tensor, log_sigma: Tensor, started: Tensor, truth: Tensor) -> tuple:
+    """Log of the error, and how well sigma describes it."""
+    error = F.to_rotvec(F.mul(F.conj(q), truth))
+    angle = error.square().sum(-1).add(1e-12).sqrt()
+    fit = torch.log(angle + 1e-4)
+    # Tails are heavier than a normal distribution when sensors fail, so use Student's t.
+    z = error.detach() / log_sigma.exp()
+    honest = (log_sigma + 2.5 * torch.log1p(z.square() / 4)).sum(-1)
+    w = started.to(q.dtype)
+    return ((fit + 0.3 * honest) * w).sum() / w.sum().clamp_min(1), angle
+
+
+def run_fusion(net: FusionNet, e: Evidence, state, steps: slice):
+    out = []
+    for t in range(steps.start, steps.stop):
+        q, _, log_sigma, started, state = net(e.map(lambda x, t=t: x[:, t]), state)
+        out.append((q, log_sigma, started))
+    q, log_sigma, started = (torch.stack(x, 1) for x in zip(*out, strict=True))
+    return q, log_sigma, started, state
+
+
+def train_fusion(
+    data: tuple[Evidence, Tensor],
+    check: tuple[Evidence, Tensor],
+    dt: float,
+    cell: str = "gru",
+    width: int = 96,
+    minutes: float = 5,
+    batch: int = 1024,
+    window: int = 50,
+    flight: int = 400,
+    rate: float = 2e-3,
+    logs: str | Path | None = None,
+    device: str | None = None,
+    seed: int = 0,
+    say: Callable[[str], None] = print,
+) -> FusionNet:
+    """Train on stretches of ``flight`` steps, cutting gradients every ``window`` steps.
+
+    Each stretch begins at a random moment with an empty state, so the network learns to start
+    under any conditions. A GPU takes as long for 100 spacecraft as for 1000: use many.
+    """
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    torch.manual_seed(seed)
+    evidence, truth = data[0].map(lambda t: t.to(device)), data[1].to(device)
+    held = check[0].map(lambda t: t.to(device)), check[1].to(device)
+    net = FusionNet(evidence.body.shape[2], dt, cell, width).to(device)
+    optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=1e-4)
+    writer = _writer(logs)
+    n, length = truth.shape[:2]
+    start, step, best, best_state = time.perf_counter(), 0, float("inf"), None
+    flight, passes = min(flight, length), 0
+    while (gone := (time.perf_counter() - start) / 60) < minutes:
+        order = torch.randperm(n, device=device)
+        for who in order.split(batch):
+            state = net.start(len(who), device)
+            first = torch.randint(0, length - flight + 1, (len(who), 1), device=device)
+            at = first + torch.arange(flight, device=device)
+            part = evidence.map(lambda t, w=who[:, None], at=at: t[w, at])
+            goal = truth[who[:, None], at]
+            for t in range(0, flight - window + 1, window):
+                done = min(1.0, (time.perf_counter() - start) / 60 / minutes)
+                for group in optimizer.param_groups:
+                    group["lr"] = rate * min(1, step / 100) * (1 - 0.98 * done)
+                q, log_sigma, started, state = run_fusion(net, part, state, slice(t, t + window))
+                loss, _ = fusion_loss(q, log_sigma, started, goal[:, t : t + window])
+                optimizer.zero_grad()
+                loss.backward()
+                norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+                if torch.isfinite(norm):
+                    optimizer.step()
+                state = tuple(x.detach() for x in state)
+                step += 1
+                if writer and step % 10 == 0:
+                    writer.add_scalar("train/loss", loss.item(), step)
+        passes += 1
+        if passes % 5 and best < float("inf"):
+            continue
+        result = check_fusion(net, held)
+        score = result["log_error"]
+        if score < best:
+            best, best_state = score, {k: v.clone() for k, v in net.state_dict().items()}
+        if writer:
+            for k, v in result.items():
+                writer.add_scalar(f"check/{k}", v, step)
+        say(f"{cell} {gone:4.1f} min  " + "  ".join(f"{k} {v:.3f}" for k, v in result.items()))
+    if check_fusion(net, held)["log_error"] > best:
+        net.load_state_dict(best_state)
+    if writer:
+        writer.close()
+    return net.eval()
+
+
+@torch.no_grad()
+def check_fusion(net: FusionNet, data: tuple[Evidence, Tensor]) -> dict[str, float]:
+    """Errors in degrees over the second half of flights kept out of training."""
+    evidence, truth = data
+    n, length = truth.shape[:2]
+    state = net.start(n, truth.device)
+    q, log_sigma, started, _ = run_fusion(net, evidence, state, slice(0, length))
+    late = slice(length // 2, length)
+    error = F.to_rotvec(F.mul(F.conj(q), truth))[:, late]
+    ok = started[:, late]
+    angle = torch.rad2deg(error.norm(dim=-1))[ok]
+    inside = ((error / log_sigma.exp()[:, late]).abs() < 3)[ok].float().mean()
+    return {
+        "log_error": torch.log(angle + 1e-3).mean().item(),
+        "median": angle.median().item(),
+        "p95": torch.quantile(angle[:: max(1, len(angle) // 10**6)], 0.95).item(),
+        "in_3_sigma": inside.item(),
+    }
+
+
+def _writer(logs):
+    if logs is None:
+        return None
+    from torch.utils.tensorboard import SummaryWriter
+
+    return SummaryWriter(str(logs))
+
+
+def load_tracker(path: str | Path, device="cpu") -> StarNet:
+    saved = torch.load(path, map_location=device, weights_only=True)
+    net = StarNet(**saved["settings"]).to(device)
+    net.load_state_dict(saved["state"])
+    return net.eval()
+
+
+def tracker_loss(m: Tensor, log_sigma: Tensor, q: Tensor) -> tuple[Tensor, Tensor]:
+    C = F.to_dcm(q.float())
+    error = F.to_rotvec(F.mul(F.conj(F.from_dcm(nearest_rotation(m))), q.float()))
+    z = error.detach() / log_sigma.float().exp()
+    honest = (log_sigma.float() + 2.5 * torch.log1p(z.square() / 4)).sum(-1).mean()
+    # The matrix itself is compared, which gives useful slopes even when far off.
+    distance = (m.float() - C).square().sum((-1, -2))
+    return (distance + 1e-6).sqrt().mean() + 0.05 * honest, error.norm(dim=-1)
+
+
+def train_tracker(
+    frames,
+    held,
+    minutes: float = 20,
+    batch: int = 256,
+    size: int = 48,
+    rate: float = 1e-3,
+    logs: str | Path | None = None,
+    seed: int = 0,
+    say: Callable[[str], None] = print,
+) -> StarNet:
+    """Train on images rendered as they are needed, so none is ever seen twice.
+
+    ``frames`` and ``held`` are :class:`FrameDataset`, best with ``reorient=True`` so that a few
+    recordings cover the whole sky.
+    """
+    device = frames.device
+    torch.manual_seed(seed)
+    picture = next(iter(held.loader(2)))["inputs"]["image"]
+    camera = frames.model.configs[0]
+    net = StarNet(float(camera.black_level_dn), *picture.shape[1:], size).to(device)
+    net = net.to(memory_format=torch.channels_last)
+    optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.02, fused=True)
+    writer, start, step, epoch = _writer(logs), time.perf_counter(), 0, 0
+    recent: list[Tensor] = []
+    while True:
+        frames.set_epoch(epoch)
+        for item in frames.loader(batch, seed=seed + epoch):
+            done = (time.perf_counter() - start) / 60 / minutes
+            if done >= 1:
+                if writer:
+                    writer.close()
+                return net.eval()
+            for group in optimizer.param_groups:
+                group["lr"] = rate * min(1, step / 500) * (1 - 0.99 * done)
+            with torch.autocast(device.type, torch.bfloat16):
+                m, log_sigma = net(item["inputs"]["image"])
+            loss, error = tracker_loss(m, log_sigma, item["targets"]["q_SN"])
+            optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+            optimizer.step()
+            recent.append(error.detach())
+            step += 1
+            if step % 200 == 0:
+                angle = torch.rad2deg(torch.cat(recent)).median().item()
+                recent.clear()
+                test = check_tracker(net, held)
+                if writer:
+                    writer.add_scalar("train/loss", loss.item(), step)
+                    writer.add_scalar("train/median_deg", angle, step)
+                    for k, v in test.items():
+                        writer.add_scalar(f"check/{k}", v, step)
+                text = "  ".join(f"{k} {v:.3f}" for k, v in test.items())
+                say(
+                    f"{done * minutes:5.1f} min  {step * batch:,} images  train {angle:.3f}  {text}"
+                )
+        epoch += 1
+
+
+@torch.no_grad()
+def check_tracker(net: StarNet, held, count: int = 1024, batch: int = 256) -> dict[str, float]:
+    """Errors in degrees on spacecraft and cameras kept out of training."""
+    net.eval()
+    errors = []
+    pick = torch.linspace(0, len(held) - 1, count).long().numpy()
+    for k in range(0, count, batch):
+        item = held.batch(pick[k : k + batch])
+        with torch.autocast(held.device.type, torch.bfloat16):
+            m, s = net(item["inputs"]["image"])
+        errors.append(tracker_loss(m, s, item["targets"]["q_SN"])[1])
+    net.train()
+    angle = torch.rad2deg(torch.cat(errors))
+    return {
+        "median": angle.median().item(),
+        "p95": angle.quantile(0.95).item(),
+        "under_1_deg": (angle < 1).float().mean().item(),
+    }
