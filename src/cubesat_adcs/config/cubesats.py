@@ -371,7 +371,7 @@ class _Filler:
                 "coils.max_dipole_a_m2",
                 c.max_dipole_a_m2,
                 _round(power if power else need),
-                "from their power, at 1 W for each A m²" if power else "to stop 5°/s in 10 min",
+                "from their power, at 1 W for each A m²" if power else "enough torque to stop 5°/s in 10 min",
             )
             drive = self.take("coils.drive", c.drive, "proportional", "usual")
             power = self.take(

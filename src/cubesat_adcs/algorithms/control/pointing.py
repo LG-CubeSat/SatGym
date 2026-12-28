@@ -195,7 +195,7 @@ class Autopilot:
     damps the rotation with the coils and the gyro.
 
     The coils rest for one of every ``cycle`` parts, each long enough for one magnetometer sample.
-    They can be stronger than the Earth's field there, so only samples from a rest are used.
+    Their field can be as strong as the Earth's there, so only samples from a rest are used.
     """
 
     def __init__(

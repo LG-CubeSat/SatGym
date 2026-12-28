@@ -35,6 +35,8 @@ class BDot:
 
     A running coil can swamp the magnetometer. The coils therefore rest for one of every
     ``cycle`` parts, each long enough for one sample, and only samples from a rest are used.
+
+    With ``gyro``, the rate of change comes from the measured body rate instead, dB/dt = -w x B.
     """
 
     def __init__(
@@ -44,6 +46,7 @@ class BDot:
         magnetometer: str = "mag",
         cycle: int = 5,
         device="cpu",
+        gyro: str | None = None,
     ):
         if cycle < 2:
             raise ValueError("a cycle needs at least one active and one quiet part")
@@ -62,6 +65,9 @@ class BDot:
             return torch.as_tensor(np.stack(rows), dtype=torch.float64, device=device)
 
         self.C_BS = stack([c.sensors[magnetometer].mounting.nominal_dcm().T for c in craft])
+        self.gyro = gyro
+        if gyro:
+            self.C_BG = stack([c.sensors[gyro].mounting.nominal_dcm().T for c in craft])
         axes = [c.actuators.magnetorquers.nominal_axes() for c in craft]
         self.allocate = stack([np.linalg.pinv(a.T) for a in axes])  # body dipole to coils
         coils = [c.actuators.magnetorquers for c in craft]
@@ -92,8 +98,12 @@ class BDot:
                 before, stamp = self.last
                 dt = mag.timestamp - stamp
                 rate = (field - before) / dt.clamp_min(1e-6)[:, None]
+                if self.gyro:
+                    rate = F.cross(field, F.matvec(self.C_BG, obs[self.gyro].value))
                 rested = obs.time - mag.timestamp < self.quiet * self.dt - 1e-6
                 usable = (mag.valid & rested & (dt > 0) & dt.isfinite())[:, None]
+                if self.gyro:
+                    usable = usable & obs[self.gyro].valid[:, None]
                 dipole = F.matvec(self.allocate, -self.gain * rate) * usable
                 self.held = dipole.nan_to_num().clamp(-self.limit, self.limit)
             self.last = field, mag.timestamp

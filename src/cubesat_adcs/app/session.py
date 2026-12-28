@@ -21,11 +21,12 @@ from pydantic import ValidationError
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.control import Autopilot, BDot, Pointing, Target
 from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.library import TITLES, estimators
+from cubesat_adcs.algorithms.library import TITLES, estimators, models_dir
 from cubesat_adcs.app import camera_settings, fault_panel
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.config.faults import Fault
 from cubesat_adcs.config.schema import Scenario
+from cubesat_adcs.rl.detumble import SHIPPED, LearnedDetumble
 from cubesat_adcs.sensors.bank import Reading
 from cubesat_adcs.simulation import Simulation
 from cubesat_adcs.truth import Truth
@@ -37,12 +38,18 @@ HISTORY = 3000  # samples kept for browsers that connect late
 POINTING = {"sun": "sun", "nadir": "nadir", "inertial": "inertial"}
 
 
+def policy_path() -> Path:
+    return models_dir() / SHIPPED.name
+
+
 def controllers_for(scenario: Scenario) -> list[str]:
     craft = scenario.spacecraft
     kinds = {s.type for s in craft.sensors.values()}
     out = ["none"]
     if craft.actuators.magnetorquers and "mag" in craft.sensors:
         out.append("bdot")
+        if "gyroscope" in kinds and policy_path().is_file():
+            out.append("ppo")
     if "gyroscope" in kinds and kinds & {"magnetometer", "star_tracker", "star_camera"}:
         if craft.actuators.wheels:
             out += list(POINTING)
@@ -220,6 +227,8 @@ class Session:
             self.estimator = self.known[estimator](self.design, mission)
         if name == "bdot":
             self.controller = BDot([self.scenario])
+        elif name == "ppo":
+            self.controller = LearnedDetumble([self.scenario], policy_path())
         elif name in POINTING:
             start = self.sim.truth.q_BN[-1]
             # A quarter turn from here, so that there is something to see.

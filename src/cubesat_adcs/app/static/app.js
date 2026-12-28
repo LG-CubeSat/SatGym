@@ -79,7 +79,7 @@ function show(m) {
   if (scenarios.some((s) => s.name === m.name) && $("scenario").value !== m.name) { $("scenario").value = m.name; choose(); }
   // A scenario may describe a whole spacecraft itself. Then there is no CubeSat to name.
   $("cubesat").value = m.cubesat ?? "";
-  const names = { none: "None", bdot: "B-dot", sun: "Point at the Sun", nadir: "Point at the Earth", inertial: "Turn 90° and hold" };
+  const names = { none: "None", bdot: "B-dot", ppo: "Learned detumble (PPO)", sun: "Point at the Sun", nadir: "Point at the Earth", inertial: "Turn 90° and hold" };
   $("controller").replaceChildren(...m.controllers.map((c) => new Option(names[c] ?? c, c)));
   $("estimator").replaceChildren(...Object.entries(m.estimators).map(([k, title]) => new Option(title, k)));
   attitude.load(m);

@@ -95,7 +95,7 @@ def simulate(
     seed: Annotated[int, typer.Option(help="First seed. Each spacecraft adds one.")] = 0,
     count: Annotated[int, typer.Option(help="Number of spacecraft.", min=1)] = 1,
     controller: Annotated[
-        str, typer.Option(help="none, bdot, or point at the sun or nadir.")
+        str, typer.Option(help="none, bdot, ppo, or point at the sun or nadir.")
     ] = "none",
     estimator: Annotated[str, typer.Option(help="Attitude filter for sun and nadir.")] = "mekf",
     duration: Annotated[
@@ -120,8 +120,8 @@ def simulate(
     from cubesat_adcs.simulation import ObservationLog, Simulation
     from cubesat_adcs.truth import save_truth
 
-    if controller not in ("none", "bdot", "sun", "nadir"):
-        raise typer.BadParameter("controller must be none, bdot, sun or nadir")
+    if controller not in ("none", "bdot", "ppo", "sun", "nadir"):
+        raise typer.BadParameter("controller must be none, bdot, ppo, sun or nadir")
     if vizard and count > 1:
         raise typer.BadParameter("--vizard needs --count 1")
     template = _template(scenario, cubesat)
@@ -133,6 +133,14 @@ def simulate(
 
     torch.set_num_threads(1)  # idle torch threads would compete with the physics processes
     law = BDot(scenarios, device=device) if controller == "bdot" else None
+    if controller == "ppo":
+        from cubesat_adcs.algorithms.library import models_dir
+        from cubesat_adcs.rl.detumble import SHIPPED, LearnedDetumble
+
+        try:
+            law = LearnedDetumble(scenarios, models_dir() / SHIPPED.name, device)
+        except (FileNotFoundError, ValueError) as e:
+            raise typer.BadParameter(str(e)) from None
     if controller in ("sun", "nadir"):
         from cubesat_adcs.algorithms.control import Autopilot, Pointing, Target
         from cubesat_adcs.algorithms.design import Design, Mission
@@ -293,6 +301,25 @@ def bench(
     typer.echo(f"tables: {out / 'report.md'}")
     if data["crashed"]:
         raise typer.Exit(1)
+
+
+@app.command()
+def detumble(
+    out: Annotated[Path, typer.Option(help="Folder for the results.")] = Path("runs/detumble"),
+    cubesat: Annotated[list[str] | None, typer.Option(help="CubeSat. Repeatable.")] = None,
+    count: Annotated[int, typer.Option(help="Flights per case.")] = 32,
+    seconds: Annotated[float, typer.Option(help="Longest flight.")] = 5000,
+    weights: Annotated[Path | None, typer.Option(help="A policy made by train detumble.")] = None,
+) -> None:
+    """Compare the learned detumble policy with B-dot on the same flights."""
+    from cubesat_adcs.rl import compare
+    from cubesat_adcs.rl.detumble import SHIPPED
+
+    craft = tuple(cubesat or ["demo"])
+    compare.run(
+        out, craft, seconds=seconds, count=count, weights=weights or SHIPPED, say=typer.echo
+    )
+    typer.echo(f"saved {out / 'detumble.json'}")
 
 
 @app.command()

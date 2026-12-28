@@ -48,7 +48,7 @@ You need at least one of form factor, size, mass and inertia. With less than tha
 | Mass | Size and inertia, or else 1.33 kg for each unit |
 | Inertia | A uniform box of this size and mass |
 | Centre of mass | 2% of each side off centre |
-| Coil strength | Stops a 5°/s tumble in 10 minutes in a weak field, or 1 A m² for each watt given |
+| Coil strength | Enough torque to stop 5°/s in 10 minutes, or 1 A m² for each watt given. A real detumble takes longer, about 35 minutes, because coils cannot slow the spin along the field |
 | Wheel momentum | Turns the craft at 4°/s, or 8 s at the torque given |
 | Sensors fitted | Gyro, accelerometer, magnetometer and coarse Sun sensors. With wheels, also a fine Sun sensor and star tracker |
 | Sensor errors | A typical part, scaled by the errors you gave: twice the noise means twice the offset |
