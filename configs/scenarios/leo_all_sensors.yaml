@@ -1,5 +1,5 @@
-# Generic 3U with every conventional sensor and actuator, in a randomized LEO orbit.
-include: [preset:cubesat_3u, preset:sensors_generic, preset:actuators_generic]
+# Turning slowly in a random low orbit.
+cubesat: demo
 name: leo_all_sensors
 epoch: {dist: time, low: 2025-06-01T00:00:00Z, high: 2028-12-31T00:00:00Z}
 duration_s: 600
@@ -14,5 +14,3 @@ orbit:
 attitude:
   q_BN: {dist: attitude}
   omega_rad_s: {dist: normal, std: 0.01, size: 3}
-spacecraft:
-  mass_kg: {dist: normal, mean: 4.0, std: 0.2, low: 3.4, high: 4.6}

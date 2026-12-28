@@ -8,7 +8,7 @@ Covers sections 6, 8, 9 and 10 of the specification.
 
 ```
 cubesat-adcs app                                                   # press Faults to break something live
-cubesat-adcs simulate configs/scenarios/lg_faults.yaml --controller bdot   # also writes faults.json
+cubesat-adcs simulate configs/scenarios/demo_faults.yaml --controller bdot   # also writes faults.json
 cubesat-adcs record configs/scenarios/star_camera.yaml --count 200 --duration 60 --out runs/stars
 cubesat-adcs export runs/stars --split test --count 1000 --out runs/stars_png
 cubesat-adcs scaling                                               # speed on this computer
@@ -73,7 +73,7 @@ simulation without writing anything.
 Each fault takes a severity from 0 to 1 and can target one sensor, a type, a named group or one
 actuator. It can start at a fixed or random time, ramp up, switch on and off, or wait for a
 condition such as sunlight, body rate, latitude or Sun angle. Faults can overlap.
-`configs/scenarios/lg_faults.yaml` shows most of this. **Full-severity sizes are my estimates of a
+`configs/scenarios/demo_faults.yaml` shows most of this. **Full-severity sizes are my estimates of a
 severe failure**, not measurements; they are listed in `config/faults.py`.
 
 ## Randomization

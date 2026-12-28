@@ -30,7 +30,7 @@ def test_registered_environments_pass_gymnasiums_checker(name):
 def test_make_vec():
     env = gymnasium.make_vec("CubeSat/Detumble-v0", num_envs=3, workers=0)
     obs, _ = env.reset(seed=1)
-    assert obs.shape == env.observation_space.shape == (3, 23) and obs in env.observation_space
+    assert obs.shape == env.observation_space.shape == (3, 55) and obs in env.observation_space
     assert env.metadata["autoreset_mode"] is gymnasium.vector.AutoresetMode.SAME_STEP
     env.close()
 

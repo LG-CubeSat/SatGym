@@ -40,17 +40,17 @@ function connect() {
 // The page comes from disk but the server keeps the code it started with, so they can differ.
 let served;
 async function checkVersion() {
-  const reply = await fetch("api/version");
+  const reply = await fetch("/api/version");
   const { running = "before versions", outdated = true } = reply.ok ? await reply.json() : {};
   if (served && served !== running) location.reload();
   served = running;
   $("outdated").hidden = !outdated;
 }
 
-// Nothing loaded yet: open the LG detumble so there is something to see.
+// Nothing loaded yet: open the demo so there is something to see.
 function start() {
   if (!scenarios.length) return;
-  $("scenario").value = scenarios.some((s) => s.name === "lg_detumble") ? "lg_detumble" : scenarios[0].name;
+  $("scenario").value = scenarios.some((s) => s.name === "demo_detumble") ? "demo_detumble" : scenarios[0].name;
   choose();
   load("bdot");
   send({ cmd: "play", on: true });
@@ -58,7 +58,7 @@ function start() {
 
 function load(controller) {
   $("error").hidden = true;
-  send({ cmd: "load", yaml: $("yaml").value, seed: Number($("seed").value), controller: controller ?? $("controller").value, estimator: $("estimator").value || "mekf", camera: tuned });
+  send({ cmd: "load", yaml: $("yaml").value, cubesat: $("cubesat").value, seed: Number($("seed").value), controller: controller ?? $("controller").value, estimator: $("estimator").value || "mekf", camera: tuned });
 }
 
 let tuned = {};  // camera settings changed since the scenario was chosen
@@ -77,6 +77,8 @@ function show(m) {
   latest = null;
   $("seed").value = m.seed;
   if (scenarios.some((s) => s.name === m.name) && $("scenario").value !== m.name) { $("scenario").value = m.name; choose(); }
+  // A scenario may describe a whole spacecraft itself. Then there is no CubeSat to name.
+  $("cubesat").value = m.cubesat ?? "";
   const names = { none: "None", bdot: "B-dot", sun: "Point at the Sun", nadir: "Point at the Earth", inertial: "Turn 90° and hold" };
   $("controller").replaceChildren(...m.controllers.map((c) => new Option(names[c] ?? c, c)));
   $("estimator").replaceChildren(...Object.entries(m.estimators).map(([k, title]) => new Option(title, k)));
@@ -108,7 +110,10 @@ function show(m) {
     row.append(...[name, "", "", ""].map((t) => Object.assign(document.createElement("td"), { textContent: t })));
     return row;
   }));
-  $("note").textContent = m.provisional.length ? `Placeholder values, not measurements: ${m.provisional.join(", ")}.` : "";
+  $("note").textContent = [
+    m.provisional.length ? `Estimated or typical values, not measurements: ${m.provisional.join(", ")}.` : "",
+    m.left_out.length ? `Left out of this scenario, because this CubeSat has no such part: ${m.left_out.join(", ")}.` : "",
+  ].join(" ");
 }
 
 function software(m) {
@@ -143,6 +148,123 @@ function settings(m) {
   $("camera-about").textContent = `Field of view ${w}° x ${h}°. ` + (n
     ? `${n} setting${n > 1 ? "s" : ""} changed for this run.`
     : "This is a stand-in camera with typical values, not a real product.");
+}
+
+// ------------------------------------------------------------ CubeSats
+
+let crafts = [], form = [], extra = {}, inputs = {}, asked = 0;
+
+async function listCubesats(select) {
+  const listed = await (await fetch("/api/cubesats")).json();
+  crafts = listed.cubesats;
+  form = listed.form;
+  $("cubesat").replaceChildren(new Option("As in the scenario", ""), ...crafts.map((c) =>
+    Object.assign(new Option(c.name, c.name), { title: c.given.about ?? "" })));
+  $("cubesat").value = select;
+}
+
+// The form holds only what a person entered. Estimates show as placeholders.
+function design(name) {
+  const craft = crafts.find((c) => c.name === name), given = craft?.given ?? {};
+  extra = Object.fromEntries(Object.entries(given).filter(([k]) => ["about", "advanced"].includes(k)));
+  $("cubesat-name").value = craft?.own ? name : craft ? `my_${name}` : "";
+  inputs = {};
+  $("cubesat-fields").replaceChildren(...form.map((group) => {
+    const box = Object.assign(document.createElement("fieldset"), { className: "part" });
+    box.append(Object.assign(document.createElement("legend"), { textContent: group.title }));
+    for (const f of group.fields) {
+      const row = document.createElement("label"), value = given[f.path];
+      let input;
+      if (f.kind === "fitted" || f.kind === "choice") {
+        input = document.createElement("select");
+        const options = f.kind === "fitted" ? [["yes", "Yes"], ["no", "No"]] : f.choices.map((c) => [c, String(c).replace("_", "/")]);
+        input.append(new Option("", ""), ...options.map(([v, t]) => new Option(t, v)));
+        input.value = value == null ? "" : f.kind === "fitted" ? (value ? "yes" : "no") : value;
+      } else {
+        input = document.createElement("input");
+        input.inputMode = f.kind === "number" ? "decimal" : "text";
+        input.value = value == null ? "" : [value].flat().join(", ");
+      }
+      const why = document.createElement("em");
+      row.append(Object.assign(document.createElement("span"), { textContent: f.label }), input,
+        Object.assign(document.createElement("small"), { textContent: f.unit }), why);
+      inputs[f.path] = { ...f, input, why, row };
+      box.append(row);
+    }
+    return box;
+  }));
+  estimate();
+}
+
+function entered() {
+  const given = { ...extra };
+  for (const [path, { kind, choices, input }] of Object.entries(inputs)) {
+    const text = input.value.trim();
+    if (!text) continue;
+    if (kind === "fitted") given[path] = text === "yes";
+    else if (kind === "choice") given[path] = choices.find((c) => String(c) === text);
+    else {
+      const numbers = text.split(/[,;\s]+/).filter(Boolean).map(Number);
+      // Text that is not a number goes as it is, so that the answer names this field.
+      if (numbers.some(Number.isNaN) || (kind === "number" && numbers.length > 1)) given[path] = text;
+      else given[path] = kind === "vector" ? numbers : numbers[0];
+    }
+  }
+  return given;
+}
+
+const ask = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+async function estimate() {
+  const mine = ++asked, reply = await ask("/api/cubesats/estimate", { given: entered() }), m = await reply.json();
+  if (mine !== asked) return; // something was typed since
+  const show = (v) => typeof v === "boolean" ? (v ? "Yes" : "No") : Array.isArray(v) ? v.join(", ") : String(v).replace("_", "/");
+  $("cubesat-error").hidden = !m.error && !m.warnings?.length;
+  $("cubesat-error").className = m.error ? "" : "warning";
+  $("cubesat-error").textContent = m.error ?? (m.warnings ?? []).join("\n");
+  let known = 0, guessed = 0;
+  for (const [path, { kind, input, why, row }] of Object.entries(inputs)) {
+    const value = m.values?.[path], isGuess = !input.value.trim();
+    const part = path.split(".").slice(0, path.startsWith("sensors") ? 2 : 1).join(".");
+    row.hidden = Boolean(m.values) && kind !== "fitted" && part in inputs && inputs[part].kind === "fitted" && !m.values[part];
+    const text = isGuess && value != null ? show(value) : "";
+    if (input.tagName === "SELECT") input.options[0].textContent = text || "–";
+    else input.placeholder = text;
+    input.classList.toggle("guess", isGuess);
+    why.textContent = isGuess && value != null ? m.why[path] ?? "" : "";
+    if (!row.hidden && value != null) isGuess ? guessed++ : known++;
+  }
+  $("cubesat-about").textContent = m.error ? "" : `${known} given, ${guessed} estimated.`;
+}
+
+async function saveCubesat(replace) {
+  const name = $("cubesat-name").value.trim(), known = crafts.find((c) => c.name === name);
+  // Saving over the CubeSat being edited is what the button says. Over another one, ask.
+  const reply = await ask("/api/cubesats", { name, given: entered(), replace: replace || (known?.own && name === $("cubesat").value) });
+  const m = await reply.json();
+  if (m.exists && confirm(`Replace the CubeSat “${name}”?`)) return saveCubesat(true);
+  if (m.error) {
+    $("cubesat-error").hidden = false;
+    $("cubesat-error").className = "";
+    $("cubesat-error").textContent = m.error;
+    return;
+  }
+  await listCubesats(m.name);
+  openDesign(false);
+  fly();
+}
+
+function openDesign(open) {
+  $("cubesat-form").hidden = !open;
+  $("design").setAttribute("aria-expanded", open);
+  if (open) design($("cubesat").value);
+}
+
+// Load the chosen CubeSat, and go on running if the simulation was.
+function fly() {
+  const resume = playing;
+  load();
+  if (resume) send({ cmd: "play", on: true });
 }
 
 // ------------------------------------------------------------ faults
@@ -300,7 +422,7 @@ function showBenchmark(rows) {
 
 let timer;
 async function progress() {
-  const { phases, validation: v, benchmark } = await (await fetch("api/progress")).json();
+  const { phases, validation: v, benchmark } = await (await fetch("/api/progress")).json();
   const words = { done: "✓ Done", active: "● In progress", next: "○ Not started" };
   $("phases").replaceChildren(...phases.map((p) => {
     const li = document.createElement("li"), h = document.createElement("h3"), state = document.createElement("div"), ul = document.createElement("ul");
@@ -325,7 +447,7 @@ async function progress() {
     return row;
   }));
   if (!v.running) $("plots").replaceChildren(...v.images.map((name) =>
-    Object.assign(document.createElement("img"), { src: `api/plots/${name}?${v.finished}`, alt: name.replace(/_|\.png/g, " ") })));
+    Object.assign(document.createElement("img"), { src: `/api/plots/${name}?${v.finished}`, alt: name.replace(/_|\.png/g, " ") })));
   showBenchmark(benchmark);
   clearTimeout(timer);
   if (v.running) timer = setTimeout(progress, 1500);
@@ -341,9 +463,14 @@ function tab(name) {
 
 $("tab-simulate").onclick = () => tab("simulate");
 $("tab-progress").onclick = () => tab("progress");
-$("validate").onclick = async () => { await fetch("api/validate", { method: "POST" }); progress(); };
+$("validate").onclick = async () => { await fetch("/api/validate", { method: "POST" }); progress(); };
 $("scenario").onchange = () => { choose(); load(); };
 $("load").onclick = () => load();
+$("cubesat").onchange = () => { tuned = {}; fly(); if (!$("cubesat-form").hidden) design($("cubesat").value); };
+$("design").onclick = () => openDesign($("cubesat-form").hidden);
+$("cubesat-blank").onclick = () => { design(null); $("cubesat-name").focus(); };
+$("cubesat-form").onsubmit = (event) => { event.preventDefault(); saveCubesat(false); };
+$("cubesat-form").oninput = (event) => { if (event.target !== $("cubesat-name")) estimate(); };
 $("play").onclick = () => send({ cmd: "play", on: !playing });
 $("step").onclick = () => send({ cmd: "step" });
 $("speed").onchange = () => send({ cmd: "speed", value: Number($("speed").value) });
@@ -387,10 +514,11 @@ $("edit").onclick = () => {
   $("edit").setAttribute("aria-expanded", !$("editor").hidden);
 };
 
-const listed = await (await fetch("api/scenarios")).json();
+const listed = await (await fetch("/api/scenarios")).json();
 scenarios = listed.scenarios;
 $("scenario").replaceChildren(...scenarios.map((s) => Object.assign(new Option(s.name, s.name), { title: s.about })));
 choose();
+await listCubesats("demo");
 connect();
 if (location.hash === "#progress") tab("progress");
 draw();

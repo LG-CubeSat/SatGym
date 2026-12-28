@@ -1,3 +1,0 @@
-# One random training episode of CubeSat/Detumble-v0. Change the seed to see others.
-include: preset:train_lg
-name: lg_training

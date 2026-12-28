@@ -39,7 +39,7 @@ def test_pages_and_listings(client):
     for path in ("app.js", "views.js", "charts.js", "style.css", "vendor/three.module.js"):
         assert client.get(f"/{path}").status_code == 200
     names = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"]}
-    assert {"lg_detumble", "leo_all_sensors"} <= names
+    assert {"demo_detumble", "leo_all_sensors"} <= names
     progress = client.get("/api/progress").json()
     assert {p["status"] for p in progress["phases"]} <= {"done", "active", "next"}
     assert all(c["passed"] for c in progress["validation"]["checks"])
@@ -69,15 +69,15 @@ def test_run_a_scenario_live(client):
 
 def test_mistakes_are_reported_and_keep_the_old_run(client):
     with client.websocket_connect("/api/live") as ws:
-        ws.send_json({"cmd": "load", "yaml": text("lg_detumble"), "controller": "bdot"})
+        ws.send_json({"cmd": "load", "yaml": text("demo_detumble"), "controller": "bdot"})
         assert until(ws, "meta")["controller"] == "bdot"
-        for bad in ("orbit: [", "just text", text("lg_detumble").replace("500", "50")):
+        for bad in ("orbit: [", "just text", text("demo_detumble").replace("500", "50")):
             ws.send_json({"cmd": "load", "yaml": bad})
             error = until(ws, "error")["text"]
             assert error
         assert error.startswith("orbit.") and "supported range" in error
         ws.send_json({"cmd": "step"})
-        assert until(ws, "sample")["t"] == pytest.approx(0.05)
+        assert until(ws, "sample")["t"] == pytest.approx(0.02)
 
 
 def test_other_websites_cannot_connect(client):
@@ -103,7 +103,7 @@ def test_star_camera_images_reach_the_browser(client):
         image = Image.open(io.BytesIO(base64.b64decode(second["png"])))
         assert image.size == (512, 512) and image.mode == "L"
         assert all(-0.5 <= x <= 511.5 and -0.5 <= y <= 511.5 for x, y, _ in second["stars"])
-        ws.send_json({"cmd": "load", "yaml": text("lg_detumble")})
+        ws.send_json({"cmd": "load", "yaml": text("demo_detumble")})
         assert until(ws, "meta")["camera"] is None
 
 
@@ -145,7 +145,7 @@ def test_the_mock_camera_file_lists_every_setting():
 
 def test_inject_and_clear_faults_live(client):
     with client.websocket_connect("/api/live") as ws:
-        ws.send_json({"cmd": "load", "yaml": text("lg_detumble")})
+        ws.send_json({"cmd": "load", "yaml": text("demo_detumble")})
         offered = {
             p["target"]: {f["type"] for f in p["faults"]} for p in until(ws, "meta")["faults"]
         }

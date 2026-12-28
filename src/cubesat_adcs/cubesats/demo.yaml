@@ -1,0 +1,19 @@
+# A made-up 3U that carries one of everything, so that every sensor, filter and controller can be
+# tried on it. It stands in for LG until LG's hardware has been measured.
+about: Made-up 3U with every sensor, coils and four wheels
+form: 3U
+mass_kg: 4.0
+center_of_mass_mm: [2, -2, 5]
+residual_dipole_a_m2: 0.005
+control_hz: 50
+coils: {max_dipole_a_m2: 0.2, drive: proportional, power_w: 0.2}
+wheels: {count: 4, momentum_mnms: 1.25, torque_mnm: 1.0, max_rpm: 6000}
+sensors:
+  gyro: true
+  accel: true
+  mag: true
+  css: true
+  fss: true
+  horizon: true
+  star_tracker: true
+  gnss: true

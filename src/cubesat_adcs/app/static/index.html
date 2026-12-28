@@ -20,6 +20,8 @@
 
 <main id="page-simulate">
   <section class="controls" aria-label="Controls">
+    <label>CubeSat <select id="cubesat"></select></label>
+    <button id="design" aria-expanded="false">Edit CubeSat</button>
     <label>Scenario <select id="scenario"></select></label>
     <label>Seed <input id="seed" type="number" min="0" step="1" value="0"></label>
     <button id="load">Load</button>
@@ -42,6 +44,18 @@
     <textarea id="yaml" spellcheck="false" aria-label="Scenario YAML"></textarea>
     <p>Changes apply when you press Load. They are not saved to the file.</p>
   </section>
+
+  <form id="cubesat-form" hidden novalidate>
+    <div class="row">
+      <label>Name <input id="cubesat-name" maxlength="40" pattern="[a-z0-9][a-z0-9_\-]*" placeholder="my_cubesat" required></label>
+      <button class="primary">Save and fly</button>
+      <button type="button" id="cubesat-blank">Start from blank</button>
+      <span id="cubesat-about" role="status"></span>
+    </div>
+    <p id="cubesat-hint">Enter what you know. Whatever you leave empty is estimated from the rest and shown in grey with the reason. The body needs at least one of form factor, size, mass or inertia.</p>
+    <p id="cubesat-error" role="alert" hidden></p>
+    <div id="cubesat-fields"></div>
+  </form>
 
   <form id="camera-form" hidden>
     <div id="camera-fields"></div>

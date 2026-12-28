@@ -7,7 +7,7 @@ covers later phases.
 ## Use
 
 ```
-cubesat-adcs simulate configs/scenarios/lg_detumble.yaml --controller bdot
+cubesat-adcs simulate configs/scenarios/demo_detumble.yaml --controller bdot
 cubesat-adcs simulate configs/scenarios/leo_all_sensors.yaml --count 8 --seed 100
 cubesat-adcs validate --out docs/validation     # 72 s
 pytest -n 6 -m "not slow"                       # 20 s; "-m slow" adds 85 s
@@ -24,7 +24,7 @@ from cubesat_adcs.algorithms.control import BDot
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.simulation import Simulation
 
-template = ScenarioTemplate.load("configs/scenarios/lg_detumble.yaml")
+template = ScenarioTemplate.load("configs/scenarios/demo_detumble.yaml")
 scenarios = [template.sample(seed) for seed in range(16)]
 if __name__ == "__main__":  # worker processes import this file
     with Simulation(scenarios) as sim:

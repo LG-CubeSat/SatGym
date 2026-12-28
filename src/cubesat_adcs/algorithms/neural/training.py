@@ -334,11 +334,14 @@ def check_tracker(net: StarNet, held, count: int = 1024, batch: int = 256) -> di
 SHARD = 256  # flights recorded at a time
 
 
+FLIGHTS = {"include": "preset:train_fusion"}
+
+
 def record_flights(count: int, folder: Path, workers: int, say=print) -> tuple[Evidence, Tensor]:
     """Fly the ``train_fusion`` preset, half of the time with B-dot running, or load from disk."""
     from cubesat_adcs.algorithms.control import BDot
 
-    template = ScenarioTemplate({"include": "preset:train_fusion"})
+    template = ScenarioTemplate(FLIGHTS)
     folder.mkdir(parents=True, exist_ok=True)
     parts = []
     for k in range(max(1, count // SHARD)):
@@ -361,7 +364,7 @@ def make_filter(cell, minutes, flights, data, out, logs, workers=8, say=print) -
     net = train_fusion(
         (e.map(lambda t: t[~held]), q[~held]),
         (e.map(lambda t: t[held]), q[held]),
-        0.05,
+        1 / ScenarioTemplate(FLIGHTS).sample(0).timing.control_hz,
         cell,
         minutes=minutes,
         logs=Path(logs) / f"fusion_{cell}",

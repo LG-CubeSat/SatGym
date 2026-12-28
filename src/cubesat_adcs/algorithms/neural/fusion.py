@@ -198,6 +198,11 @@ class NeuralFusion:
     """:class:`FusionNet` as an estimator, like the Kalman filter."""
 
     def __init__(self, design: Design, mission: Mission, net: FusionNet, device="cpu"):
+        if abs(net.dt * design.control_hz - 1) > 0.01:
+            raise ValueError(
+                f"this filter was trained for {1 / net.dt:g} steps a second, "
+                f"and the spacecraft runs at {design.control_hz:g}"
+            )
         self.front, self.net, self.device = (
             FrontEnd(design, mission, device),
             net.to(device),

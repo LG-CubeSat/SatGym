@@ -72,7 +72,7 @@ class CubeSatVectorEnv(VectorEnv):
 
     def __init__(
         self,
-        scenario="preset:train_lg",
+        scenario="preset:train_demo",
         num_envs: int = 1,
         task: str | Task = "detumble",
         sensors: Sequence[str] | None = None,  # which readings the agent gets; all by default
@@ -82,10 +82,13 @@ class CubeSatVectorEnv(VectorEnv):
         workers: int | None = None,
         autoreset: bool = True,
         render_mode: None = None,
+        cubesat: str | dict | None = None,  # fly this one instead of the scenario's
     ):
         if observation not in ("flat", "dict") or output not in ("numpy", "torch"):
             raise ValueError("observation is flat or dict, and output is numpy or torch")
         self.template, self.num_envs = load(scenario), num_envs
+        if cubesat:
+            self.template = self.template.with_cubesat(cubesat)
         self.task = TASKS[task]() if isinstance(task, str) else task
         self.flat, self.numpy, self.device = observation == "flat", output == "numpy", device
         self.workers, self.sim = workers, None

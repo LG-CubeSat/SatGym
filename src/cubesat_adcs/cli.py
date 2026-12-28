@@ -8,6 +8,26 @@ from typing import Annotated
 import typer
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+crafts = typer.Typer(no_args_is_help=True, help="List, inspect and create CubeSats.")
+app.add_typer(crafts, name="cubesat")
+
+CubeSatOption = Annotated[
+    str | None, typer.Option("--cubesat", help="Fly this CubeSat instead of the scenario's.")
+]
+
+
+def _template(scenario: Path, cubesat: str | None):
+    from cubesat_adcs.config import ScenarioTemplate
+
+    template = ScenarioTemplate.load(scenario)
+    if cubesat:
+        try:
+            template = template.with_cubesat(cubesat)
+        except (FileNotFoundError, ValueError) as e:
+            raise typer.BadParameter(str(e)) from None
+        for part in template.left_out:
+            typer.echo(f"left out: {part}")
+    return template
 
 
 @app.callback()
@@ -81,6 +101,7 @@ def simulate(
     duration: Annotated[
         float | None, typer.Option(help="Seconds. Default: the scenario's.")
     ] = None,
+    cubesat: CubeSatOption = None,
     log_hz: Annotated[float, typer.Option(help="Rate of the saved truth.")] = 10.0,
     workers: Annotated[int | None, typer.Option(help="Physics processes. 0: none.")] = None,
     device: Annotated[str, typer.Option(help="Where sensors run: cpu or cuda.")] = "cpu",
@@ -96,7 +117,6 @@ def simulate(
     import torch
 
     from cubesat_adcs.algorithms.control import BDot
-    from cubesat_adcs.config import ScenarioTemplate
     from cubesat_adcs.simulation import ObservationLog, Simulation
     from cubesat_adcs.truth import save_truth
 
@@ -104,7 +124,7 @@ def simulate(
         raise typer.BadParameter("controller must be none, bdot, sun or nadir")
     if vizard and count > 1:
         raise typer.BadParameter("--vizard needs --count 1")
-    template = ScenarioTemplate.load(scenario)
+    template = _template(scenario, cubesat)
     if duration is not None:
         template = template.override({"duration_s": duration})
     scenarios = [template.sample(seed + i) for i in range(count)]
@@ -158,19 +178,19 @@ def record(
     seed: Annotated[int, typer.Option(help="First seed. Each trajectory adds one.")] = 0,
     duration: Annotated[float | None, typer.Option(help="Seconds per trajectory.")] = None,
     controller: Annotated[str, typer.Option(help="none or bdot.")] = "none",
+    cubesat: CubeSatOption = None,
     workers: Annotated[int | None, typer.Option(help="Physics processes. 0: none.")] = None,
 ) -> None:
     """Record trajectories and sensor data for training, split by trajectory."""
     import torch
 
     from cubesat_adcs.algorithms.control import BDot
-    from cubesat_adcs.config import ScenarioTemplate
     from cubesat_adcs.data import record as run
 
     if controller not in ("none", "bdot"):
         raise typer.BadParameter("controller must be none or bdot")
     torch.set_num_threads(1)
-    template, law = ScenarioTemplate.load(scenario), BDot if controller == "bdot" else None
+    template, law = _template(scenario, cubesat), BDot if controller == "bdot" else None
     try:
         store = run(
             template,
@@ -271,6 +291,66 @@ def onnx(
     from cubesat_adcs.algorithms.neural.export import export
 
     typer.echo(f"saved {export(weights, out or weights.with_suffix('.onnx'))}")
+
+
+def _show(craft) -> None:
+    typer.echo(f"{craft.name}: {craft.about}" if craft.about else craft.name)
+    for path, value in craft.values.items():
+        if isinstance(value, bool):
+            value = "yes" if value else "no"
+        elif isinstance(value, list):
+            value = ", ".join(f"{x:g}" for x in value)
+        why = f"  estimated: {craft.why[path]}" if path in craft.why else ""
+        typer.echo(f"  {path:36s} {value!s:20s}{why}")
+    for text in craft.warnings:
+        typer.echo(f"warning: {text}")
+
+
+@crafts.command("list")
+def cubesat_list() -> None:
+    """Every CubeSat that can be flown."""
+    from cubesat_adcs.config import cubesats
+
+    for name in cubesats.cubesats():
+        typer.echo(f"{name:20s} {cubesats.read(name).get('about', '')}")
+
+
+@crafts.command("show")
+def cubesat_show(name: str) -> None:
+    """All values of a CubeSat, and the reason for each one that is estimated."""
+    from cubesat_adcs.config import cubesats
+
+    try:
+        _show(cubesats.load(name))
+    except (FileNotFoundError, ValueError) as e:
+        raise typer.BadParameter(cubesats.explain(e)) from None
+
+
+@crafts.command("new")
+def cubesat_new(
+    name: str,
+    set_: Annotated[
+        list[str] | None, typer.Option("--set", help="Such as form=6U or coils.power_w=0.5.")
+    ] = None,
+    replace: Annotated[bool, typer.Option(help="Overwrite one of the same name.")] = False,
+) -> None:
+    """Create a CubeSat from what is known. The rest is estimated."""
+    import yaml
+
+    from cubesat_adcs.config import cubesats
+
+    try:
+        given = {}
+        for item in set_ or []:
+            path, equals, value = item.partition("=")
+            if not equals:
+                raise ValueError(f"write {item!r} as name=value")
+            given[path] = yaml.safe_load(value)
+        path = cubesats.save(name, cubesats.unflatten(given), replace)
+        _show(cubesats.load(name))
+    except (FileExistsError, ValueError) as e:
+        raise typer.BadParameter(cubesats.explain(e)) from None
+    typer.echo(f"saved {path}")
 
 
 @app.command("app")

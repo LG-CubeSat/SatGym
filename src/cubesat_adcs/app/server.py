@@ -21,13 +21,14 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from cubesat_adcs.algorithms.library import TITLES
 from cubesat_adcs.app.session import Session
+from cubesat_adcs.config import cubesats
 from cubesat_adcs.config.loader import presets
 
 HERE = Path(str(files("cubesat_adcs") / "app"))
@@ -143,7 +144,11 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
     started = code_version()
 
     async def index(request: Request):
-        return FileResponse(HERE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
+        # Files are asked for under an address that changes with their content, because browsers
+        # may otherwise use an old copy for hours.
+        text = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+        text = text.replace("<head>", f'<head>\n<base href="/at/{code_version()}/">')
+        return HTMLResponse(text, headers={"Cache-Control": "no-store"})
 
     def version(request: Request):
         return JSONResponse({"running": started, "outdated": code_version() != started})
@@ -156,6 +161,41 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
             about = first.removeprefix("#").strip() if first.startswith("#") else ""
             items.append({"name": path.stem, "about": about, "yaml": text})
         return JSONResponse({"scenarios": items, "presets": presets()})
+
+    async def list_cubesats(request: Request):
+        items = []
+        for name, path in cubesats.cubesats().items():
+            try:
+                given = cubesats.flatten(cubesats.read(name))
+            except (TypeError, yaml.YAMLError):
+                continue  # a file someone is still writing must not hide the others
+            own = path.parent != cubesats.shipped_dir()
+            items.append({"name": name, "own": own, "given": given})
+        return JSONResponse({"cubesats": items, "form": cubesats.form()})
+
+    async def estimate_cubesat(request: Request):
+        """Fill in what is missing, without saving anything."""
+        if not same_site(request.headers):
+            return JSONResponse({"error": "cross-site request"}, 403)
+        try:
+            craft = cubesats.complete(cubesats.unflatten((await request.json())["given"]))
+            cubesats.check(craft)
+        except (ValueError, TypeError) as e:
+            return JSONResponse({"error": cubesats.explain(e)}, 422)
+        return JSONResponse({"values": craft.values, "why": craft.why, "warnings": craft.warnings})
+
+    async def save_cubesat(request: Request):
+        if not same_site(request.headers):
+            return JSONResponse({"error": "cross-site request"}, 403)
+        body = await request.json()
+        try:
+            parameters = cubesats.unflatten(body["given"])
+            path = cubesats.save(str(body["name"]), parameters, bool(body.get("replace")))
+        except FileExistsError as e:
+            return JSONResponse({"error": str(e), "exists": True}, 409)
+        except (ValueError, TypeError) as e:
+            return JSONResponse({"error": cubesats.explain(e)}, 422)
+        return JSONResponse({"name": path.stem, "file": str(path)})
 
     async def progress(request: Request):
         phases = yaml.safe_load((HERE / "progress.yaml").read_text(encoding="utf-8"))
@@ -209,10 +249,14 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
             Route("/", index),
             Route("/api/scenarios", list_scenarios),
             Route("/api/version", version),
+            Route("/api/cubesats", list_cubesats),
+            Route("/api/cubesats", save_cubesat, methods=["POST"]),
+            Route("/api/cubesats/estimate", estimate_cubesat, methods=["POST"]),
             Route("/api/progress", progress),
             Route("/api/validate", validate, methods=["POST"]),
             Route("/api/plots/{name}", plot),
             WebSocketRoute("/api/live", live),
+            Mount("/at/{version}", Pages(directory=HERE / "static")),
             Mount("/", Pages(directory=HERE / "static")),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=[*LOCAL, "testserver"])],
@@ -223,6 +267,7 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
 
 def serve(port: int = 8050, browser: bool = True) -> None:
     url = f"http://127.0.0.1:{port}"
+    page = f"{url}/?{code_version()}"  # a new address, so the browser shows no old copy
     try:
         with urllib.request.urlopen(f"{url}/api/version", timeout=5) as reply:
             outdated = json.load(reply)["outdated"]
@@ -238,12 +283,12 @@ def serve(port: int = 8050, browser: bool = True) -> None:
     if outdated is False:
         print(f"Already running at {url}")
         if browser:
-            webbrowser.open(url)
+            webbrowser.open(page)
         return
     app = create_app()
     print(f"CubeSat simulator: {url}  (Ctrl+C to stop)", flush=True)
     if browser:
-        threading.Timer(1.0, webbrowser.open, [url]).start()
+        threading.Timer(1.0, webbrowser.open, [page]).start()
     try:
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
     finally:

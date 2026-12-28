@@ -1,6 +1,6 @@
-# LG CubeSat slowing the tumble its firmware simulator starts from (about 6 deg/s).
-include: preset:lg_3u
-name: lg_detumble
+# Slow the tumble left by the launch, about 6 deg/s.
+cubesat: demo
+name: demo_detumble
 epoch: 2026-03-20T12:00:00Z
 duration_s: 3000
 orbit:

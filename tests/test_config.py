@@ -36,11 +36,10 @@ def test_box_inertia_of_a_3u():
 
 
 def test_lg_profile_matches_the_firmware():
-    s = load_scenario(Path(__file__).parents[1] / "configs/scenarios/lg_detumble.yaml")
+    s = ScenarioTemplate({**BASE, "include": "preset:lg_3u"}).sample()
     mtb = s.spacecraft.actuators.magnetorquers
     assert (mtb.max_dipole, mtb.drive, s.timing.control_hz) == (0.2, "on_off", 20)
     assert s.spacecraft.actuators.counts() == (3, 0, 0)
-    assert s.attitude.omega_rad_s == [0.08, -0.06, 0.045]
     assert "mass_kg" in s.spacecraft.provisional
 
 

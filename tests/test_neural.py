@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from cubesat_adcs.algorithms.base import Estimator
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.gyro import GyroGuard
 from cubesat_adcs.algorithms.library import CELLS, estimators
+from cubesat_adcs.algorithms.neural import training
 from cubesat_adcs.algorithms.neural.cells import make_cell
 from cubesat_adcs.algorithms.neural.fusion import Evidence, FusionNet, NeuralFusion
 from cubesat_adcs.algorithms.neural.tracker import NeuralTracker, StarNet, nearest_rotation
@@ -96,7 +98,7 @@ def test_the_learned_filter_corrects_towards_the_sensors():
 
 def test_learned_filter_in_the_loop_saves_and_restarts(tmp_path):
     torch.manual_seed(1)
-    net = FusionNet(4, 0.05, "spiking", width=32)
+    net = FusionNet(4, 0.02, "spiking", width=32)
     save_model(tmp_path / "net.pt", net)
     scenarios = [CLEAN.sample(i) for i in (3, 4)]
     design = Design.from_template(CLEAN)
@@ -298,7 +300,7 @@ def test_benchmark_flies_and_reports():
 def test_any_trained_filter_is_found(tmp_path, monkeypatch):
     monkeypatch.setenv("CUBESAT_ADCS_MODELS", str(tmp_path))
     for name in ("mine", "gru"):
-        save_model(tmp_path / f"fusion_{name}.pt", FusionNet(4, 0.05, "gru", width=16))
+        save_model(tmp_path / f"fusion_{name}.pt", FusionNet(4, 0.02, "gru", width=16))
     names = list(estimators(Design.from_template(CLEAN)))
     assert names[-2:] == ["fusion_gru", "fusion_mine"]
 
@@ -312,7 +314,7 @@ def test_bdot_waits_for_a_quiet_sample_when_control_is_faster():
 
     slow = CLEAN.override({"attitude": {"omega_rad_s": [0.0, 0.035, 0.0]}})
     crew = [slow.sample(i) for i in (1, 2)]
-    law, sizes = BDot(crew), []
+    law, sizes = BDot(crew, gain=3e4), []
     assert law.quiet == 3
     with Simulation(crew, workers=0) as sim:
         for _ in range(500):
@@ -321,6 +323,8 @@ def test_bdot_waits_for_a_quiet_sample_when_control_is_faster():
             sim.step(command)
     # 3e4 * 2 deg/s * 45 uT is at most 0.05. Its own field would ask for all of the 0.2.
     assert torch.stack(sizes).max() < 0.06
+    # Left to itself, it picks a gain that suits the coils.
+    assert torch.allclose(BDot(crew).gain, torch.tensor(2e5).double())
 
 
 def test_strong_coils_hide_the_magnetometer():
@@ -387,7 +391,7 @@ def test_every_estimator_can_fly_the_autopilot(target, tmp_path, monkeypatch):
     from cubesat_adcs.algorithms.control import Autopilot, Pointing, Target
 
     monkeypatch.setenv("CUBESAT_ADCS_MODELS", str(tmp_path))
-    save_model(tmp_path / "fusion_gru.pt", FusionNet(4, 0.05, "gru", width=16))
+    save_model(tmp_path / "fusion_gru.pt", FusionNet(4, 0.02, "gru", width=16))
     design, crew = Design.from_template(CLEAN), [CLEAN.sample(i) for i in (1, 2)]
     goal = F.normalize(torch.ones(2, 4).double())
     for name, make in estimators(design).items():
@@ -433,3 +437,13 @@ def test_benchmark_survives_and_names_a_crashed_case(tmp_path, monkeypatch):
     data = bench.run(tmp_path, ["tracking"], cost=False, say=lambda s: None)
     assert len(data["results"]) == 3 and len(data["crashed"]) == 1
     assert "tracking severe: RuntimeError: boom" in (tmp_path / "report.md").read_text("utf-8")
+
+
+def test_shipped_filters_know_their_time_step():
+    """They once believed in steps 2.5 times too long, and turned that much too far on the gyro."""
+    from cubesat_adcs.algorithms.neural.training import FLIGHTS, load_fusion
+
+    dt = 1 / ScenarioTemplate(FLIGHTS).sample(0).timing.control_hz
+    paths = sorted((Path(training.__file__).parents[2] / "models").glob("fusion_*.pt"))
+    assert len(paths) == 4
+    assert [load_fusion(p).dt for p in paths] == [pytest.approx(dt)] * 4

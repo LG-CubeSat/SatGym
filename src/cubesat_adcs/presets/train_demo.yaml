@@ -1,0 +1,17 @@
+# The demo CubeSat tumbling, with every uncertain value randomized, for training.
+# Give another CubeSat to train on that instead, for example with CubeSatVectorEnv(cubesat="...").
+include: preset:randomized
+cubesat: demo
+name: train_demo
+attitude:
+  omega_rad_s: {dist: direction, magnitude: {dist: uniform, low: 0.02, high: 0.2}}
+faults:
+  # Each may or may not happen, once per episode, at a random time.
+  - probability: 0.2
+    dist: choice
+    values:
+      - {type: noise, targets: [sensors], severity: {dist: uniform, low: 0.05, high: 0.5}, start_s: {dist: uniform, low: 0, high: 300}, duration_s: {dist: loguniform, low: 5, high: 200}}
+      - {type: bias, targets: [mag], severity: {dist: uniform, low: 0.05, high: 0.5}, start_s: {dist: uniform, low: 0, high: 300}, ramp_s: 60}
+      - {type: dropout, targets: [mag, gyro], severity: {dist: uniform, low: 0.2, high: 1.0}, start_s: {dist: uniform, low: 0, high: 300}, duration_s: {dist: loguniform, low: 5, high: 200}}
+      - {type: frozen, targets: [mag], start_s: {dist: uniform, low: 0, high: 300}, duration_s: {dist: loguniform, low: 5, high: 100}}
+  - {probability: 0.1, type: sensitivity, targets: [magnetorquers.0], severity: {dist: uniform, low: 0.2, high: 0.8}, start_s: {dist: uniform, low: 0, high: 300}}

@@ -1,4 +1,4 @@
-# Slowly turning 3U with a raw star camera next to its conventional sensors.
+# Turning slowly, with a raw star camera next to the other sensors.
 include: [leo_all_sensors.yaml, preset:camera_mock]
 name: star_camera
 attitude:

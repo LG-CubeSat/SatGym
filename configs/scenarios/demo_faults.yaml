@@ -1,6 +1,6 @@
-# LG CubeSat detumbling while things go wrong. Shows most ways to schedule a fault.
-include: lg_detumble.yaml
-name: lg_faults
+# Slow a tumble while things go wrong. Shows most ways to schedule a fault.
+include: demo_detumble.yaml
+name: demo_faults
 duration_s: 1500
 orbit: {raan_deg: 0, true_anomaly_deg: 60}  # from sunlight into the Earth's shadow
 spacecraft:
@@ -16,9 +16,9 @@ faults:
     start_s: 200
     duration_s: 300
     intermittent: {on_s: 8, off_s: 20}
-  # The sun sensor is noisier whenever the spacecraft is in full sunlight.
+  # The fine Sun sensor is noisier whenever the spacecraft is in full sunlight.
   - type: noise
-    targets: [sun]
+    targets: [fss]
     severity: 0.5
     when: [{quantity: illumination, above: 0.99}]
   # The whole IMU freezes for 30 s, the first time the tumble falls below 3 deg/s.

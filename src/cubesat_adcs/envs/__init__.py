@@ -12,7 +12,7 @@ from cubesat_adcs.envs.tasks import Detumble, Pointing, Task
 __all__ = ["CubeSatEnv", "CubeSatVectorEnv", "Detumble", "Pointing", "Task"]
 
 IDS = {
-    "CubeSat/Detumble-v0": {"scenario": "preset:train_lg", "task": "detumble"},
+    "CubeSat/Detumble-v0": {"scenario": "preset:train_demo", "task": "detumble"},
     "CubeSat/SunPointing-v0": {"scenario": "preset:train_3u", "task": "sun"},
     "CubeSat/NadirPointing-v0": {"scenario": "preset:train_3u", "task": "nadir"},
     "CubeSat/InertialPointing-v0": {"scenario": "preset:train_3u", "task": "inertial"},

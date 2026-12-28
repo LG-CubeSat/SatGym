@@ -33,24 +33,24 @@ def test_a_crash_or_nan_is_a_failure(monkeypatch):
 
 
 def test_simulate_command(tmp_path):
-    lg = str(SCENARIOS / "lg_detumble.yaml")
-    args = ["simulate", lg, "--count", "2", "--duration", "20", "--controller", "bdot"]
+    path = str(SCENARIOS / "demo_detumble.yaml")
+    args = ["simulate", path, "--count", "2", "--duration", "20", "--controller", "bdot"]
     r = CliRunner().invoke(app, [*args, "--out", str(tmp_path)])
     assert r.exit_code == 0, r.output
     truth, scenarios = load_truth(tmp_path / "truth.npz")
     assert truth.shape == (201, 2) and [s.seed for s in scenarios] == [0, 1]
     assert truth.dipole.abs().max() == pytest.approx(0.2)
     with np.load(tmp_path / "observations.npz") as obs:
-        assert obs["gyro.value"].shape == (400, 2, 3)
+        assert obs["gyro.value"].shape == (1000, 2, 3)
         # Nothing saved for algorithms may hold truth or configured errors.
         kinds = {k.split(".")[-1] for k in obs.files}
         assert kinds == {"time", "value", "timestamp", "valid"}
 
 
 def test_simulate_can_record_for_vizard(tmp_path):
-    lg = str(SCENARIOS / "lg_detumble.yaml")
+    path = str(SCENARIOS / "demo_detumble.yaml")
     r = CliRunner().invoke(
-        app, ["simulate", lg, "--duration", "2", "--vizard", "--out", str(tmp_path)]
+        app, ["simulate", path, "--duration", "2", "--vizard", "--out", str(tmp_path)]
     )
     assert r.exit_code == 0, r.output
     files = [p for p in tmp_path.rglob("*") if p.is_file() and p.suffix != ".npz"]
@@ -59,8 +59,8 @@ def test_simulate_can_record_for_vizard(tmp_path):
 
 def test_simulate_saves_the_faults_that_happened(tmp_path):
     """The demo scenario, to the point where its sunlight and drift faults have begun."""
-    demo = str(SCENARIOS / "lg_faults.yaml")
+    demo = str(SCENARIOS / "demo_faults.yaml")
     r = CliRunner().invoke(app, ["simulate", demo, "--duration", "70", "--out", str(tmp_path)])
     assert r.exit_code == 0 and "2 fault events" in r.output, r.output
     events = json.loads((tmp_path / "faults.json").read_text())
-    assert {(e["target"], e["type"]) for e in events} == {("sun", "noise"), ("gyro", "bias")}
+    assert {(e["target"], e["type"]) for e in events} == {("fss", "noise"), ("gyro", "bias")}

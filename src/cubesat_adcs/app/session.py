@@ -176,6 +176,8 @@ class Session:
         if not isinstance(tree, dict):
             raise TypeError("the scenario must be a YAML mapping")
         template = ScenarioTemplate(tree, Path(c["folder"]))
+        if c.get("cubesat"):
+            template = template.with_cubesat(str(c["cubesat"]))
         scenario = template.sample(int(c.get("seed", 0)))
         kinds = {name: x.type for name, x in scenario.spacecraft.sensors.items()}
         cameras = [name for name, kind in kinds.items() if kind == "star_camera"]
@@ -188,7 +190,7 @@ class Session:
         if self.sim:
             self.sim.close()
         self.sim, self.scenario, self.end = sim, scenario, scenario.duration_s
-        self.design, self.known = design, estimators(design)
+        self.design, self.known, self.template = design, estimators(design), template
         self.rows = torch.zeros(1000, sim.pool.layout.width, dtype=torch.float64)
         self._remember()
         wanted, guess = str(c.get("controller", "none")), str(c.get("estimator", "none"))
@@ -282,6 +284,8 @@ class Session:
             "mass_kg": craft.mass_kg,
             "craft": craft.name,
             "provisional": craft.provisional,
+            "cubesat": self.template.craft.name if self.template.craft else "",
+            "left_out": self.template.left_out,
             "sensors": sensors,
             "torquers": self.sim.pool.layout.n_torquers,
             "wheels": self.sim.pool.layout.n_wheels,

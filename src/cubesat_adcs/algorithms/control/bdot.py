@@ -29,7 +29,7 @@ class BDot:
     def __init__(
         self,
         scenarios: Sequence[Scenario],
-        gain: float = 3.0e4,  # A m^2 s / T, as in the LG flight software
+        gain: float | None = None,  # A m^2 s / T
         magnetometer: str = "mag",
         cycle: int = 5,
         device="cpu",
@@ -43,7 +43,7 @@ class BDot:
         sensors = {c.sensors[magnetometer].rate_hz for c in craft}
         self.dt = 1 / min(rates)
         self.quiet = quiet_steps(max(rates), min(sensors))
-        self.gain, self.name, self.cycle = gain, magnetometer, cycle * self.quiet
+        self.name, self.cycle = magnetometer, cycle * self.quiet
         self.width = sum(craft[0].actuators.counts())
 
         # Flight software knows the nominal mounting, not the true one.
@@ -53,7 +53,12 @@ class BDot:
         self.C_BS = stack([c.sensors[magnetometer].mounting.nominal_dcm().T for c in craft])
         axes = [c.actuators.magnetorquers.nominal_axes() for c in craft]
         self.allocate = stack([np.linalg.pinv(a.T) for a in axes])  # body dipole to coils
-        self.limit = stack([c.actuators.magnetorquers.max_dipole for c in craft])[:, None]
+        coils = [c.actuators.magnetorquers for c in craft]
+        self.limit = stack([c.max_dipole for c in coils])[:, None]
+        # Coils that are only on or off need just the sign, and LG's flight software uses 3e4.
+        # Proportional ones get a gain that uses their full strength above about 2 deg/s.
+        usual = [3e4 if c.drive == "on_off" else 1e6 * c.max_dipole for c in coils]
+        self.gain = stack(usual if gain is None else [gain] * len(craft))[:, None]
         self.reset()
 
     def reset(self) -> None:

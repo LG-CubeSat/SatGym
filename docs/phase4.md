@@ -111,9 +111,11 @@ minutes and the others were 23 to 39 degrees away.
 - **B-dot read its own coils on the 3U.** It rested the coils for one control step, too short for a 20 Hz
   magnetometer when control runs at 50 Hz. It hardly slowed the craft down. LG runs both at 20 Hz and
   was not affected. The rest now lasts at least one magnetometer sample.
-- **LG's coils blind its magnetometer** with more than twice the Earth's field. Before the pointing
-  controller rested them, 36 to 65% of the filter's errors were outside its own 3 sigma. **Real LG
-  flight software should rest them too whenever it reads the magnetometer.**
+- **LG's coils spoil its magnetometer readings.** At full power they add 6 to 10 µT, a fifth to a half
+  of the Earth's field. Before the pointing controller rested them, 36 to 65% of the filter's errors were
+  outside its own 3 sigma. **Real LG flight software should rest them too whenever it reads the
+  magnetometer.** (Until 28 December 2026 this page gave the size as more than twice the Earth's field.
+  That was wrong.)
 
 ## Limits
 
