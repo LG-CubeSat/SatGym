@@ -18,10 +18,13 @@ from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.simulation import Simulation
 
 
-def save_model(path: str | Path, model: torch.nn.Module, **about) -> None:
+def save_model(path: str | Path, model: torch.nn.Module, half: bool = False, **about) -> None:
+    """Save weights and settings. ``half`` stores 16-bit weights, which load as 32-bit ones."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     state = {k: v.cpu() for k, v in model.state_dict().items()}
+    if half:
+        state = {k: v.half() if v.is_floating_point() else v for k, v in state.items()}
     torch.save({"settings": model.settings, "state": state, "about": about}, path)
 
 
@@ -382,5 +385,5 @@ def make_tracker(minutes, data, out, logs, workers=8, say=print) -> Path:
     held = FrameDataset(store, "validation", reorient=True, seed=9)
     net = train_tracker(frames, held, minutes, logs=Path(logs) / "star_cnn", say=say)
     path = Path(out) / "star_cnn.pt"
-    save_model(path, net, minutes=minutes)
+    save_model(path, net, half=True, minutes=minutes)
     return path
