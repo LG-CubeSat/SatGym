@@ -22,6 +22,7 @@ from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.base import Estimate, everyone
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.determination.single_frame import SingleFrame
+from cubesat_adcs.algorithms.determination.star_tracker import CatalogTracker
 from cubesat_adcs.algorithms.onboard import Navigator
 
 MODEL_ERROR = 1.3e-7  # T, how far the field model is from the real field
@@ -43,12 +44,15 @@ DIRECT = (
 class MEKF:
     """See the module's description.
 
-    ``trackers`` maps a star camera's name to something that turns its images into attitudes,
-    such as :class:`CatalogTracker`. Cameras without one are ignored.
+    ``trackers`` maps a star camera's name to something that turns its images into attitudes. By
+    default every camera gets a :class:`CatalogTracker`. Pass ``{}`` to ignore cameras.
     """
 
     def __init__(self, design: Design, mission: Mission, device="cpu", trackers=None):
-        self.design, self.device, self.trackers = design, device, dict(trackers or {})
+        self.design, self.device = design, device
+        if trackers is None:
+            trackers = {k: CatalogTracker(c, device) for k, c in mission.cameras.items()}
+        self.trackers = dict(trackers)
         self.gyro = design.named("gyroscope")
         if self.gyro is None:
             raise ValueError("the filter needs a gyroscope")
@@ -132,9 +136,9 @@ class MEKF:
             self.moved[name][index] = 0.0
         self.path[:, index] = self.q.new_tensor([1.0, 0, 0, 0])
         self.path_time[:, index], self.path_rate[:, index] = -1e9, 0.0
-        for tracker in self.trackers.values():
-            if hasattr(tracker, "reset"):
-                tracker.reset(index)
+        for name, tracker in self.trackers.items():
+            if not first and hasattr(tracker, "reset"):
+                tracker.reset(index, mission.cameras[name])
 
     # ------------------------------------------------------------ prediction
 
@@ -312,12 +316,7 @@ class MEKF:
         if ok.any():
             i = ok.nonzero()[:, 0]
             years = (self.navigate.days[i] + 0.5) / 365.25 + 8.7502  # since J1991.25
-            guess = None
-            if bool(self.ready.all()):
-                C = F.from_dcm(self.C_SB[name])
-                then = F.mul(self.q, F.conj(self._since(reading.timestamp)))
-                guess = F.mul(then, C.expand_as(then))[i]
-            found = self.trackers[name](reading.value[i], years, self.ref.motion[i], guess)
+            found = self.trackers[name](reading.value[i], years, self.ref.motion[i], i)
             q[i], sigma[i] = found.q_SN.to(q), found.sigma.to(sigma)
             ok[i] = found.valid.to(self.device)
         return q, ok, sigma

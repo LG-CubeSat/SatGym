@@ -143,16 +143,21 @@ def _sensor(configs: list) -> SensorDesign:
         return SensorDesign(**common, noise=np.array([cross, cross, roll]))
     if c.type == "coarse_sun_sensors":
         return SensorDesign(**common, noise=np.full(3, _rms([x.noise_std for x in configs])))
+    if c.type == "star_camera":  # what a tracker reports for its images, before any fault
+        pixel = 1 / c.focal_px
+        return SensorDesign(**common, noise=np.array([0.05, 0.05, 0.4]) * pixel)
     return SensorDesign(**common, noise=np.zeros(3))
 
 
 @dataclass(frozen=True)
 class Mission:
-    """What ground control uploads: the clock, and an orbit with a realistic error."""
+    """What ground control uploads: the clock, an orbit with a realistic error, and the lens of
+    each star camera as calibrated before launch. How the camera sits on the body stays unknown."""
 
     epochs: list[datetime]
     position: Tensor  # [N, 3], m, J2000 at the start
     velocity: Tensor  # [N, 3], m/s
+    cameras: dict[str, list] = field(default_factory=dict)  # settings, one per spacecraft
 
     @classmethod
     def from_scenarios(
@@ -167,4 +172,9 @@ class Mission:
             draw = np.random.default_rng([s.seed, 0x0B17]).normal(size=(2, 3))
             rows.append([r + error_m * draw[0], v + 1.1e-3 * error_m * draw[1]])
         x = torch.tensor(np.array(rows), dtype=torch.float64, device=device)
-        return cls([s.epoch for s in scenarios], x[:, 0], x[:, 1])
+        cameras = {
+            name: [s.spacecraft.sensors[name] for s in scenarios]
+            for name, c in scenarios[0].spacecraft.sensors.items()
+            if c.type == "star_camera"
+        }
+        return cls([s.epoch for s in scenarios], x[:, 0], x[:, 1], cameras)
