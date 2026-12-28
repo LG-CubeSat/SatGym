@@ -18,6 +18,7 @@ from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.base import Estimate, everyone
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.determination.single_frame import SingleFrame
+from cubesat_adcs.algorithms.gyro import GyroGuard
 from cubesat_adcs.algorithms.neural.cells import State, make_cell
 
 HOLD_S = 0.7  # older readings are ignored
@@ -57,12 +58,16 @@ class FrontEnd:
         if self.star:
             self.q_BS = F.conj(F.from_dcm(look._tensor(design.sensors[self.star].C_SB)))
         self.every = [*self.names, self.gyro, self.star]
+        self.guard = GyroGuard(
+            len(mission.epochs), float(design.sensors[self.gyro].noise[0]), device
+        )
         self.before: dict[str, tuple[Tensor, Tensor]] = {}
         self.reset(everyone(len(mission.epochs), device), mission, first=True)
 
     def reset(self, index: Tensor, mission: Mission, first: bool = False) -> None:
         if not first:
             self.single.reset(index, mission)
+        self.guard.reset(index)
         for stamp, _ in self.before.values():
             stamp[index] = -torch.inf
 
@@ -84,7 +89,7 @@ class FrontEnd:
         start, start_ok = self.single.solve(b, r, w)
         gyro = obs[self.gyro]
         rate = F.matvec(self.C_BG, gyro.value)
-        rate_ok = gyro.valid & (gyro.age < 0.1) & (rate.norm(dim=-1) < 20)
+        rate_ok, _ = self.guard(gyro.value, gyro.valid & (gyro.age < 0.1))
         rate = torch.where(rate_ok[:, None], rate, 0.0)
         news = {n: self._new(n, obs[n]) for n in self.every if n}
         if self.names:

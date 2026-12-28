@@ -6,8 +6,13 @@ other sensors: bias, scale and misalignment. Estimating those too keeps the repo
 honest, because averaging many readings does not remove a constant error.
 
 The small rotation is kept in inertial axes, not body axes. With a magnetometer alone, turning
-about the field changes nothing it can see. In inertial axes that blind direction does not depend
-on the estimate, so the filter never fools itself into believing it has seen it (Barrau and
+about the field changes nothing it can see. In inertial axes that blind direction does not and
+Bonnabel, 2017). It also stays the same as the body turns, which makes late readings simple.
+
+A damaged sensor can be far noisier than designed. The filter compares each sensor's surprises
+with what it expected and raises that sensor's noise to match. If all of them keep pointing the
+same way, that is not noise. The gyro is the likely cause, and its bias becomes uncertain again.
+ the filter never fools itself into believing it has seen it (Barrau and
 Bonnabel, 2017). It also stays the same as the body turns, which makes late readings simple.
 """
 
@@ -24,6 +29,7 @@ from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.determination.field_start import FieldStart
 from cubesat_adcs.algorithms.determination.single_frame import SingleFrame
 from cubesat_adcs.algorithms.determination.star_tracker import CatalogTracker
+from cubesat_adcs.algorithms.gyro import GyroGuard
 from cubesat_adcs.algorithms.onboard import Navigator
 
 MODEL_ERROR = 1.3e-7  # T, how far the field model is from the real field
@@ -31,6 +37,8 @@ MODEL_DRIFT = 1.0e-8  # T per sqrt(s), how fast that changes along an orbit
 EARTHSHINE_S = 30.0  # s for which the coarse Sun sensors keep the same error
 GATE = 30.0  # largest squared innovation, in sigmas, for three degrees of freedom
 HISTORY_S = 0.7
+LEARN = 0.05  # how fast the noise of each sensor is learned, per reading
+SUSPECT = 0.4  # share of the surprises of every sensor that keep pointing one way
 
 
 DIRECT = (
@@ -65,6 +73,7 @@ class MEKF:
         g = design.sensors[self.gyro]
         self.C_BG = self._tensor(g.C_SB.T)
         self.noise, self.walk = float(g.noise[0]), max(g.walk, 1e-7)
+        self.guard = GyroGuard(self.n, self.noise, device)
         self.from_field = FieldStart(self.n, self.C_BG, max(g.bias, 1e-6), self.noise, device)
         self.sources = {
             name: s
@@ -111,7 +120,12 @@ class MEKF:
         self.rate, self.raw = torch.zeros(n, 3, **double), torch.zeros(n, 3, **double)
         self.time, self.agreed = torch.zeros(n, **double), torch.zeros(n, **double)
         self.ready = torch.zeros(n, dtype=torch.bool, device=device)
+        self.doubted = self.ready.clone()  # the gyro
         self.used = {name: torch.zeros(n, **double) for name in self.sources}
+        self.helped = {name: torch.full((n,), -1e9, **double) for name in self.sources}
+        self.louder = {name: torch.ones(n, **double) for name in self.sources}  # of variance
+        self.lean = {name: torch.zeros(n, 3, **double) for name in self.sources}  # mean surprise
+        self.shake = {name: torch.ones(n, **double) for name in self.sources}  # mean square
         names = (*self.sources, self.gyro)
         self.value = {k: None for k in names}  # last different reading, to notice a stuck sensor
         self.moved = {k: torch.zeros(n, **double) for k in names}
@@ -138,11 +152,15 @@ class MEKF:
         self.x[index], self.rate[index], self.raw[index] = 0.0, 0.0, 0.0
         self.P[index] = torch.diag(self.prior)
         self.time[index], self.agreed[index], self.ready[index] = -1.0, 0.0, False
+        self.doubted[index] = False
         for name in self.used:
             self.used[name][index] = -1.0
+            self.louder[name][index], self.shake[name][index] = 1.0, 1.0
+            self.lean[name][index], self.helped[name][index] = 0.0, -1e9
         for name in self.moved:
             self.moved[name][index] = 0.0
         self.from_field.reset(index)
+        self.guard.reset(index)
         self.path[:, index] = self.q.new_tensor([1.0, 0, 0, 0])
         self.path_time[:, index], self.path_rate[:, index] = -1e9, 0.0
         for name, tracker in self.trackers.items():
@@ -170,8 +188,7 @@ class MEKF:
     def _predict(self, obs, now: Tensor) -> None:
         reading = obs[self.gyro]
         alive = self._alive(self.gyro, reading, now, 0.1)
-        sane = reading.value.norm(dim=-1) < 20
-        alive = alive & sane
+        alive, noise = self.guard(reading.value, alive)
         dt = self.step = torch.where(self.time < 0, 0.0, now - self.time)
         self.time = now.clone()
 
@@ -201,7 +218,7 @@ class MEKF:
         corner = top @ A.mT
         self.P[:, :3], self.P[:, :, :3] = top, top.mT
         blind = torch.where(alive, 0.0, 2e-2) * dt  # rad, from an unknown acceleration
-        spread = (self.noise * dt) ** 2 + blind**2
+        spread = (noise * dt) ** 2 + blind**2
         self.P[:, :3, :3] = corner + spread[:, None, None] * eye
         for name, walk in self.walks.items():
             c = self.columns[name]
@@ -222,18 +239,29 @@ class MEKF:
 
     # ------------------------------------------------------------ correction
 
-    def _update(self, residual, H: dict, R, use) -> Tensor:
+    def _update(self, name: str, residual, H: dict, R, use) -> Tensor:
         """Standard Kalman update for spacecraft ``use``. Returns which passed the gate."""
         wide = torch.zeros(self.n, 3, self.width, dtype=torch.float64, device=self.device)
-        for name, block in H.items():
-            if name == "attitude":
+        for part, block in H.items():
+            if part == "attitude":
                 wide[:, :, :3] = block
-            elif name in self.columns:
-                wide[:, :, self.columns[name]] = block
+            elif part in self.columns:
+                wide[:, :, self.columns[part]] = block
         PH = self.P @ wide.mT
-        S = wide @ PH + R
+        louder = self.louder[name]
+        self.helped[name] = torch.where(use, self.time, self.helped[name])
+        S = wide @ PH + R * louder[:, None, None]
         solve = torch.linalg.inv(S)
         distance = (residual[:, None] @ solve @ residual[..., None])[:, 0, 0]
+        change = (LEARN * (distance / 3 - 1).clamp(max=20)).exp()
+        z = residual / S.diagonal(dim1=-2, dim2=-1).sqrt()
+        z = z * (5 / z.norm(dim=-1, keepdim=True).clamp_min(5))
+        lean, shake = self.lean[name], self.shake[name]
+        self.lean[name] = torch.where(use[:, None], 0.9 * lean + 0.1 * z, lean)
+        self.shake[name] = torch.where(use, 0.9 * shake + 0.1 * z.square().sum(-1), shake)
+        # While the gyro is in doubt the sensors are not to blame.
+        change = torch.where(self.doubted, change.clamp(max=1) * 0.8, change)
+        self.louder[name] = torch.where(use, (louder * change).clamp(1, 1e4), louder)
         ok = use & (distance < GATE)
         gain = PH @ solve * ok[:, None, None]
         change = F.matvec(gain, residual)
@@ -273,7 +301,7 @@ class MEKF:
             predicted = F.mul(q_then, F.from_dcm(C))
             residual = F.to_rotvec(F.mul(F.conj(predicted), value))
             H = {"attitude": C @ C_BN, f"{name}.tilt": eye}
-            return use, self._update(residual, H, R, use)
+            return use, self._update(name, residual, H, R, use)
 
         ref = self.ref
         if s.type == "magnetometer":
@@ -314,7 +342,7 @@ class MEKF:
             H = {f"{name}.tilt": F.skew(predicted), "attitude": C @ C_BN @ F.skew(seen)}
             extra = torch.full_like(now, 2e-4**2 + self.lost_orbit**2)
         R = R + extra[:, None, None] * eye
-        return use, self._update(value - predicted, H, R, use)
+        return use, self._update(name, value - predicted, H, R, use)
 
     def _track(self, name: str, reading, fresh: Tensor, now: Tensor):
         """Attitudes and their errors from the images that are new."""
@@ -389,6 +417,21 @@ class MEKF:
         self.agreed = torch.where(begin, self.time, self.agreed)
         self.ready = self.ready | begin
 
+    def _doubt_gyro(self, now: Tensor) -> None:
+        recent = torch.stack([now - t < 2 * HISTORY_S for t in self.helped.values()])
+        steady = torch.stack(
+            [
+                (self.lean[k].square().sum(-1) > SUSPECT * self.shake[k]) & (self.shake[k] > 4)
+                for k in self.sources
+            ]
+        )
+        self.doubted = self.ready & recent.any(0) & (steady | ~recent).all(0)
+        c = self.columns["bias"]
+        extra = 1e-4 * self.step * self.doubted  # (0.01 rad/s)^2 every second
+        self.P[:, c, c] += extra[:, None, None] * torch.eye(
+            3, dtype=torch.float64, device=self.device
+        )
+
     # ------------------------------------------------------------ one step
 
     def __call__(self, obs, command: Tensor | None = None) -> Estimate:
@@ -406,6 +449,7 @@ class MEKF:
                 used, passed = result
                 refused |= used & ~passed
                 self.agreed = torch.where(passed, now, self.agreed)
+        self._doubt_gyro(now)
         # Every sensor has disagreed for two seconds, so the filter is wrong, not the sensors.
         lost = self.ready & refused & (now - self.agreed > 2.0)
         self.ready = self.ready & ~lost

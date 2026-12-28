@@ -58,11 +58,24 @@ def collect(
     )
 
 
+def blank_evidence(n: int, directions: int, device="cpu") -> Evidence:
+    """Evidence of the right shape, for timing and export."""
+    k, yes = directions, torch.ones(n, dtype=torch.bool, device=device)
+    unit = torch.zeros(n, k, 3, device=device)
+    unit[..., 2] = 1
+    q = torch.zeros(n, 4, device=device)
+    q[:, 0] = 1
+    many = yes[:, None].expand(n, k).clone()
+    same = torch.zeros(n, k + 2, dtype=torch.bool, device=device)
+    return Evidence(unit[:, 0] * 0.01, yes, unit, unit.clone(), many, q, yes, q.clone(), yes, same)
+
+
 def fusion_loss(q: Tensor, log_sigma: Tensor, started: Tensor, truth: Tensor) -> tuple:
     """Log of the error, and how well sigma describes it."""
     error = F.to_rotvec(F.mul(F.conj(q), truth))
     angle = error.square().sum(-1).add(1e-12).sqrt()
-    fit = torch.log(angle + 1e-4)
+    # The logarithm rewards precision, and the second term keeps large errors from being ignored.
+    fit = torch.log(angle + 1e-4) + 10 * angle
     # Tails are heavier than a normal distribution when sensors fail, so use Student's t.
     z = error.detach() / log_sigma.exp()
     honest = (log_sigma + 2.5 * torch.log1p(z.square() / 4)).sum(-1)
