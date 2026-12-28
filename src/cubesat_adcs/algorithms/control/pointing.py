@@ -101,6 +101,7 @@ class Pointing:
         self.momentum: Tensor | None = None
         self.owed: Tensor | None = None
         self.sum: Tensor | None = None  # integral of small errors, rad s
+        self.steps = 0
         self.resting = False  # keep the coils off, so that the magnetometer can be read
 
     def reset(self, index: Tensor) -> None:
@@ -138,13 +139,25 @@ class Pointing:
         gyric = F.cross(e.omega_B, stored)
         return F.matvec(self.drag, rate - e.omega_B) + gyric
 
+    def _search(self, e: Estimate) -> Tensor:
+        """With the attitude unknown, turn slowly until some sensor finds the Sun, Earth or stars.
+
+        The axis itself wanders, so that the sensors do not keep sweeping the same circle.
+        """
+        self.steps += 1
+        if not self.wheels:
+            return torch.zeros_like(e.omega_B)
+        angle = 0.01 * self.steps / self.design.control_hz
+        way = e.omega_B.new_tensor([math.cos(angle), math.sin(angle), 0.5])
+        return F.matvec(self.drag, self.slew * F.normalize(way) - e.omega_B)
+
     def __call__(self, e: Estimate, ref: References) -> Tensor:
         n = len(e.q_BN)
         out = e.q_BN.new_zeros(n, self.design.command_width)
         if self.momentum is None:
             self.momentum = out.new_zeros(n, self.wheels)
             self.owed, self.sum = out.new_zeros(n, self.coils), out.new_zeros(n, 3)
-        torque = torch.where(e.valid[:, None], self.torque(e, ref), 0.0)
+        torque = torch.where(e.valid[:, None], self.torque(e, ref), self._search(e))
         field = F.rotate(e.q_BN, ref.field)
         if self.wheels:
             limit = self.design.wheel_torque
@@ -214,7 +227,8 @@ class Autopilot:
         command = self.control(e, self.estimate.navigate.at(obs.time))
         if self.control.coils:
             tumbling = e.omega_B.norm(dim=-1) > self.limit
-            if not self.control.spin:  # a slow spin is worth keeping while the attitude is lost
+            # With wheels or a slow spin the turning goes on, which helps to find the attitude.
+            if not self.control.spin and not self.control.wheels:
                 tumbling = tumbling | ~e.valid
             if tumbling.any():
                 command = torch.where(tumbling[:, None], self._damp(obs, e, command), command)

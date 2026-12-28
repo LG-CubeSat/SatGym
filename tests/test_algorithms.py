@@ -304,7 +304,10 @@ def test_wheels_deliver_the_torque_asked_for():
     # Same direction, and only smaller where a wheel is at its limit.
     assert (F.dot(F.normalize(given), F.normalize(asked)) > 0.9).all()
     assert wanted.abs().max() <= DESIGN.wheel_torque * (1 + 1e-9)
-    assert (control(e._replace(valid=~e.valid), ref)[:, 3:] == 0).all()
+    # Without an attitude the target means nothing: every craft makes the same search turn, with
+    # its coils off.
+    lost = control(e._replace(valid=~e.valid), ref)
+    assert (lost[:, :3] == 0).all() and torch.allclose(lost[:, 3:], lost[:1, 3:].expand(5, -1))
 
 
 def test_on_off_coils_average_to_what_was_asked():

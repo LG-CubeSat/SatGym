@@ -129,6 +129,12 @@ class MEKF:
         self.ready = torch.zeros(n, dtype=torch.bool, device=device)
         self.doubted = self.ready.clone()  # the gyro
         self.used = {name: torch.zeros(n, **double) for name in self.sources}
+        # When each star tracker was first refused since the last time it was believed.
+        self.defied = {
+            k: torch.full((n,), torch.inf, **double)
+            for k, s in self.sources.items()
+            if s.type in ("star_tracker", "star_camera")
+        }
         self.helped = {name: torch.full((n,), -1e9, **double) for name in self.sources}
         self.louder = {name: torch.ones(n, **double) for name in self.sources}  # of variance
         self.lean = {name: torch.zeros(n, 3, **double) for name in self.sources}  # mean surprise
@@ -166,6 +172,8 @@ class MEKF:
             self.lean[name][index], self.helped[name][index] = 0.0, -1e9
         for name in self.moved:
             self.moved[name][index] = 0.0
+        for since in self.defied.values():
+            since[index] = torch.inf
         self.from_field.reset(index)
         self.guard.reset(index)
         self.path[:, index] = self.q.new_tensor([1.0, 0, 0, 0])
@@ -453,6 +461,32 @@ class MEKF:
             3, dtype=torch.float64, device=self.device
         )
 
+    def _outvoted(self, name: str, obs, now, command, used, passed) -> Tensor:
+        """Whether the filter should give way to a star tracker that it keeps refusing.
+
+        Yes, if after two seconds the other sensors fit the star tracker's attitude as well as
+        the filter's. If they fit it worse, the star tracker is the one at fault.
+        """
+        refused = used & ~passed
+        since = torch.minimum(self.defied[name], torch.where(refused, now, torch.inf))
+        self.defied[name] = torch.where(passed, torch.inf, since)
+        due = refused & (now - self.defied[name] > 2.0)
+        if not due.any() or name in self.trackers:
+            return due & False  # a camera's fixes are not kept, so nothing to compare
+        reading = obs[name]
+        turn = self._since(reading.timestamp.nan_to_num(neginf=0.0))
+        q_BS = F.conj(F.from_dcm(self.C_SB[name])).expand(self.n, 4)
+        star = F.mul(F.mul(reading.value, q_BS), turn)
+        b, r, w = self.coarse.look(obs, self.ref, command)
+
+        def misfit(q: Tensor) -> Tensor:
+            off = b - F.rotate(q[:, None].expand(*r.shape[:2], 4), r)
+            return (w * off.square().sum(-1)).sum(-1)
+
+        due = due & (misfit(star) < misfit(self.q) + 9)
+        self.defied[name] = torch.where(due, torch.inf, self.defied[name])
+        return due
+
     # ------------------------------------------------------------ one step
 
     def __call__(self, obs, command: Tensor | None = None) -> Estimate:
@@ -464,15 +498,18 @@ class MEKF:
         if fine := self.coarse.look.fss:
             self.sees_sun = obs[fine].valid & (obs[fine].age < HISTORY_S)
         refused = torch.zeros(self.n, dtype=torch.bool, device=self.device)
+        mistaken = refused.clone()
         for name in self.sources:
             result = self._correct(name, obs, now, command)
             if result is not None:
                 used, passed = result
                 refused |= used & ~passed
                 self.agreed = torch.where(passed, now, self.agreed)
+                if name in self.defied:
+                    mistaken |= self._outvoted(name, obs, now, command, used, passed)
         self._doubt_gyro(now)
         # Every sensor has disagreed for two seconds, so the filter is wrong, not the sensors.
-        lost = self.ready & refused & (now - self.agreed > 2.0)
+        lost = self.ready & (mistaken | (refused & (now - self.agreed > 2.0)))
         self.ready = self.ready & ~lost
         C_BN = F.to_dcm(self.q)
         cov = C_BN @ self.P[:, :3, :3] @ C_BN.mT  # body axes

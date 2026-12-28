@@ -335,3 +335,48 @@ def test_strong_coils_hide_the_magnetometer():
         off, on = torch.zeros(1, 3).double(), torch.full((1, 3), 0.2).double()
         assert f.look(obs, ref, off)[2][0, -1] > 0
         assert f.look(obs, ref, on)[2][0, -1] == 0
+
+
+def test_lost_craft_with_wheels_searches_by_turning():
+    from cubesat_adcs.algorithms.base import Estimate
+    from cubesat_adcs.algorithms.control import Pointing, Target
+    from cubesat_adcs.algorithms.onboard import Navigator
+
+    crew = [CLEAN.sample(1)]
+    design = Design.from_template(CLEAN)
+    law = Pointing(design, Target("sun"))
+    with Simulation(crew, workers=0) as sim:
+        ref = Navigator(design, Mission.from_scenarios(crew))(sim.observation)
+    q, still = torch.tensor([[1.0, 0, 0, 0]]).double(), torch.zeros(1, 3).double()
+    lost = Estimate(q, still, torch.tensor([False]), None)
+    command = law(lost, ref)
+    assert command[:, law.coils :].abs().max() > 0  # wheels start a turn
+    assert (command[:, : law.coils] == 0).all()
+    turning = law._search(lost)
+    way = F.normalize(turning @ torch.linalg.inv(law.drag))
+    there = Estimate(q, law.slew * way, torch.tensor([False]), None)
+    assert law._search(there).norm() < 0.05 * turning.norm()  # at the wanted rate
+
+
+def test_filter_gives_way_to_a_star_tracker_the_others_agree_with():
+    from cubesat_adcs.algorithms.determination import MEKF
+
+    calm = CLEAN.override({"attitude": {"omega_rad_s": [0.0, 0.0, 0.0]}})
+    design = Design.from_template(calm)
+    # Seeds whose star tracker sees stars for the whole test.
+    crew = [calm.sample(i) for i in range(12)]
+    f = MEKF(design, Mission.from_scenarios(crew))
+    with Simulation(crew, workers=0) as sim:
+        for _ in range(100):
+            f(sim.observation)
+            sim.step()
+        sees = sim.observation["star_tracker"].valid & f.ready
+        assert sees.sum() >= 2
+        # Make it sure of an attitude turned by 30 degrees about the field.
+        about = F.from_rotvec(math.radians(30) * F.normalize(f.ref.field))
+        f.q = F.mul(about, f.q)
+        for _ in range(200):
+            e = f(sim.observation)
+            sim.step()
+        off = F.error_angle(e.q_BN, sim.truth.q_BN[-1])
+    assert e.valid[sees].all() and torch.rad2deg(off[sees]).max() < 0.5
