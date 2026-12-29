@@ -133,9 +133,11 @@ class _Spike(torch.autograd.Function):
 
 @register("spiking")
 class Spiking(Cell):
-    """Two layers of leaky integrate-and-fire neurons with recurrent spikes.
+    """Two layers of ``width`` leaky integrate-and-fire neurons with recurrent spikes.
 
-    Neurons talk only in ones and zeros. The output is a leaky sum of the last layer's spikes.
+    Neurons talk only in ones and zeros. The output is a leaky sum of the spikes of both layers.
+    Neurons forget at different speeds, from a step to 20 s at 50 steps a second, because
+    some faults show at once and others only against a long memory.
     A spike empties its neuron, which then stays silent for one step, so none can be always on.
     ``habit`` is a training cost for neurons that hardly ever fire or fire most of the time,
     because both say nothing. ``activity`` is the mean spike rate of the last step, which sets
@@ -146,32 +148,33 @@ class Spiking(Cell):
 
     def __init__(self, inputs: int, width: int):
         super().__init__()
-        self.width = width
+        self.neurons, self.width = width, 2 * width
         self.enter = nn.Linear(inputs, width)
         self.deeper = nn.Linear(width, width)
         self.again = nn.Linear(width, width, bias=False)
         nn.init.orthogonal_(self.again.weight, 0.3)
-        self.leak = nn.Parameter(torch.linspace(0.5, 4.0, width).repeat(3, 1))
+        self.leak = nn.Parameter(torch.linspace(0.5, 7.0, width).repeat(4, 1))
         self.activity = torch.zeros(())
         self.fired: list[Tensor] = []
 
     def start(self, n, device=None, dtype=torch.float32):
-        return tuple(torch.zeros(n, self.width, device=device, dtype=dtype) for _ in range(5))
+        return tuple(torch.zeros(n, self.neurons, device=device, dtype=dtype) for _ in range(6))
 
     def forward(self, x, state):
-        v1, v2, s1, s2, out = state
-        a, b, c = self.leak.sigmoid()
+        v1, v2, s1, s2, out1, out2 = state
+        a, b, c, d = self.leak.sigmoid()
         v1 = a * v1 * (1 - s1) + self.enter(x)
         s1 = self._fire(v1) * (1 - s1)
         v2 = b * v2 * (1 - s2) + self.deeper(s1) + self.again(s2)
         s2 = self._fire(v2) * (1 - s2)
-        out = c * out + (1 - c) * s2
+        out1 = c * out1 + (1 - c) * s1
+        out2 = d * out2 + (1 - d) * s2
         if not torch.onnx.is_in_onnx_export():
             self.spikes = (s1.detach(), s2.detach())
             self.activity = (s1.mean() + s2.mean()).detach() / 2
             if self.training and torch.is_grad_enabled():
                 self.fired.append(torch.cat([s1.mean(0), s2.mean(0)]))
-        return out, (v1, v2, s1, s2, out)
+        return torch.cat([out1, out2], -1), (v1, v2, s1, s2, out1, out2)
 
     def habit(self) -> Tensor:
         """The cost of the steps since the last call."""

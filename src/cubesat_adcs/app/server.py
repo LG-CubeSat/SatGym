@@ -121,6 +121,20 @@ class Validation:
         )
 
 
+SPIKING = Path("docs/benchmarks/spiking")  # made by evaluation/spiking.py
+
+
+def spiking() -> dict | None:
+    """How the spiking filter did beside the others on flights that training never saw."""
+    if not (SPIKING / "spiking.png").exists() or not (SPIKING / "spiking.json").exists():
+        return None
+    data = json.loads((SPIKING / "spiking.json").read_text("utf-8"))
+    data["results"] = [
+        r | {"method": TITLES.get(r["method"], r["method"])} for r in data["results"]
+    ]
+    return data
+
+
 def benchmark(folders: list[Path]) -> list[dict]:
     """One row per task and method: median error and failures at each level."""
     path = next((f / "results.json" for f in folders if (f / "results.json").exists()), None)
@@ -201,7 +215,12 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
         phases = yaml.safe_load((HERE / "progress.yaml").read_text(encoding="utf-8"))
         results = benchmark([Path("runs/bench"), Path("docs/benchmarks/algorithms")])
         return JSONResponse(
-            {"phases": phases, "validation": validation.report(), "benchmark": results}
+            {
+                "phases": phases,
+                "validation": validation.report(),
+                "benchmark": results,
+                "spiking": spiking(),
+            }
         )
 
     async def validate(request: Request):
@@ -212,6 +231,8 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
 
     async def plot(request: Request):
         folder, name = validation.folder(), request.path_params["name"]
+        if name == "spiking.png":
+            folder = SPIKING
         if folder is None or name not in {p.name for p in folder.glob("*.png")}:
             return JSONResponse({"error": "not found"}, 404)
         return FileResponse(folder / name, headers={"Cache-Control": "no-cache"})

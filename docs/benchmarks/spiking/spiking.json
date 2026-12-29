@@ -1,0 +1,74 @@
+{
+ "flights": 256,
+ "seconds": 60,
+ "first_seed": 950000,
+ "trained_minutes": 30.0,
+ "trained_flights": 16384,
+ "neurons": 512,
+ "firing_rate": 0.1647625518798828,
+ "neurons_never_firing": 0,
+ "busiest_neuron_rate": 0.38773125,
+ "results": [
+  {
+   "method": "triad",
+   "median_deg": 1.7005378007888794,
+   "p95_deg": 9.609129905700684,
+   "answers": 0.7503703125,
+   "within_1_deg": 0.212471875,
+   "within_5_deg": 0.6272140625
+  },
+  {
+   "method": "quest",
+   "median_deg": 1.67845618724823,
+   "p95_deg": 9.520349502563477,
+   "answers": 0.7503703125,
+   "within_1_deg": 0.216184375,
+   "within_5_deg": 0.6295359375
+  },
+  {
+   "method": "mekf",
+   "median_deg": 0.38457682728767395,
+   "p95_deg": 15.010246276855469,
+   "answers": 0.88898125,
+   "within_1_deg": 0.5805515625,
+   "within_5_deg": 0.773159375,
+   "confidently_wrong": 0.0462703125
+  },
+  {
+   "method": "fusion_mlp",
+   "median_deg": 0.7269707322120667,
+   "p95_deg": 5.9456562995910645,
+   "answers": 0.908184375,
+   "within_1_deg": 0.530090625,
+   "within_5_deg": 0.851459375,
+   "confidently_wrong": 0.050496875
+  },
+  {
+   "method": "fusion_gru",
+   "median_deg": 0.7264854311943054,
+   "p95_deg": 8.34010124206543,
+   "answers": 0.9082234375,
+   "within_1_deg": 0.516725,
+   "within_5_deg": 0.821671875,
+   "confidently_wrong": 0.08351875
+  },
+  {
+   "method": "fusion_transformer",
+   "median_deg": 0.7760531902313232,
+   "p95_deg": 7.657590389251709,
+   "answers": 0.9082234375,
+   "within_1_deg": 0.51035,
+   "within_5_deg": 0.8292234375,
+   "confidently_wrong": 0.0700203125
+  },
+  {
+   "method": "fusion_spiking",
+   "median_deg": 0.7818893790245056,
+   "p95_deg": 7.400331497192383,
+   "answers": 0.9082234375,
+   "within_1_deg": 0.510815625,
+   "within_5_deg": 0.8333515625,
+   "confidently_wrong": 0.060371875
+  }
+ ]
+}

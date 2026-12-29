@@ -425,9 +425,23 @@ function showBenchmark(rows) {
   }));
 }
 
+function showSpiking(s) {
+  $("spiking").hidden = !s;
+  if (!s) return;
+  const deg = (x) => `${Number(x.toPrecision(2))}°`, share = (x) => (x == null ? "" : `${(100 * x).toFixed(0)}%`);
+  $("spiking-state").textContent = `${s.neurons} neurons, of which ${share(s.firing_rate)} fire in a step. Trained for ${s.trained_minutes} minutes on ${s.trained_flights.toLocaleString()} flights, then tested on ${s.flights} new ones with sensor faults. To watch it live, choose "Learned, spiking" under "Attitude from".`;
+  $("spiking-table").tBodies[0].replaceChildren(...s.results.map((r) => {
+    const row = document.createElement("tr");
+    const cells = [r.method, deg(r.median_deg), deg(r.p95_deg), share(r.within_1_deg), share(r.within_5_deg), share(r.confidently_wrong)];
+    row.append(...cells.map((t) => Object.assign(document.createElement("td"), { textContent: t })));
+    return row;
+  }));
+  $("spiking-plot").src = "/api/plots/spiking.png";
+}
+
 let timer;
 async function progress() {
-  const { phases, validation: v, benchmark } = await (await fetch("/api/progress")).json();
+  const { phases, validation: v, benchmark, spiking: snn } = await (await fetch("/api/progress")).json();
   const words = { done: "✓ Done", active: "● In progress", next: "○ Not started" };
   $("phases").replaceChildren(...phases.map((p) => {
     const li = document.createElement("li"), h = document.createElement("h3"), state = document.createElement("div"), ul = document.createElement("ul");
@@ -453,6 +467,7 @@ async function progress() {
   }));
   if (!v.running) $("plots").replaceChildren(...v.images.map((name) =>
     Object.assign(document.createElement("img"), { src: `/api/plots/${name}?${v.finished}`, alt: name.replace(/_|\.png/g, " ") })));
+  showSpiking(snn);
   showBenchmark(benchmark);
   clearTimeout(timer);
   if (v.running) timer = setTimeout(progress, 1500);

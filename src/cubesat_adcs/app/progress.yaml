@@ -19,4 +19,4 @@
   parts: [Own CubeSats from a few parameters, PPO detumbling, BSK-RL example, Docker images, LG flight software in the loop]
 - name: Everything on the GPU
   status: done
-  parts: [Physics as GPU kernels, "Checked against Basilisk", Sensor noise on the GPU, PPO training on the GPU]
+  parts: [Physics as GPU kernels, "Checked against Basilisk", Sensor noise on the GPU, PPO training on the GPU, Spiking network for attitude]

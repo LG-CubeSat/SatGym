@@ -126,6 +126,7 @@ def train_fusion(
     under any conditions. A GPU takes as long for 100 spacecraft as for 1000: use many.
 
     ``steps`` replaces ``minutes`` by a number of updates, the same on a fast and a slow computer.
+    The result has ``history``: minutes, median and 95% error in degrees of every check.
     """
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(seed)
@@ -133,7 +134,7 @@ def train_fusion(
     held = check[0].map(lambda t: t.to(device)), check[1].to(device)
     net = FusionNet(evidence.body.shape[2], dt, cell, width).to(device)
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=1e-4)
-    writer = _writer(logs)
+    writer, net.history = _writer(logs), []
     n, length = truth.shape[:2]
     start, step, best, best_state = time.perf_counter(), 0, float("inf"), None
     flight, passes = min(flight, length), 0
@@ -177,6 +178,7 @@ def train_fusion(
             for k, v in result.items():
                 writer.add_scalar(f"check/{k}", v, step)
         gone = (time.perf_counter() - start) / 60
+        net.history.append([round(gone, 3), result["median"], result["p95"]])
         say(f"{cell} {gone:4.1f} min  " + "  ".join(f"{k} {v:.3f}" for k, v in result.items()))
     if check_fusion(net, held)["log_error"] > best:
         net.load_state_dict(best_state)
@@ -396,11 +398,12 @@ def make_filter(
         cell,
         width,
         minutes=minutes,
+        batch=max(1024, min(4096, len(q) // 4)),
         logs=Path(logs) / f"fusion_{cell}",
         say=say,
     )
     path = Path(out) / f"fusion_{cell}.pt"
-    save_model(path, net, minutes=minutes, flights=len(q))
+    save_model(path, net, minutes=minutes, flights=len(q), history=net.history)
     return path
 
 

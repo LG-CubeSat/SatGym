@@ -123,7 +123,7 @@ class FusionNet(nn.Module):
         self.k, self.dt = directions, dt
         inputs = directions * 8 + 7 + directions + 2 + 8
         self.cell = make_cell(cell, inputs, width)
-        self.head = nn.Linear(width, 2 * (directions + 1) + 3)
+        self.head = nn.Linear(self.cell.width, 2 * (directions + 1) + 3)
         nn.init.zeros_(self.head.weight)
         with torch.no_grad():  # start as a gentle complementary filter
             sources = directions + 1

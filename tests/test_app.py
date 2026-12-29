@@ -43,6 +43,8 @@ def test_pages_and_listings(client):
     progress = client.get("/api/progress").json()
     assert {p["status"] for p in progress["phases"]} <= {"done", "active", "next"}
     assert all(c["passed"] for c in progress["validation"]["checks"])
+    assert {r["method"] for r in progress["spiking"]["results"]} >= {"Learned, spiking", "TRIAD"}
+    assert client.get("/api/plots/spiking.png").status_code == 200
     assert client.get("/api/plots/..%2f..%2fpyproject.toml").status_code == 404
 
 
