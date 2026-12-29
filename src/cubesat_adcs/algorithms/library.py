@@ -22,6 +22,7 @@ TITLES = {
     "fusion_spiking": "Learned, spiking",
     "catalog": "Star catalogue",
     "cnn": "Star CNN",
+    "star_snn": "Star SNN",
     "bdot": "B-dot",
 }
 

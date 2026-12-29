@@ -14,6 +14,7 @@
   <nav>
     <button id="tab-simulate" aria-pressed="true">Simulate</button>
     <button id="tab-progress" aria-pressed="false">Progress</button>
+    <a href="/guide/index.html" target="_blank">Guide</a>
   </nav>
   <span id="connection" role="status">Connecting</span>
 </header>
@@ -102,6 +103,10 @@
       </figcaption>
       <canvas id="image"></canvas>
       <p id="image-note"></p>
+      <div id="guess" hidden>
+        <p id="guess-note"></p>
+        <div id="guess-maps" role="img" aria-label="Where neurons fire in each layer of the spiking star tracker"></div>
+      </div>
     </figure>
     <div class="side">
       <dl id="facts"></dl>
@@ -138,6 +143,15 @@
       <tbody></tbody>
     </table>
     <img id="spiking-plot" alt="Learning curve, error during a flight, share of time below each error, and spikes of the network">
+  </section>
+  <section id="star-snn" hidden>
+    <h2>Spiking star tracker for the AKD1500</h2>
+    <p id="star-snn-state"></p>
+    <table id="star-snn-table">
+      <thead><tr><th>Method</th><th>Median error</th><th>95% of images below</th><th>Within 5°</th><th>Within 20°</th><th>Gives an answer</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <img id="star-snn-plot" alt="Learning curve, share of images below each error, and spikes in each layer for one image">
   </section>
   <section>
     <h2>Benchmark</h2>

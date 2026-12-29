@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -268,6 +270,9 @@ def train(
         ),
     ] = None,
     width: Annotated[int, typer.Option(help="filter: neurons in each layer.")] = 96,
+    spiking: Annotated[
+        bool, typer.Option("--spiking", help="tracker: the small spiking one for an AKD1500.")
+    ] = False,
     seed: Annotated[int, typer.Option(help="detumble on the GPU: random seed.")] = 0,
 ) -> None:
     """Train an attitude filter, a star tracker, or a detumble policy with PPO.
@@ -306,7 +311,7 @@ def train(
             cell, minutes, flights, data, out, logs, workers, typer.echo, fly, width
         )
     else:
-        path = training.make_tracker(minutes, data, out, logs, workers, typer.echo)
+        path = training.make_tracker(minutes, data, out, logs, workers, typer.echo, spiking)
     typer.echo(f"saved {path}")
 
 
@@ -429,6 +434,36 @@ def cubesat_new(
     except (FileExistsError, ValueError) as e:
         raise typer.BadParameter(cubesats.explain(e)) from None
     typer.echo(f"saved {path}")
+
+
+@app.command("akida")
+def akida_command(
+    out: Annotated[Path, typer.Argument(help="Folder for the files.")] = Path("runs/akida"),
+    weights: Annotated[
+        Path | None, typer.Option(help="Made by train tracker --spiking. Default: the shipped one.")
+    ] = None,
+) -> None:
+    """Prepare the spiking star tracker for a BrainChip AKD1500 and compare every spike.
+
+    Needs pip install -e .[akida], but no chip.
+    """
+    import torch
+
+    from cubesat_adcs.algorithms.library import models_dir
+    from cubesat_adcs.algorithms.neural.training import load_tracker
+    from cubesat_adcs.evaluation.star_snn import test_images
+
+    net = load_tracker(weights or models_dir() / "star_snn.pt")
+    out.mkdir(parents=True, exist_ok=True)
+    image = test_images(32)[0]
+    with torch.no_grad():
+        net.save_for_chip(out / "star_snn.npz", net.prepare(image))
+    # Its own process, because Akida and PyTorch cannot share one on Windows.
+    script = Path(__file__).parents[2] / "deploy" / "akd1500.py"
+    if not script.exists():
+        raise typer.BadParameter("deploy/akd1500.py is missing; run this from a copy of the repo")
+    done = subprocess.run([sys.executable, script, "build", out / "star_snn.npz"], check=False)
+    raise typer.Exit(done.returncode)
 
 
 @app.command("flight-software")

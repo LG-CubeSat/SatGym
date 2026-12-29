@@ -75,6 +75,10 @@ class StarNet(nn.Module):
         )
         self.leave = nn.Sequential(nn.LayerNorm(1024), nn.Linear(1024, 12))
 
+    def prepare(self, image: Tensor) -> Tensor:
+        """What :meth:`solve` takes. Every star tracker network has this pair."""
+        return self.cells(image)
+
     def cells(self, image: Tensor) -> Tensor:
         """Starlight in counts, and its mean column and row, per cell [B, 3, H / 8, W / 8]."""
         x = (image.float() - self.black)[:, None]
@@ -124,15 +128,16 @@ class StarPatterns:
         self.star = catalog.at(torch.full((len(keep),), years).double(), keep).float().to(device)
         self.light, self.top = light[keep].float().to(device), 2**c.bit_depth - 1
         self.reach = math.cos(math.radians(c.half_diagonal_deg))
-        self.blur = math.hypot(c.blur_px, 0.29)
+        self.blur, self.gain = math.hypot(c.blur_px, 0.29), c.gain
+        self.noise = math.hypot(c.read_noise_e / c.gain, 0.29)
 
-    def batch(self, n: int, extra: float = 3.0, within: float = math.pi) -> tuple[Tensor, Tensor]:
-        """Cells [n, 3, rows, columns] and true attitudes. ``extra`` false stars or hot
-        pixels on average.
+    def stars(self, n: int, extra: float, within: float) -> tuple[Tensor, ...]:
+        """Image number, pixel, counts, and whether it is real, for every star of ``n`` images,
+        then the ``n`` true attitudes. ``extra`` false stars or hot pixels on average.
 
         Attitudes are at most ``within`` radians from the identity, evenly spread.
         """
-        device, cell = self.device, StarNet.CELL
+        device = self.device
         angle = torch.linspace(0, within, 4096, device=device)
         share = angle - torch.sin(angle)
         pick = torch.searchsorted(share / share[-1], torch.rand(n, device=device)).clamp(max=4095)
@@ -153,6 +158,14 @@ class StarPatterns:
             torch.cat([place, torch.rand(len(who), 2, device=device) * size]),
         )
         light = torch.cat([light, 40 / torch.rand(len(who), device=device).clamp_min(0.02)])
+        real = torch.arange(len(light), device=device) < len(star)
+        return frame, place, light, real, q
+
+    def batch(self, n: int, extra: float = 3.0, within: float = math.pi) -> tuple[Tensor, Tensor]:
+        """Cells [n, 3, rows, columns] and true attitudes, see :meth:`stars`."""
+        device, cell = self.device, StarNet.CELL
+        frame, place, light, _, q = self.stars(n, extra, within)
+        size = place.new_tensor([self.lens.width, self.lens.height])
         noise = 6 * torch.randn(len(light), device=device)
         # Some light falls outside the lit pixels, and faint stars may stay below the noise.
         light = 0.9 * light + noise

@@ -90,6 +90,7 @@ conditions (new fault types, faster tumbling, other orbits) were never trained o
   When tumbling it got worse, from 4.2 to 6.5 degrees at the severe level. 17% of its neurons fire at a step.
   The other networks were not trained again. Each case flies only 32 craft, so see the larger test and the
   design in [spiking network](spiking.md).
+- **A spiking star tracker for the AKD1500 chip** is described in [its own page](star_snn.md).
 - **The star CNN is a baseline**: 2.8 degrees median, where the catalogue tracker gets 6 arcsec. It fails
   completely at the severe level.
 

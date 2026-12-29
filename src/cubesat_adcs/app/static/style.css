@@ -20,6 +20,8 @@ button:hover:not(:disabled), select:hover { border-color: #7a7a7a; }
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--x); outline-offset: 1px; }
 nav button { border-color: transparent; background: none; color: var(--muted); }
+nav a { color: var(--muted); text-decoration: none; padding: 6px 11px; border-radius: 6px; }
+nav a:hover { color: var(--text); }
 nav button[aria-pressed="true"] { color: var(--text); background: #2a2a2a; }
 .primary { background: #2370cd; border-color: #2370cd; min-width: 76px; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -79,10 +81,10 @@ th, td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); font-vari
 #sensors td:nth-child(n+3), #sensors th:nth-child(n+3) { text-align: right; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 12px; }
 .chart { padding: 10px 12px 6px; position: relative; }
-.chart h3 { font-size: 14px; margin: 0; font-weight: 600; }
-.chart .legend { position: absolute; right: 12px; top: 11px; color: var(--muted); display: flex; gap: 12px; font-size: 12px; }
+.chart h3 { font-size: 14px; margin: 0 12px 0 0; font-weight: 600; display: inline-block; }
+.chart .legend { float: right; line-height: 20px; color: var(--muted); display: flex; gap: 12px; font-size: 12px; }
 .key { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 5px; }
-.chart canvas { width: 100%; height: 170px; display: block; }
+.chart canvas { clear: both; width: 100%; height: 170px; display: block; }
 .tip { position: absolute; pointer-events: none; background: #2a2a2a; border: 1px solid #454545; border-radius: 6px; padding: 6px 9px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tip b { font-weight: 600; }
 #phases { list-style: none; padding: 0; margin: 0 0 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
@@ -93,9 +95,12 @@ th, td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); font-vari
 .row { display: flex; align-items: center; gap: 16px; }
 #validation-state { color: var(--muted); }
 .pass { color: #57c96a; } .fail { color: var(--bad); }
-#spiking { margin: 20px 0; }
-#spiking-state { color: var(--muted); }
-#spiking-plot { width: min(100%, 1100px); border-radius: 8px; display: block; margin-top: 16px; }
+#guess-note { margin: 0; padding: 0 12px 8px; color: var(--muted); font-size: 13px; }
+#guess-maps { display: flex; gap: 6px; padding: 0 12px 12px; }
+#guess-maps canvas { flex: 1; min-width: 0; height: auto; aspect-ratio: 1; image-rendering: pixelated; border-radius: 4px; }
+#spiking, #star-snn { margin: 20px 0; }
+#spiking-state, #star-snn-state { color: var(--muted); }
+#spiking-plot, #star-snn-plot { width: min(100%, 1100px); border-radius: 8px; display: block; margin-top: 16px; }
 #plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-top: 16px; }
 #plots img { width: 100%; border-radius: 8px; display: block; }
 .with-camera { grid-template-columns: repeat(3, 1fr); }

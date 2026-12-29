@@ -21,7 +21,7 @@ function connect() {
   let first = true;
   socket.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    if (first) { first = false; if (m.type === "state") start(); }
+    if (first) { first = false; if (wanted.has("scenario")) visit(); else if (m.type === "state") start(); }
     if (m.type === "sample") { m.pace = speed(m.t); add(m); }
     else if (m.type === "history") m.samples.forEach(add);
     else if (m.type === "meta") show(m);
@@ -57,6 +57,26 @@ function start() {
   choose();
   load("bdot");
   send({ cmd: "play", on: true });
+}
+
+// The guide links to runs, as in /#scenario=leo_all_sensors&estimator=mekf&speed=3
+let wanted = new URLSearchParams(location.hash.slice(1));
+window.addEventListener("hashchange", () => { // a second link, with the app already open
+  wanted = new URLSearchParams(location.hash.slice(1));
+  if (wanted.has("scenario")) { tab("simulate"); visit(); }
+});
+function visit() {
+  const pick = (name, other) => wanted.get(name) ?? other;
+  history.replaceState(null, "", location.pathname + location.search);
+  $("scenario").value = pick("scenario");
+  choose();
+  const about = { yaml: $("yaml").value, cubesat: pick("cubesat", "demo"), seed: Number(pick("seed", 0)), controller: pick("controller", "none"), estimator: pick("estimator", "mekf"), camera: {} };
+  if (about.yaml) {
+    send({ cmd: "load", ...about });
+    send({ cmd: "speed", value: Number(pick("speed", 3)) });
+    send({ cmd: "play", on: true });
+  } else fail(`There is no scenario called “${pick("scenario")}”.`);
+  wanted.delete("scenario");
 }
 
 function load(controller) {
@@ -335,6 +355,26 @@ function drawPhoto() {
   }
   const full = frame.saturated > 0.001 ? `, ${(100 * frame.saturated).toFixed(frame.saturated < 0.1 ? 1 : 0)}% of pixels saturated` : "";
   $("image-note").textContent = `Taken at ${frame.t.toFixed(2)} s. Background ${frame.background.toFixed(0)} counts${full}. Brightened to show faint stars.`;
+  drawGuess(frame.guess);
+}
+
+// What the spiking star tracker makes of the image, and where its neurons fire, layer by layer.
+function drawGuess(guess) {
+  $("guess").hidden = !guess;
+  if (!guess) return;
+  const deg = (x) => `${x.toFixed(x < 10 ? 1 : 0)}°`;
+  $("guess-note").textContent = guess.sure
+    ? `Spiking star tracker: off by ${deg(guess.error_deg)}, and it expects ${deg(guess.sigma_deg)}. Its spikes, layer by layer:`
+    : `Spiking star tracker: not sure enough to answer (its guess is off by ${deg(guess.error_deg)}). Its spikes, layer by layer:`;
+  const box = $("guess-maps");
+  while (box.children.length < guess.spikes.length) box.append(document.createElement("canvas"));
+  while (box.children.length > guess.spikes.length) box.lastChild.remove();
+  guess.spikes.forEach((rows, k) => {
+    const canvas = box.children[k], n = rows.length, g = canvas.getContext("2d"), image = g.createImageData(n, n);
+    canvas.width = canvas.height = n;
+    rows.flat().forEach((v, i) => image.data.set([37 + 0.6 * v, 60 + 0.7 * v, 90 + 0.64 * v, 255 * (0.25 + 0.75 * v / 255)], 4 * i));
+    g.putImageData(image, 0, 0);
+  });
 }
 
 // Simulated seconds per real second, over about the last two seconds.
@@ -439,9 +479,24 @@ function showSpiking(s) {
   $("spiking-plot").src = "/api/plots/spiking.png";
 }
 
+function showStarSnn(s) {
+  $("star-snn").hidden = !s;
+  if (!s) return;
+  const deg = (x) => `${Number(x.toPrecision(2))}°`, share = (x) => `${(100 * x).toFixed(0)}%`;
+  const noisy = s.results.find((r) => r.level === "degraded" && r.method === "Star SNN" && r.median_deg > 90);
+  $("star-snn-state").textContent = `One star camera image in, attitude out, with ${s.neurons.toLocaleString()} integrate-and-fire neurons and ${(s.weights / 1e6).toFixed(1)} million weights. ${share(s.firing)} of the neurons fire for an image. Tested on images from spacecraft it never saw, leaving out the ${share(s.flooded)} that the Earth or Sun floods with light. To watch it live, run the star_camera scenario.${noisy ? ` It learned with one level of camera noise. With a noisier camera its median error is ${deg(noisy.median_deg)}, no better than guessing.` : ""}`;
+  $("star-snn-table").tBodies[0].replaceChildren(...s.results.filter((r) => r.level === "nominal").map((r) => {
+    const row = document.createElement("tr");
+    const cells = [r.method, deg(r.median_deg), r.p95_deg >= 179 ? "No answer" : deg(r.p95_deg), share(r.within_5_deg), share(r.within_20_deg), share(r.answers)];
+    row.append(...cells.map((t) => Object.assign(document.createElement("td"), { textContent: t })));
+    return row;
+  }));
+  $("star-snn-plot").src = "/api/plots/star_snn.png";
+}
+
 let timer;
 async function progress() {
-  const { phases, validation: v, benchmark, spiking: snn } = await (await fetch("/api/progress")).json();
+  const { phases, validation: v, benchmark, spiking: snn, star_snn: star } = await (await fetch("/api/progress")).json();
   const words = { done: "✓ Done", active: "● In progress", next: "○ Not started" };
   $("phases").replaceChildren(...phases.map((p) => {
     const li = document.createElement("li"), h = document.createElement("h3"), state = document.createElement("div"), ul = document.createElement("ul");
@@ -468,6 +523,7 @@ async function progress() {
   if (!v.running) $("plots").replaceChildren(...v.images.map((name) =>
     Object.assign(document.createElement("img"), { src: `/api/plots/${name}?${v.finished}`, alt: name.replace(/_|\.png/g, " ") })));
   showSpiking(snn);
+  showStarSnn(star);
   showBenchmark(benchmark);
   clearTimeout(timer);
   if (v.running) timer = setTimeout(progress, 1500);
