@@ -224,16 +224,21 @@ def load_tracker(path: str | Path, device="cpu") -> StarNet | SpikingStarNet:
     return net.eval()
 
 
-def is_flooded(image: Tensor, black: float, hidden: Tensor) -> Tensor:
-    """Whether the Earth, Moon or Sun hides or outshines more than a fifth of each raw image
-    [B, H, W]. ``hidden`` is the share they hide, see :meth:`Renderer.hidden_share`.
+def lost_share(image: Tensor, black: float, hidden: Tensor) -> Tensor:
+    """The part of each raw image [B, H, W] that the Earth, Moon or Sun hides or outshines, from
+    0 to 1. ``hidden`` is the part they hide, see :meth:`Renderer.hidden_share`.
 
     For the light, it compares the median of 16 x 16 tiles with the black level, which noise does
     not change.
     """
     tiles = image.float().unfold(1, 16, 16).unfold(2, 16, 16).flatten(3)
     bright = (tiles.median(-1).values > black + 100).flatten(1).float().mean(-1)
-    return (bright > 0.2) | (hidden > 0.2)
+    return torch.maximum(bright, hidden.float())
+
+
+def is_flooded(image: Tensor, black: float, hidden: Tensor) -> Tensor:
+    """Whether more than a fifth of each raw image is lost, see :func:`lost_share`."""
+    return lost_share(image, black, hidden) > 0.2
 
 
 def tracker_loss(m: Tensor, log_sigma: Tensor, q: Tensor) -> tuple[Tensor, Tensor]:

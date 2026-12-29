@@ -483,8 +483,8 @@ function showStarSnn(s) {
   $("star-snn").hidden = !s;
   if (!s) return;
   const deg = (x) => `${Number(x.toPrecision(2))}°`, share = (x) => `${(100 * x).toFixed(0)}%`;
-  const noisy = s.results.find((r) => r.level === "degraded" && r.method === "Star SNN" && r.median_deg > 90);
-  $("star-snn-state").textContent = `One star camera image in, attitude out, with ${s.neurons.toLocaleString()} integrate-and-fire neurons and ${(s.weights / 1e6).toFixed(1)} million weights. ${share(s.firing)} of the neurons fire for an image. Tested on images from spacecraft it never saw, leaving out the ${share(s.flooded)} that the Earth or Sun floods with light. To watch it live, run the star_camera scenario.${noisy ? ` It learned with one level of camera noise. With a noisier camera its median error is ${deg(noisy.median_deg)}, no better than guessing.` : ""}`;
+  const noisy = s.results.find((r) => r.level === "degraded" && r.method === "Star SNN");
+  $("star-snn-state").textContent = `One star camera image in, attitude out, with ${s.neurons.toLocaleString()} integrate-and-fire neurons and ${(s.weights / 1e6).toFixed(1)} million weights. ${share(s.firing)} of the neurons fire for an image. Tested on images from spacecraft it never saw, leaving out the ${share(s.flooded)} where the Earth, Moon or Sun takes more than a fifth of the view. To watch it live, run the star_camera scenario.${noisy ? ` With a noisier camera its median error is ${deg(noisy.median_deg)}. Guessing gives about 130°.` : ""}`;
   $("star-snn-table").tBodies[0].replaceChildren(...s.results.filter((r) => r.level === "nominal").map((r) => {
     const row = document.createElement("tr");
     const cells = [r.method, deg(r.median_deg), r.p95_deg >= 179 ? "No answer" : deg(r.p95_deg), share(r.within_5_deg), share(r.within_20_deg), share(r.answers)];

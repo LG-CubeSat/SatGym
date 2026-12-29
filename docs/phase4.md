@@ -54,7 +54,7 @@ and hybrid models fit the same interface.
 | Check | Result |
 |---|---|
 | Kalman filter errors outside its own 3 sigma, limit 1% | 3U 0.08% (128 craft), LG 0.25% (64), LG while its coils steer 0.04% (32) |
-| Star tracker with no starting guess | Solves 256 of 256 clear views, none wrong, median error 5.9 arcsec |
+| Star tracker with no starting guess | Solves 256 of 256 clear views, none wrong, median error 6.1 arcsec with a clean camera |
 | One command regenerates the benchmark | `cubesat-adcs bench`, 25 minutes |
 
 All 46 checks in the [validation report](validation/report.md) pass, 6 of them new. The filter checks use
@@ -91,11 +91,12 @@ conditions (new fault types, faster tumbling, other orbits) were never trained o
   The other networks were not trained again. Each case flies only 32 craft, so see the larger test and the
   design in [spiking network](spiking.md).
 - **A spiking star tracker for the AKD1500 chip** is described in [its own page](star_snn.md).
-- **The star CNN is a baseline**: 2.8 degrees median, where the catalogue tracker gets 6 arcsec. It fails
-  completely at the severe level.
+- **The star CNN no longer works on the default camera.** Since 29 December 2026 that camera has lasting defects like a real one.
+  The CNN learned on the cleaner one, where its error was about 3 degrees, and was not trained again.
 
-The catalogue tracker answers 72% of nominal benchmark images. In the other 28% the Earth or Sun is in the
-way: of 71 unsolved images, 69 were flooded with light or showed fewer than five stars.
+The catalogue tracker answers 72% of nominal benchmark images, with a median error of 22 arcsec. It solves 99.5% of images
+where the Earth, Moon and Sun take less than a fifth of the view. At the severe level it answers 8%, and one of those
+20 answers was 109 degrees wrong.
 
 **Pointing with the Kalman filter, 3U with wheels**
 
@@ -133,7 +134,7 @@ minutes and the others were 23 to 39 degrees away.
 
 - Learned filters trained for 10 minutes each on 2,048 flights, sharing the GPU with another job. Longer
   training may help.
-- The star CNN learned from one camera design. It took 45 minutes: 25 as `cubesat-adcs train tracker`
+- The star CNN learned from one camera design with little noise. It took 45 minutes: 25 as `cubesat-adcs train tracker`
   does, then 20 more, three quarters of it on rendered images.
 - GPU energy is for the whole card, and another job was using it. Compare the sizes, not the digits.
 - Estimator cases fly 32 craft and control cases 16, so one craft moves a share by 3 or 6 points.

@@ -1,5 +1,5 @@
 {
- "finished": "2026-12-28T19:57:35+00:00",
+ "finished": "2026-12-29T22:29:38+00:00",
  "checks": [
   {
    "name": "LG body rate left after 3000 s of B-dot, worst of 8",
@@ -147,7 +147,7 @@
   },
   {
    "name": "Camera gain",
-   "measured": 0.048781507535933244,
+   "measured": 0.04878150754139554,
    "limit": 5,
    "unit": "%",
    "reference": "photon transfer curve",
@@ -155,7 +155,7 @@
   },
   {
    "name": "Camera read noise",
-   "measured": 0.09706925059476124,
+   "measured": 0.09706925056813809,
    "limit": 5,
    "unit": "%",
    "reference": "photon transfer curve",
@@ -203,10 +203,10 @@
   },
   {
    "name": "Time per 512x512 frame on the GPU",
-   "measured": 0.18786806640491704,
+   "measured": 0.17387871093887952,
    "limit": 0.2,
    "unit": "ms",
-   "reference": "target 5,000 frames/s; got 5,323",
+   "reference": "target 5,000 frames/s; got 5,751",
    "passed": true
   },
   {
@@ -299,7 +299,7 @@
   },
   {
    "name": "Star tracker error, median",
-   "measured": 5.978698592277205,
+   "measured": 6.071116289556023,
    "limit": 10,
    "unit": "arcsec",
    "reference": "truth",

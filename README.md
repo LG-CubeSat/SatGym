@@ -40,7 +40,7 @@ sensor. "Edit CubeSat" changes the satellite itself.
 - **Attitude:** TRIAD, QUEST, a Kalman filter, a catalogue star tracker, and learned filters, one of them
   [spiking](docs/spiking.md).
 - **Spiking star tracker:** integrate-and-fire neurons only, small enough for a BrainChip
-  [AKD1500](docs/star_snn.md). A first version: 11° median error.
+  [AKD1500](docs/star_snn.md). Copes with a noisy camera, but is still coarse: 16° median error.
 - **Control:** B-dot, pointing with wheels or coils, and a policy trained with PPO.
 - **Learning:** Gymnasium environments, datasets, and training on the GPU.
 - **Flight software:** LG's real ADCS code can [fly the simulated satellite](docs/flight_software.md).

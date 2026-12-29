@@ -29,7 +29,7 @@ Written by `cubesat-adcs validate`. Every reference is independent of the simula
 | Earth horizon, equator and pole | 0.006 px | 0.5 px | pass | tangent to an ellipse |
 | Sunlight in the camera's band | 2.7 % | 10 % | pass | solar constant |
 | CPU and GPU frames without noise | 1 counts | 1 counts | pass | each other |
-| Time per 512x512 frame on the GPU | 0.19 ms | 0.2 ms | pass | target 5,000 frames/s; got 5,323 |
+| Time per 512x512 frame on the GPU | 0.17 ms | 0.2 ms | pass | target 5,000 frames/s; got 5,751 |
 | Injected noise | 0.0013 % | 3 % | pass | configured size |
 | Injected offset at half severity | 0.37 % | 3 % | pass | configured size |
 | Drift half way through its ramp | 0.23 % | 3 % | pass | configured ramp |
@@ -41,7 +41,7 @@ Written by `cubesat-adcs validate`. Every reference is independent of the simula
 | Filter errors beyond its 3 sigma, LG while its coils steer | 0.041 % | 1 % | pass | truth, 32 new spacecraft for 480 s, answering 76% of the time and 100% at the end (0.27% outside if perfectly normal) |
 | Star images not solved | 0 % | 1 % | pass | 256 random views over 25 deg from the Sun |
 | Star images solved wrongly | 0  | 0  | pass | truth |
-| Star tracker error, median | 6 arcsec | 10 arcsec | pass | truth |
+| Star tracker error, median | 6.1 arcsec | 10 arcsec | pass | truth |
 | GPU physics on cuda, train_demo: position | 0.0086 mm | 0.1 mm | pass | Basilisk, 60 s |
 | GPU physics on cuda, train_demo: attitude | 1.6e-05 deg | 0.001 deg | pass | Basilisk, 60 s |
 | GPU physics on cuda, train_demo: field | 0.032 nT | 0.1 nT | pass | Basilisk, 60 s |

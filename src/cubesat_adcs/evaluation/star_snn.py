@@ -17,7 +17,7 @@ from torch import Tensor
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.library import TITLES, models_dir
-from cubesat_adcs.algorithms.neural.training import is_flooded, load_tracker
+from cubesat_adcs.algorithms.neural.training import load_tracker, lost_share
 from cubesat_adcs.evaluation.bench import CAMERA, sky_images, star_trackers
 
 INK, MUTED = "#191919", "#666666"
@@ -32,22 +32,27 @@ def test_images(count: int, level: str = "nominal", device: str = "cpu") -> tupl
     return tuple(torch.cat(x)[:count] for x in zip(*pairs, strict=True))
 
 
+# How much of the view the Earth, Moon and Sun hide or outshine.
+BLOCKED = {"clear": (0, 0.01), "partly": (0.01, 0.2), "largely": (0.2, 0.6), "mostly": (0.6, 1.01)}
+
+
 def compare(level: str, count: int, device: str) -> tuple[dict, dict, Tensor]:
-    """Errors in degrees [method][image], images without an answer, and flooded images."""
+    """Errors in degrees [method][image], images without an answer, and the part of each view
+    that the Earth, Moon or Sun hides or outshines."""
     images = sky_images(level, count, device)
     model = next(images)
     cameras = model.configs
     trackers = star_trackers(cameras, device)
     black = float(cameras[0].black_level_dn)
-    error, silent, flooded = {k: [] for k in trackers}, {k: [] for k in trackers}, []
+    error, silent, lost = {k: [] for k in trackers}, {k: [] for k in trackers}, []
     for image, scene in images:
-        flooded.append(is_flooded(image, black, model.renderer.hidden_share(scene)).cpu())
+        lost.append(lost_share(image, black, model.renderer.hidden_share(scene)).cpu())
         for k, f in trackers.items():
             fix = f(image, scene.years, scene.velocity, scene.camera)
             error[k].append(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle)).cpu())
             silent[k].append(~fix.valid.cpu())
     join = lambda d: {k: torch.cat(v) for k, v in d.items()}
-    return join(error), join(silent), torch.cat(flooded)
+    return join(error), join(silent), torch.cat(lost)
 
 
 def summary(name: str, level: str, error: Tensor, silent: Tensor) -> dict:
@@ -68,6 +73,30 @@ def summary(name: str, level: str, error: Tensor, silent: Tensor) -> dict:
     }
 
 
+def by_view(error: dict, silent: dict, lost: Tensor) -> list[dict]:
+    """The same images, split by how much of the view is blocked."""
+    rows = []
+    for view, (low, high) in BLOCKED.items():
+        here = (lost >= low) & (lost < high)
+        for k in error:
+            e, sure = error[k][here], ~silent[k][here]
+            wrong = 1.0 if k == "catalog" else 20.0  # degrees; the networks are far coarser
+            rows.append(
+                {
+                    "view": view,
+                    "method": k,
+                    "images": len(e),
+                    "median_deg": torch.where(sure, e, 180.0).median().item()
+                    if k == "catalog"
+                    else e.median().item(),
+                    "within_20_deg": (e < 20).double().mean().item(),
+                    "answers": sure.double().mean().item(),
+                    "wrong_answers": (sure & (e > wrong)).double().mean().item(),
+                }
+            )
+    return rows
+
+
 def draw(errors: dict, history: list, net, image: Tensor, path: Path) -> None:
     from matplotlib.figure import Figure
     from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
@@ -82,7 +111,7 @@ def draw(errors: dict, history: list, net, image: Tensor, path: Path) -> None:
         minutes, median, p95 = zip(*history, strict=True)
         for y, label, style in ((p95, "95% of images below", ":"), (median, "Median", "-")):
             learn.plot(minutes, y, style, color=SHOWN["star_snn"], lw=2, label=label)
-        learn.legend(frameon=False, labelcolor=INK, loc=(0.55, 0.45))
+        learn.legend(frameon=False, labelcolor=INK, loc=(0.02, 0.05))
     learn.set_yscale("log")
     learn.yaxis.set_major_locator(FixedLocator((2, 5, 10, 20, 50, 100, 180)))
     learn.yaxis.set_major_formatter(plain)
@@ -134,10 +163,12 @@ def run(out: str | Path, count: int = 2048, device: str | None = None, say=print
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    rows, clear, share = [], {}, None
+    rows, views, clear, share = [], [], {}, None
     for level in CAMERA:
-        error, silent, flooded = compare(level, count if level == "nominal" else count // 4, device)
+        error, silent, lost = compare(level, count if level == "nominal" else count // 4, device)
+        flooded = lost > 0.2
         if level == "nominal":
+            views = by_view(error, silent, lost)
             share = flooded.double().mean().item()
         seen = {k: e[~flooded] for k, e in error.items()}
         rows += [summary(k, level, e, silent[k][~flooded]) for k, e in seen.items()]
@@ -148,6 +179,8 @@ def run(out: str | Path, count: int = 2048, device: str | None = None, say=print
     net = load_tracker(path, device)
     about = torch.load(path, map_location="cpu", weights_only=True)["about"]
     image = test_images(64, device=device)[0]
+    stars = net.prepare(image).flatten(1).gt(0).sum(1)
+    image = image.int()[stars.argsort()[-32:]]  # a good share of the rest shows no sky
     with torch.no_grad():
         net(image)
     report = {
@@ -158,13 +191,14 @@ def run(out: str | Path, count: int = 2048, device: str | None = None, say=print
         "neurons": sum(f[0].numel() for f in net.fired),
         "firing": sum((f > 0).sum().item() for f in net.fired) / sum(f.numel() for f in net.fired),
         "results": rows,
+        "blocked": views,
     }
     text = json.dumps(report, indent=1) + "\n"
     (out / "star_snn.json").write_text(text, encoding="utf-8", newline="\n")
     lit = (net.fired[0] > 0).flatten(1).float().mean(1)
     calm = lit.argsort()[len(lit) // 4]
     draw(clear, about.get("history", []), net, image[calm], out / "star_snn.png")
-    for r in rows:
+    for r in rows + views:
         say("  ".join(f"{k} {v:.3g}" if isinstance(v, float) else f"{v}" for k, v in r.items()))
     return report
 
