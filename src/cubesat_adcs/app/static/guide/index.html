@@ -142,8 +142,8 @@ cubesat-adcs app</pre>
   <ol>
     <li>A third picture appears: what the star camera sees, with real stars from the Hipparcos catalogue.</li>
     <li>Tick <b>Mark known stars</b>. Rings show where bright stars should be.</li>
-    <li>Below the image, the spiking star tracker says where it thinks the camera points and how sure it is. The small maps show where its neurons fire, from the first layer to the last.</li>
-    <li>Open <b>Camera settings</b>, raise the read noise or the exposure time, and press <b>Apply</b>.</li>
+    <li>Below the image, the spiking star tracker says where it thinks the camera points and how sure it is. The small maps show where its neurons fire, from the first layer to the last. It is a first version: typically 11° off, and often not sure enough to answer.</li>
+    <li>Open <b>Camera settings</b>, raise the read noise, and press <b>Apply</b>. The spiking tracker loses its way, because it never trained with a noisier camera.</li>
     <li>Try other seeds. Sometimes the Earth fills the view, and then no star tracker can work.</li>
   </ol>
   <figure><img src="stars.jpg" width="923" height="767" loading="lazy" alt="A star camera image with rings around the known stars"></figure>

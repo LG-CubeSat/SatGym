@@ -269,3 +269,15 @@ def test_the_spiking_filter_shows_its_neurons(client):
             assert len(sample["spikes"]) == 128 and set(sample["spikes"]) <= {"0", "1"}
             fired += sample["firing"]
         assert 0 < fired / 20 <= 0.5
+
+
+def test_the_spiking_star_tracker_looks_at_the_camera(client):
+    with client.websocket_connect("/api/live") as ws:
+        ws.send_json({"cmd": "load", "yaml": text("star_camera"), "seed": 6})
+        until(ws, "meta")
+        ws.send_json({"cmd": "speed", "value": 100})
+        ws.send_json({"cmd": "play"})
+        guess = until(ws, "frame")["guess"]
+        assert 0 <= guess["error_deg"] <= 180 and guess["sigma_deg"] > 0
+        assert [len(m) for m in guess["spikes"]] == [64, 32, 16, 8, 8, 8, 8]
+        assert max(map(max, guess["spikes"][0])) == 255

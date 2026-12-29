@@ -39,6 +39,8 @@ sensor. "Edit CubeSat" changes the satellite itself.
 - **CubeSats:** describe one with a few numbers, and the rest is [estimated](docs/cubesats.md).
 - **Attitude:** TRIAD, QUEST, a Kalman filter, a catalogue star tracker, and learned filters, one of them
   [spiking](docs/spiking.md).
+- **Spiking star tracker:** integrate-and-fire neurons only, small enough for a BrainChip
+  [AKD1500](docs/star_snn.md). A first version: 11° median error.
 - **Control:** B-dot, pointing with wheels or coils, and a policy trained with PPO.
 - **Learning:** Gymnasium environments, datasets, and training on the GPU.
 - **Flight software:** LG's real ADCS code can [fly the simulated satellite](docs/flight_software.md).
@@ -74,6 +76,7 @@ obs, info = env.reset(seed=0)
 | Algorithms and how to add yours | [Phase 4](docs/phase4.md), [benchmark](docs/benchmarks/algorithms/report.md) |
 | PPO, Docker, flight software | [Phase 5](docs/phase5.md) |
 | GPU physics | [GPU](docs/gpu.md) |
+| Spiking networks | [Attitude filter](docs/spiking.md), [star tracker for the AKD1500](docs/star_snn.md) |
 
 [RESEARCH_PLAN.md](RESEARCH_PLAN.md) is the earlier plan for a spiking star tracker, kept for reference.
 

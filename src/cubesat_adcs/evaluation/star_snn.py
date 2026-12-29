@@ -33,21 +33,23 @@ def test_images(count: int, level: str = "nominal", device: str = "cpu") -> tupl
     return tuple(torch.cat(x)[:count] for x in zip(*pairs, strict=True))
 
 
-def compare(level: str, count: int, device: str) -> tuple[dict[str, Tensor], Tensor, Tensor]:
-    """Errors in degrees [method][image], the images without an answer, and flooded images."""
+def compare(level: str, count: int, device: str) -> tuple[dict, dict, Tensor, Tensor]:
+    """Errors in degrees [method][image], images without an answer, flooded images, attitudes."""
     images = sky_images(level, count, device)
     cameras = next(images).configs
     trackers = star_trackers(cameras, device)
     light = StarNet(float(cameras[0].black_level_dn), 1.9, size=8).to(device)
     error, silent, flooded = {k: [] for k in trackers}, {k: [] for k in trackers}, []
+    truth = []
     for image, scene in images:
+        truth.append(scene.middle.cpu())
         flooded.append((light.cells(image)[:, 0] > 0).flatten(1).float().mean(-1).cpu() > FLOODED)
         for k, f in trackers.items():
             fix = f(image, scene.years, scene.velocity, scene.camera)
             error[k].append(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle)).cpu())
             silent[k].append(~fix.valid.cpu())
     join = lambda d: {k: torch.cat(v) for k, v in d.items()}
-    return join(error), join(silent), torch.cat(flooded)
+    return join(error), join(silent), torch.cat(flooded), torch.cat(truth)
 
 
 def summary(name: str, level: str, error: Tensor, silent: Tensor) -> dict:
@@ -72,8 +74,8 @@ def draw(errors: dict, history: list, net, image: Tensor, path: Path) -> None:
     from matplotlib.figure import Figure
     from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
 
-    fig = Figure(figsize=(12, 8), dpi=130, layout="constrained", facecolor="white")
-    top, bottom = fig.subfigures(2, 1, height_ratios=(1, 0.9))
+    fig = Figure(figsize=(12, 7), dpi=130, layout="constrained", facecolor="white")
+    top, bottom = fig.subfigures(2, 1, height_ratios=(1, 0.62))
     learn, share = top.subplots(1, 2)
     plain = FuncFormatter(lambda x, _: f"{x:g}")
 
@@ -82,7 +84,7 @@ def draw(errors: dict, history: list, net, image: Tensor, path: Path) -> None:
         minutes, median, p95 = zip(*history, strict=True)
         for y, label, style in ((p95, "95% of images below", ":"), (median, "Median", "-")):
             learn.plot(minutes, y, style, color=SHOWN["star_snn"], lw=2, label=label)
-        learn.legend(frameon=False, labelcolor=INK)
+        learn.legend(frameon=False, labelcolor=INK, loc=(0.55, 0.45))
     learn.set_yscale("log")
     learn.yaxis.set_major_locator(FixedLocator((2, 5, 10, 20, 50, 100, 180)))
     learn.yaxis.set_major_formatter(plain)
@@ -100,7 +102,7 @@ def draw(errors: dict, history: list, net, image: Tensor, path: Path) -> None:
     share.xaxis.set_major_locator(FixedLocator((0.001, 0.01, 0.1, 1, 10, 100)))
     share.xaxis.set_major_formatter(plain)
     share.set(xlabel="Limit (deg)", ylabel="Images (%)", ylim=(0, 100))
-    share.legend(frameon=False, labelcolor=INK, loc="upper left")
+    share.legend(frameon=False, labelcolor=INK, loc=(0.27, 0.35))
     for ax in (learn, share):
         ax.spines[["top", "right"]].set_visible(False)
         ax.spines[["left", "bottom"]].set_color("#cfcfcf")
@@ -134,13 +136,21 @@ def run(out: str | Path, count: int = 2048, device: str | None = None, say=print
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    rows, clear, flood = [], {}, None
+    rows, clear, every, skies = [], {}, None, None
     for level in CAMERA:
-        error, silent, flooded = compare(level, count if level == "nominal" else count // 4, device)
+        error, silent, bright, truth = compare(
+            level, count if level == "nominal" else count // 4, device
+        )
+        if level == "nominal":
+            every, skies = bright, truth
+        # Every level shows the same skies. Strong noise looks like a flooded image, so the
+        # nominal image of a sky decides whether it is one.
+        if not torch.allclose(truth, skies[: len(truth)]):
+            raise RuntimeError(f"the {level} images show other skies")
+        flooded = every[: len(truth)]
         seen = {k: e[~flooded] for k, e in error.items()}
         rows += [summary(k, level, e, silent[k][~flooded]) for k, e in seen.items()]
         if level == "nominal":
-            flood = flooded.double().mean().item()
             clear = seen
             clear["catalog"] = torch.where(silent["catalog"][~flooded], 180.0, seen["catalog"])
     path = models_dir() / "star_snn.pt"
@@ -151,7 +161,7 @@ def run(out: str | Path, count: int = 2048, device: str | None = None, say=print
         net(image)
     report = {
         "images": count,
-        "flooded": flood,
+        "flooded": every.double().mean().item(),
         "trained_minutes": about.get("minutes"),
         "weights": sum(p.numel() for n, p in net.named_parameters() if n.endswith("weight")),
         "neurons": sum(f[0].numel() for f in net.fired),

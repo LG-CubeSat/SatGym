@@ -20,3 +20,6 @@
 - name: Everything on the GPU
   status: done
   parts: [Physics as GPU kernels, "Checked against Basilisk", Sensor noise on the GPU, PPO training on the GPU, Spiking network for attitude]
+- name: Spiking star tracker for the AKD1500
+  status: active
+  parts: [Integrate-and-fire neurons only, "Same spikes in BrainChip's software", Live in this app, "To do: noisier cameras and higher accuracy", "To do: a real chip"]
