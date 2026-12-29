@@ -70,26 +70,26 @@ conditions (new fault types, faster tumbling, other orbits) were never trained o
 
 | Task | Level | Kalman | MLP | Recurrent | Transformer | Spiking | QUEST |
 |---|---|---|---|---|---|---|---|
-| Tracking, median | nominal | **0.16** | 0.34 | 0.43 | 0.44 | 0.40 | 1.2 |
-| Tracking | nominal | 10.9 | **5.3** | 6.9 | 6.1 | **5.3** | 7.9 |
-| Tracking | severe | 79 | 12 | 11 | **8.8** | 16 | 17 |
-| Eclipse | severe | 100 | 23 | 19 | 20 | 21 | **13** |
-| Tracking | held out | **13** | 142 | 148 | 37 | 146 | 36 |
-| Tumbling | severe | **0.5** | 3.1 | 5.0 | 4.6 | 4.2 | 9.0 |
-| Sensor failure | held out | **9.7** | 34 | 33 | 35 | 32 | 35 |
+| Tracking, median | nominal | **0.16** | 0.34 | 0.43 | 0.44 | 0.47 | 1.2 |
+| Tracking | nominal | 10.9 | 5.3 | 6.9 | 6.1 | **4.9** | 7.9 |
+| Tracking | severe | 79 | 12 | 11 | 8.8 | **7.8** | 17 |
+| Eclipse | severe | 100 | 23 | 19 | 20 | **10** | 13 |
+| Tracking | held out | **13** | 142 | 148 | 37 | 119 | 36 |
+| Tumbling | severe | **0.5** | 3.1 | 5.0 | 4.6 | 6.5 | 9.0 |
+| Sensor failure | held out | **9.7** | 34 | 33 | 35 | 35 | 35 |
 
 - **Use the Kalman filter by default.** Its median is the best in nominal conditions, it handles tumbling
   up to the 30 deg/s tested, and below the severe level it was never sure of a wrong answer.
 - **It breaks at the severe level**, where half the samples are lost, noise is high and the gyro
-  bias jumps. It was confidently wrong 28% of the time in tracking. The transformer did best, with 10%.
+  bias jumps. It was confidently wrong 28% of the time in tracking. The transformer and the spiking filter did best, with 10%.
 - **Learned filters do not generalize** to fault types they never saw. When tumbling they are now usable,
   but the Kalman filter is still 6 to 10 times better.
 - **The simplest network does as well as the others** in nominal conditions, so memory gains little there.
-- **The spiking filter is as accurate as the others in nominal conditions**, with 20% of its neurons firing at a step.
-  At the severe level it is worse than the other networks, and sure of a wrong answer 41% of the time in tracking.
-  Its first design had neurons that were always on or always off, so it was a fixed-gain filter in disguise. Now a
-  spike empties the neuron and silences it for a step, and training charges for neurons that never or nearly always
-  fire. It trained for 12 minutes on a shared GPU, the others for 10.
+- **The spiking filter was trained again** on 29 December 2026, with 512 neurons that can remember for up to 20 s
+  and 8 times as many flights. In severe tracking its error fell from 16 to 7.8 degrees, the lowest of all methods.
+  When tumbling it got worse, from 4.2 to 6.5 degrees at the severe level. 17% of its neurons fire at a step.
+  The other networks were not trained again. Each case flies only 32 craft, so see the larger test and the
+  design in [spiking network](spiking.md).
 - **The star CNN is a baseline**: 2.8 degrees median, where the catalogue tracker gets 6 arcsec. It fails
   completely at the severe level.
 

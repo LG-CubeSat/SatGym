@@ -52,6 +52,11 @@ B-dot running ([numbers and ranges](benchmarks/spiking/unseen_2048.json)):
   about level with the network without memory. It is the least often sure of a wrong answer among them.
 - **The Kalman filter is still the best default.** Its median is half as large and keeps falling during a flight.
   The spiking network starts faster and makes fewer large errors when sensors fail.
+- **It is strongest under severe faults and weaker when tumbling.** In the [benchmark](benchmarks/algorithms/report.md)
+  its 95% error in severe tracking fell from 16° to 7.8°, the best of all methods. When tumbling it rose from 5.3° to
+  9.4° (degraded) and from 4.2° to 6.5° (severe). Each benchmark case flies 32 craft, so single cases are uncertain.
+- **Like the other networks, it fails on fault types it never saw**: 119° in held-out tracking, against 13° for
+  the Kalman filter.
 - **16% of the neurons fire at a step**, against 24% before. None is stuck on or off. Few spikes save energy on
   neuromorphic hardware, but nothing here was measured on such hardware.
 - **The comparison favours the spiking network.** The other networks trained for 10 minutes on 2,048 flights. Half
