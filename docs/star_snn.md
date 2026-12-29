@@ -53,7 +53,7 @@ The catalogue never gave an answer more than 1° off in this table.
 |---|---|---|---|---|
 | Normal camera | 100% | 22 arcsec | 16° | 65% |
 | The camera until 29 December 2026, with little noise | 100% | 5 arcsec | 18° | 56% |
-| Read noise 8 times higher | 100% | 31 arcsec | 27° | 35% |
+| Read noise 10 times higher | 100% | 31 arcsec | 27° | 35% |
 | Strong column stripes | 100% | 30 arcsec | 15° | 66% |
 | 3% hot pixels | 93% | 29 arcsec | 19° | 55% |
 | 10% hot pixels | 38% | 47 arcsec | 129° | 1% |
