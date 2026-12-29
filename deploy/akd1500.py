@@ -103,13 +103,13 @@ def prepare(image: np.ndarray, net) -> np.ndarray:
     noise = noise.repeat(tile, 0).repeat(tile, 1)
 
     def around(a: np.ndarray, join) -> np.ndarray:
-        """Every pixel joined with its eight neighbours."""
-        b = np.pad(a, 1)
-        moves = [b[i : i + size, j : j + size] for i in range(3) for j in range(3)]
-        return join.reduce(moves)
+        """Every number joined with its eight neighbours."""
+        b, (h, w) = np.pad(a, 1), a.shape
+        return join.reduce([b[i : i + h, j : j + w] for i in range(3) for j in range(3)])
 
     x = np.where(around(x, np.add) - x > x, x, 0)
     lit = around(around(x, np.add) / 9 > 1.5 * noise, np.logical_or)
+    lit &= ~around(middle > 300, np.logical_or).repeat(tile, 0).repeat(tile, 1)
     n = size // side
     total = (np.maximum(x, 0) * lit).reshape(side, n, side, n).sum((1, 3))
     return np.clip(np.round(30 * np.arcsinh(total / 12)), 0, 255).astype(np.uint8)

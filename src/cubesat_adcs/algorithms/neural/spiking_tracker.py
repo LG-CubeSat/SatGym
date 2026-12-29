@@ -23,6 +23,7 @@ from torch.nn import functional as nnf
 from cubesat_adcs.algorithms.neural.tracker import StarPatterns
 
 TILE = 16  # pixels
+BODY = 300  # counts above black in the middle of a tile that the Earth, Moon or Sun fills
 
 
 def _median(x: Tensor, dim: int) -> Tensor:
@@ -39,6 +40,7 @@ def starlight(image: Tensor, black: float) -> Tensor:
        which removes the stripes of the electronics.
     2. Drop pixels that are bright alone. The lens spreads a star over several, so these are hot.
     3. Keep only places that stand out from the noise of their own tile.
+    4. Drop tiles filled by the Earth, Moon or Sun, and those around them, which hold its edge.
     """
     b, h, w = image.shape
     x = image.float() - black
@@ -53,7 +55,10 @@ def starlight(image: Tensor, black: float) -> Tensor:
     noise = noise.repeat_interleave(TILE, 1).repeat_interleave(TILE, 2)
     x = torch.where(9 * _mean3(x) - x > x, x, 0.0)
     lit = _mean3(x) > 1.5 * noise  # 4.5 sigma of a mean of nine pixels
-    return x.clamp_min(0) * nnf.max_pool2d(lit.float()[:, None], 3, 1, 1)[:, 0]
+    lit = nnf.max_pool2d(lit.float()[:, None], 3, 1, 1)[:, 0]
+    body = nnf.max_pool2d((middle > BODY).float()[:, None], 3, 1, 1)[:, 0]
+    body = body.repeat_interleave(TILE, 1).repeat_interleave(TILE, 2)
+    return x.clamp_min(0) * lit * (1 - body)
 
 
 def _mean3(x: Tensor) -> Tensor:
