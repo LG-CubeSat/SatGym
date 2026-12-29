@@ -37,11 +37,13 @@ def main() -> None:
 
 @app.command()
 def fetch() -> None:
-    """Download the Basilisk support data (about 120 MB, once)."""
+    """Download the Basilisk support data and the star catalogue (about 130 MB, once)."""
+    from cubesat_adcs.optics.catalog import fetch_catalog
     from cubesat_adcs.physics.support_data import prefetch
 
     for name, path in prefetch().items():
         typer.echo(f"{name:15s} {path}")
+    typer.echo(f"{'stars':15s} {fetch_catalog()}")
 
 
 @app.command()

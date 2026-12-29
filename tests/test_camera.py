@@ -443,3 +443,21 @@ def test_lost_and_frozen_frames(make, device):
     late = [k for k, s in enumerate(stamps) if (s > 0.7).all()]
     assert late and stamps[late[0]].tolist() != stamps[-1].tolist()
     assert torch.equal(final[late[0]], final[-1])  # new times, same old image
+
+
+def test_the_star_catalogue_is_tried_again_when_every_mirror_fails(tmp_path, monkeypatch):
+    from cubesat_adcs.optics import catalog
+
+    rows, calls, waits = np.load(catalog.fetch_catalog()), [], []
+
+    def download(host, table):
+        calls.append(host)
+        if len(calls) <= len(catalog.MIRRORS):
+            raise OSError("HTTP Error 404")
+        return rows[:, :6] if table == "I/311/hip2" else rows[:, [0, 6]]
+
+    monkeypatch.setenv("CUBESAT_ADCS_DATA", str(tmp_path))
+    monkeypatch.setattr(catalog, "_download", download)
+    monkeypatch.setattr(catalog.time, "sleep", waits.append)
+    assert catalog.fetch_catalog().parent == tmp_path
+    assert sum(waits) == catalog.PAUSES_S[1]

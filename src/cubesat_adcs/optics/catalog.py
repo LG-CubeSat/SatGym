@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ TABLES = {
     "I/311/hip2": ("HIP", "RArad", "DErad", "pmRA", "pmDE", "B-V"),
     "I/239/hip_main": ("HIP", "Vmag"),
 }
+PAUSES_S = (0, 10, 30)  # before each round of trying every mirror, which can fail for a moment
 SHA256 = "273d40f55bba6324b0ac616085f07b0d1f1dbfe1df5eec874e7da8b6f9fa03ad"
 EPOCH = datetime(1991, 4, 2, 13, 30, tzinfo=UTC)  # J1991.25
 YEAR = 365.25 * 86400
@@ -68,7 +70,8 @@ def fetch_catalog(force: bool = False) -> Path:
     if path.exists() and not force and digest(np.load(path)) == SHA256:
         return path
     errors = []
-    for host in MIRRORS:
+    for pause, host in ((p if i == 0 else 0, h) for p in PAUSES_S for i, h in enumerate(MIRRORS)):
+        time.sleep(pause)
         try:
             new, old = (_download(host, table) for table in TABLES)
             magnitude = np.full(len(new), np.nan)

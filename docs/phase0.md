@@ -10,7 +10,7 @@ conda create -n cubesat-adcs python=3.12
 conda activate cubesat-adcs
 pip install uv
 uv pip install -e ".[dev,validation]" "torch==2.16.0+cu134" --extra-index-url https://download.pytorch.org/whl/cu134 --index-strategy unsafe-best-match
-cubesat-adcs fetch        # Basilisk ephemeris, gravity and field data, about 120 MB
+cubesat-adcs fetch        # Basilisk's data and the star catalogue, about 130 MB
 cubesat-adcs benchmark    # about 35 s
 ```
 
