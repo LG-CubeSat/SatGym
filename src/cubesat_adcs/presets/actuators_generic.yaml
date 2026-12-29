@@ -1,0 +1,16 @@
+# Three magnetorquers and four wheels in a pyramid, typical of a 3U.
+spacecraft:
+  actuators:
+    magnetorquers:
+      axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+      max_dipole: 0.2
+      time_constant_s: 0.005
+      power_w: 0.2
+      positions_m: [[0, -0.03, -0.05], [-0.03, 0, -0.05], [0, 0, -0.08]]
+    wheels:
+      axes: [[1, 1, 1], [-1, 1, 1], [-1, -1, 1], [1, -1, 1]]
+      inertia_kg_m2: 2.0e-6
+      max_torque_nm: 1.0e-3
+      max_speed_rpm: 6000
+      coulomb_friction_nm: 2.0e-6
+      viscous_friction_nm_s: 1.0e-9

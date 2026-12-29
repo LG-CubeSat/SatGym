@@ -1,0 +1,198 @@
+{
+ "flights": 2048,
+ "first_seed": 600000,
+ "seconds": "10 to 60",
+ "about": "Half with B-dot running. GPU physics. Ranges: 300 bootstrap draws over flights. Shares are of the time that includes no answer.",
+ "results": [
+  {
+   "filter": "spiking before, 192 neurons",
+   "median_deg": {
+    "value": 0.927,
+    "minus_new_spiking_90%": [
+     0.001,
+     0.055
+    ]
+   },
+   "p95_deg": {
+    "value": 8.699,
+    "minus_new_spiking_90%": [
+     0.379,
+     1.322
+    ]
+   },
+   "percent_within_1_deg": {
+    "value": 47.04,
+    "minus_new_spiking_90%": [
+     -1.486,
+     -0.187
+    ]
+   },
+   "percent_within_5_deg": {
+    "value": 80.252,
+    "minus_new_spiking_90%": [
+     -2.272,
+     -1.096
+    ]
+   },
+   "percent_sure_but_wrong": {
+    "value": 10.346,
+    "minus_new_spiking_90%": [
+     3.529,
+     4.982
+    ]
+   }
+  },
+  {
+   "filter": "spiking",
+   "median_deg": {
+    "value": 0.898,
+    "minus_new_spiking_90%": [
+     0.0,
+     0.0
+    ]
+   },
+   "p95_deg": {
+    "value": 7.861,
+    "minus_new_spiking_90%": [
+     0.0,
+     0.0
+    ]
+   },
+   "percent_within_1_deg": {
+    "value": 47.855,
+    "minus_new_spiking_90%": [
+     0.0,
+     0.0
+    ]
+   },
+   "percent_within_5_deg": {
+    "value": 81.974,
+    "minus_new_spiking_90%": [
+     0.0,
+     0.0
+    ]
+   },
+   "percent_sure_but_wrong": {
+    "value": 6.034,
+    "minus_new_spiking_90%": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "filter": "recurrent",
+   "median_deg": {
+    "value": 0.965,
+    "minus_new_spiking_90%": [
+     0.04,
+     0.095
+    ]
+   },
+   "p95_deg": {
+    "value": 8.388,
+    "minus_new_spiking_90%": [
+     0.204,
+     0.859
+    ]
+   },
+   "percent_within_1_deg": {
+    "value": 46.075,
+    "minus_new_spiking_90%": [
+     -2.411,
+     -1.133
+    ]
+   },
+   "percent_within_5_deg": {
+    "value": 80.577,
+    "minus_new_spiking_90%": [
+     -1.862,
+     -0.925
+    ]
+   },
+   "percent_sure_but_wrong": {
+    "value": 9.629,
+    "minus_new_spiking_90%": [
+     2.962,
+     4.141
+    ]
+   }
+  },
+  {
+   "filter": "no memory",
+   "median_deg": {
+    "value": 0.9,
+    "minus_new_spiking_90%": [
+     -0.024,
+     0.03
+    ]
+   },
+   "p95_deg": {
+    "value": 7.498,
+    "minus_new_spiking_90%": [
+     -0.81,
+     -0.043
+    ]
+   },
+   "percent_within_1_deg": {
+    "value": 47.66,
+    "minus_new_spiking_90%": [
+     -0.841,
+     0.501
+    ]
+   },
+   "percent_within_5_deg": {
+    "value": 82.701,
+    "minus_new_spiking_90%": [
+     0.266,
+     1.246
+    ]
+   },
+   "percent_sure_but_wrong": {
+    "value": 6.807,
+    "minus_new_spiking_90%": [
+     0.195,
+     1.253
+    ]
+   }
+  },
+  {
+   "filter": "transformer",
+   "median_deg": {
+    "value": 1.023,
+    "minus_new_spiking_90%": [
+     0.104,
+     0.146
+    ]
+   },
+   "p95_deg": {
+    "value": 8.308,
+    "minus_new_spiking_90%": [
+     0.062,
+     0.671
+    ]
+   },
+   "percent_within_1_deg": {
+    "value": 44.77,
+    "minus_new_spiking_90%": [
+     -3.616,
+     -2.627
+    ]
+   },
+   "percent_within_5_deg": {
+    "value": 81.137,
+    "minus_new_spiking_90%": [
+     -1.198,
+     -0.354
+    ]
+   },
+   "percent_sure_but_wrong": {
+    "value": 8.001,
+    "minus_new_spiking_90%": [
+     1.415,
+     2.407
+    ]
+   }
+  }
+ ]
+}

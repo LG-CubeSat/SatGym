@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cubesat-adcs"
+version = "0.1.0.dev0"
+description = "CubeSat simulation and learning environment for attitude determination and control"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    # 2.13 changes the state registration API; move up deliberately, not by accident.
+    "bsk>=2.12,<2.13",
+    "sgp4>=2.25",
+    "numpy>=2.0",
+    "torch>=2.8",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "pooch>=1.8",
+    "pillow>=11.3",
+    "gymnasium>=1.2",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+    "websockets>=13",
+]
+
+[project.optional-dependencies]
+dev = ["httpx>=0.27", "pytest>=8", "pytest-xdist>=3.6", "ruff>=0.6"]
+# Independent references used only to check the simulator.
+validation = ["astropy>=6.1", "ppigrf>=2.0", "pymsis>=0.10", "matplotlib>=3.8"]
+# Training logs, export of trained networks, and energy readings.
+neural = ["tensorboard>=2.17", "onnx>=1.17", "onnxscript>=0.3", "onnxruntime>=1.20", "nvidia-ml-py>=12"]
+rl = ["stable-baselines3>=2.7"]
+# Physics on an NVIDIA GPU. It also runs on a CPU, slowly.
+gpu = ["warp-lang>=1.20", "pymsis>=0.10"]
+# A C compiler for computers without one, to build flight software.
+flight = ["ziglang>=0.15"]
+# bsk-rl hard-pins pytest==7.3.1, so it cannot share an environment with [dev].
+bskrl = ["bsk-rl>=1.4"]
+
+[project.scripts]
+cubesat-adcs = "cubesat_adcs.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+cubesat_adcs = ["presets/*.yaml", "cubesats/*.yaml", "physics/*.tpc", "app/*.yaml", "app/static/**/*", "models/*.pt", "flight_software/c/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "gpu: needs a CUDA device",
+    "slow: takes more than a few seconds",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# pydantic copies default values, so lists are safe there.
+"src/cubesat_adcs/config/*" = ["RUF012"]

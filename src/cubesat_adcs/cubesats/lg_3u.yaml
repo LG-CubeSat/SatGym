@@ -1,0 +1,14 @@
+# Los Gatos CubeSat, as far as its flight software tells (FlightSoftwareV1.1, apps/adcs).
+# Mass, balance and the magnetometer have not been measured, so they are estimated.
+about: Los Gatos CubeSat. Coils only, and much of it estimated
+form: 3U
+control_hz: 20
+coils: {max_dipole_a_m2: 0.2, drive: on_off}
+wheels: false
+sensors:
+  gyro: {noise_deg_s_rthz: 0.007, bias_deg_s: 0.29, rate_hz: 100}  # BMI270, typical
+  accel: {noise_mm_s2_rthz: 1.57}
+  mag: {rate_hz: 20}
+  css: {rate_hz: 20}  # the flight software asks for a coarse Sun sensor. The part is not chosen yet
+  fss: false
+  star_tracker: false

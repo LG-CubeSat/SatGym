@@ -23,3 +23,6 @@ Thumbs.db
 .vscode/
 .idea/
 .env
+
+# Trained networks that ship with the package
+!src/cubesat_adcs/models/*.pt

@@ -1,0 +1,373 @@
+{
+ "finished": "2026-12-28T19:57:35+00:00",
+ "checks": [
+  {
+   "name": "LG body rate left after 3000 s of B-dot, worst of 8",
+   "measured": 8.409147131609071,
+   "limit": 20,
+   "unit": "%",
+   "reference": "start 6.3 deg/s; 6.3 deg/s uncontrolled",
+   "passed": true
+  },
+  {
+   "name": "J2 nodal regression rate",
+   "measured": 0.20069916334539695,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "first-order secular theory",
+   "passed": true
+  },
+  {
+   "name": "Torque-free angular momentum drift, one orbit",
+   "measured": 6.542108350470952e-14,
+   "limit": 1e-08,
+   "unit": "",
+   "reference": "conservation law",
+   "passed": true
+  },
+  {
+   "name": "Torque-free rotational energy drift, one orbit",
+   "measured": 8.482103908136196e-14,
+   "limit": 1e-08,
+   "unit": "",
+   "reference": "conservation law",
+   "passed": true
+  },
+  {
+   "name": "Gyro Allan deviation, 0.01-200 s",
+   "measured": 3.7825172712681487,
+   "limit": 10,
+   "unit": "%",
+   "reference": "configured values",
+   "passed": true
+  },
+  {
+   "name": "Eclipse penumbra entry and exit",
+   "measured": 0.12548358365711465,
+   "limit": 1.0,
+   "unit": "s",
+   "reference": "conical shadow",
+   "passed": true
+  },
+  {
+   "name": "Eclipse umbra entry and exit",
+   "measured": 0.15108596375102934,
+   "limit": 1.0,
+   "unit": "s",
+   "reference": "conical shadow",
+   "passed": true
+  },
+  {
+   "name": "Sun direction, 40 dates in 2025-2029",
+   "measured": 2.1342681491255807e-06,
+   "limit": 0.01,
+   "unit": "deg",
+   "reference": "astropy",
+   "passed": true
+  },
+  {
+   "name": "Moon direction, 40 dates in 2025-2029",
+   "measured": 0.0019217619654669888,
+   "limit": 0.01,
+   "unit": "deg",
+   "reference": "astropy",
+   "passed": true
+  },
+  {
+   "name": "Earth orientation, 40 dates in 2025-2029",
+   "measured": 0.0026391283607049994,
+   "limit": 0.01,
+   "unit": "deg",
+   "reference": "ERFA IAU 2006",
+   "passed": true
+  },
+  {
+   "name": "Magnetic field vector, polar orbit",
+   "measured": 0.08943409804226313,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "IGRF-14, ppigrf",
+   "passed": true
+  },
+  {
+   "name": "Air density over one orbit",
+   "measured": 0.23057614088352052,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "NRLMSISE-00, pymsis",
+   "passed": true
+  },
+  {
+   "name": "Gravity gradient force and torque",
+   "measured": 0.0006468267036470459,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "hand formula",
+   "passed": true
+  },
+  {
+   "name": "Residual dipole force and torque",
+   "measured": 9.716963605782678e-09,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "hand formula",
+   "passed": true
+  },
+  {
+   "name": "Drag force and torque",
+   "measured": 0.016946261876537572,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "hand formula",
+   "passed": true
+  },
+  {
+   "name": "Solar pressure force and torque",
+   "measured": 0.5143280177290149,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "hand formula",
+   "passed": true
+  },
+  {
+   "name": "Start position from a TLE",
+   "measured": 0.6115658829670313,
+   "limit": 20,
+   "unit": "m",
+   "reference": "sgp4 and astropy frames",
+   "passed": true
+  },
+  {
+   "name": "Star image position, worst of 606",
+   "measured": 0.0013151832405198037,
+   "limit": 0.05,
+   "unit": "px",
+   "reference": "astropy WCS",
+   "passed": true
+  },
+  {
+   "name": "Camera gain",
+   "measured": 0.048781507535933244,
+   "limit": 5,
+   "unit": "%",
+   "reference": "photon transfer curve",
+   "passed": true
+  },
+  {
+   "name": "Camera read noise",
+   "measured": 0.09706925059476124,
+   "limit": 5,
+   "unit": "%",
+   "reference": "photon transfer curve",
+   "passed": true
+  },
+  {
+   "name": "Moon radius in the image",
+   "measured": 0.3677981454087931,
+   "limit": 1,
+   "unit": "%",
+   "reference": "geometry",
+   "passed": true
+  },
+  {
+   "name": "Full Moon brightness",
+   "measured": 0.017420984086962576,
+   "limit": 0.15,
+   "unit": "mag",
+   "reference": "Allen's tables",
+   "passed": true
+  },
+  {
+   "name": "Earth horizon, equator and pole",
+   "measured": 0.006038084656125875,
+   "limit": 0.5,
+   "unit": "px",
+   "reference": "tangent to an ellipse",
+   "passed": true
+  },
+  {
+   "name": "Sunlight in the camera's band",
+   "measured": 2.677221136759722,
+   "limit": 10,
+   "unit": "%",
+   "reference": "solar constant",
+   "passed": true
+  },
+  {
+   "name": "CPU and GPU frames without noise",
+   "measured": 1.0,
+   "limit": 1,
+   "unit": "counts",
+   "reference": "each other",
+   "passed": true
+  },
+  {
+   "name": "Time per 512x512 frame on the GPU",
+   "measured": 0.18786806640491704,
+   "limit": 0.2,
+   "unit": "ms",
+   "reference": "target 5,000 frames/s; got 5,323",
+   "passed": true
+  },
+  {
+   "name": "Injected noise",
+   "measured": 0.0013435179450294044,
+   "limit": 3,
+   "unit": "%",
+   "reference": "configured size",
+   "passed": true
+  },
+  {
+   "name": "Injected offset at half severity",
+   "measured": 0.37199188983056963,
+   "limit": 3,
+   "unit": "%",
+   "reference": "configured size",
+   "passed": true
+  },
+  {
+   "name": "Drift half way through its ramp",
+   "measured": 0.22755891529967487,
+   "limit": 3,
+   "unit": "%",
+   "reference": "configured ramp",
+   "passed": true
+  },
+  {
+   "name": "Lost samples at 30% severity",
+   "measured": 0.05840634125991451,
+   "limit": 3,
+   "unit": "points",
+   "reference": "configured rate",
+   "passed": true
+  },
+  {
+   "name": "Same seed, episode differs by",
+   "measured": 0.0,
+   "limit": 0,
+   "unit": "",
+   "reference": "alone, and other processes",
+   "passed": true
+  },
+  {
+   "name": "Trajectories found in two splits",
+   "measured": 0,
+   "limit": 0,
+   "unit": "",
+   "reference": "contents of each split",
+   "passed": true
+  },
+  {
+   "name": "Filter errors beyond its 3 sigma, 3U with all sensors",
+   "measured": 0.0764166470726546,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "truth, 128 new spacecraft for 60 s, answering 89% of the time and 95% at the end (0.27% outside if perfectly normal)",
+   "passed": true
+  },
+  {
+   "name": "Filter errors beyond its 3 sigma, LG",
+   "measured": 0.2468729427254773,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "truth, 64 new spacecraft for 240 s, answering 59% of the time and 83% at the end (0.27% outside if perfectly normal)",
+   "passed": true
+  },
+  {
+   "name": "Filter errors beyond its 3 sigma, LG while its coils steer",
+   "measured": 0.04053592763270183,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "truth, 32 new spacecraft for 480 s, answering 76% of the time and 100% at the end (0.27% outside if perfectly normal)",
+   "passed": true
+  },
+  {
+   "name": "Star images not solved",
+   "measured": 0.0,
+   "limit": 1.0,
+   "unit": "%",
+   "reference": "256 random views over 25 deg from the Sun",
+   "passed": true
+  },
+  {
+   "name": "Star images solved wrongly",
+   "measured": 0.0,
+   "limit": 0,
+   "unit": "",
+   "reference": "truth",
+   "passed": true
+  },
+  {
+   "name": "Star tracker error, median",
+   "measured": 5.978698592277205,
+   "limit": 10,
+   "unit": "arcsec",
+   "reference": "truth",
+   "passed": true
+  },
+  {
+   "name": "GPU physics on cuda, train_demo: position",
+   "measured": 0.008584000170230865,
+   "limit": 0.1,
+   "unit": "mm",
+   "reference": "Basilisk, 60 s",
+   "passed": true
+  },
+  {
+   "name": "GPU physics on cuda, train_demo: attitude",
+   "measured": 1.601821346280157e-05,
+   "limit": 0.001,
+   "unit": "deg",
+   "reference": "Basilisk, 60 s",
+   "passed": true
+  },
+  {
+   "name": "GPU physics on cuda, train_demo: field",
+   "measured": 0.03213645667664907,
+   "limit": 0.1,
+   "unit": "nT",
+   "reference": "Basilisk, 60 s",
+   "passed": true
+  },
+  {
+   "name": "GPU physics on cuda, train_demo: density",
+   "measured": 0.24976788701325872,
+   "limit": 0.5,
+   "unit": "%",
+   "reference": "Basilisk, 60 s",
+   "passed": true
+  },
+  {
+   "name": "GPU physics on cuda, train_lg: position",
+   "measured": 0.00865105539560318,
+   "limit": 0.1,
+   "unit": "mm",
+   "reference": "Basilisk, 60 s",
+   "passed": true
+  },
+  {
+   "name": "GPU physics on cuda, train_lg: attitude",
+   "measured": 4.540278024072368e-05,
+   "limit": 0.001,
+   "unit": "deg",
+   "reference": "Basilisk, 60 s",
+   "passed": true
+  },
+  {
+   "name": "GPU physics on cuda, train_lg: field",
+   "measured": 0.03213589364368463,
+   "limit": 0.1,
+   "unit": "nT",
+   "reference": "Basilisk, 60 s",
+   "passed": true
+  },
+  {
+   "name": "GPU physics on cuda, train_lg: density",
+   "measured": 0.2497690985326444,
+   "limit": 0.5,
+   "unit": "%",
+   "reference": "Basilisk, 60 s",
+   "passed": true
+  }
+ ]
+}

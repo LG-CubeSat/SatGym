@@ -1,0 +1,215 @@
+{
+ "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+ "logical_cpus": 32,
+ "gpu": "NVIDIA GeForce RTX 5090",
+ "cpu_busy_before_percent": 51.4,
+ "window_s": 0.6,
+ "environments": [
+  {
+   "case": "LG, coils",
+   "size": 1,
+   "workers": 0,
+   "environment": {
+    "median": 661.2226006946727,
+    "mean": 636.6074621557314
+   },
+   "physics": {
+    "median": 4540.295119513922,
+    "mean": 4149.918818822475
+   }
+  },
+  {
+   "case": "LG, coils",
+   "size": 4,
+   "workers": 4,
+   "environment": {
+    "median": 2170.6099410353086,
+    "mean": 2094.3849539956113
+   },
+   "physics": {
+    "median": 10542.962561822866,
+    "mean": 10020.066820078519
+   }
+  },
+  {
+   "case": "LG, coils",
+   "size": 16,
+   "workers": 16,
+   "environment": {
+    "median": 5614.527588803926,
+    "mean": 5418.45351953285
+   },
+   "physics": {
+    "median": 24194.767863086567,
+    "mean": 21600.360010103515
+   }
+  },
+  {
+   "case": "LG, coils",
+   "size": 64,
+   "workers": 31,
+   "environment": {
+    "median": 14277.428280168475,
+    "mean": 13798.911710687235
+   },
+   "physics": {
+    "median": 34178.90519051681,
+    "mean": 33815.79100535165
+   }
+  },
+  {
+   "case": "LG, coils",
+   "size": 256,
+   "workers": 31,
+   "environment": {
+    "median": 25603.328434195817,
+    "mean": 23906.512951484096
+   },
+   "physics": {
+    "median": 37223.63992577265,
+    "mean": 38705.75018350102
+   }
+  },
+  {
+   "case": "LG, coils",
+   "size": 512,
+   "workers": 31,
+   "environment": {
+    "median": 29469.321976877643,
+    "mean": 30724.40272406895
+   },
+   "physics": {
+    "median": 44173.15531658647,
+    "mean": 43357.99036749388
+   }
+  },
+  {
+   "case": "3U, all sensors",
+   "size": 1,
+   "workers": 0,
+   "environment": {
+    "median": 726.1900434687545,
+    "mean": 565.7253938984499
+   },
+   "physics": {
+    "median": 6133.087972485144,
+    "mean": 5118.800213377439
+   }
+  },
+  {
+   "case": "3U, all sensors",
+   "size": 4,
+   "workers": 4,
+   "environment": {
+    "median": 2409.058056661967,
+    "mean": 1959.0162473976648
+   },
+   "physics": {
+    "median": 12161.75123755433,
+    "mean": 10947.870931443
+   }
+  },
+  {
+   "case": "3U, all sensors",
+   "size": 16,
+   "workers": 16,
+   "environment": {
+    "median": 7461.468507174436,
+    "mean": 6012.666173234075
+   },
+   "physics": {
+    "median": 29503.964582522076,
+    "mean": 25103.950209279454
+   }
+  },
+  {
+   "case": "3U, all sensors",
+   "size": 64,
+   "workers": 31,
+   "environment": {
+    "median": 17830.774791936154,
+    "mean": 13474.24707992263
+   },
+   "physics": {
+    "median": 40236.38881034613,
+    "mean": 38395.66128899178
+   }
+  },
+  {
+   "case": "3U, all sensors",
+   "size": 256,
+   "workers": 31,
+   "environment": {
+    "median": 31662.008068263,
+    "mean": 23022.78663048451
+   },
+   "physics": {
+    "median": 50027.358726514045,
+    "mean": 45181.03382250814
+   }
+  },
+  {
+   "case": "3U, all sensors",
+   "size": 512,
+   "workers": 31,
+   "environment": {
+    "median": 37877.38676167591,
+    "mean": 27164.154457479828
+   },
+   "physics": {
+    "median": 53728.46139177058,
+    "mean": 49731.43084639253
+   }
+  }
+ ],
+ "datasets": [
+  {
+   "what": "recording, simulated seconds",
+   "size": 128,
+   "median": 414.6311073196562,
+   "mean": 414.6311073196562
+  },
+  {
+   "what": "sensor windows of 2 s",
+   "size": 16,
+   "median": 14482.259212970572,
+   "mean": 13403.669288178357
+  },
+  {
+   "what": "sensor windows of 2 s",
+   "size": 64,
+   "median": 16068.088528842645,
+   "mean": 15327.880426269418
+  },
+  {
+   "what": "sensor windows of 2 s",
+   "size": 256,
+   "median": 14756.489108556145,
+   "mean": 14717.791280012292
+  },
+  {
+   "what": "512x512 frames from a recording",
+   "size": 16,
+   "median": 417.1484514006291,
+   "mean": 411.7512520583547
+  },
+  {
+   "what": "512x512 frames from a recording",
+   "size": 64,
+   "median": 1257.133989873756,
+   "mean": 1213.1515101514992
+  },
+  {
+   "what": "512x512 frames from a recording",
+   "size": 256,
+   "median": 3032.0185900218084,
+   "mean": 3030.2810600606226
+  },
+  {
+   "what": "512x512 frames from a recording",
+   "size": 512,
+   "median": 3777.90075637741,
+   "mean": 3835.3301020746208
+  }
+ ]
+}

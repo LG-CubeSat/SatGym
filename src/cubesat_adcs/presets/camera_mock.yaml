@@ -1,0 +1,65 @@
+# A stand-in star camera: 20 deg field, 512 x 512 pixels, f/1.3, 5 frames/s.
+#
+# LG has not chosen a camera. These are typical values, not a real product. Every setting is
+# listed here; change them in this file, in a scenario, or under "Camera settings" in the app.
+# Zero or false switches an effect off.
+spacecraft:
+  sensors:
+    camera:
+      type: star_camera
+      rate_hz: 5
+      latency_s: 0.05                       # from the end of the exposure
+      dropout_probability: 0
+      temperature_c: 20                     # sets the dark current
+      power_w: 0.6
+      mounting:
+        boresight: [1, 0, 0]
+        misalignment_deg: {dist: normal, std: 0.02, size: 3}
+
+      # Lens
+      resolution: [512, 512]                # width, height
+      focal_length_mm: 16
+      pixel_pitch_um: 11
+      aperture_mm: 12
+      principal_offset_px: {dist: normal, std: 2.0, size: 2}
+      distortion: [-0.08, 0.05, 0.0, 0.0]   # k1, k2, p1, p2 as in OpenCV
+      psf_sigma_px: 0.9
+      defocus_px: 0
+      vignetting: 0.2                       # extra loss in the corners
+      stray_light: {at_30_deg: 1.0e-7, decades_per_10_deg: 1.0, floor: 1.0e-10}
+      ghosts:
+        - {scale: -0.6, radius_px: 14, fraction: 1.0e-5}
+        - {scale: 0.35, radius_px: 30, fraction: 1.0e-5}
+      obstructions: []                      # for example {center: [0.5, 0], radius: 0.2}
+
+      # Detector
+      exposure_s: 0.1
+      band_nm: [450, 900]
+      quantum_efficiency: 0.4               # with lens losses
+      bit_depth: 12
+      full_well_e: 30000
+      gain_e_per_dn: null                   # null: the full well just fits
+      black_level_dn: 64
+      read_noise_e: 8
+      shot_noise: true
+      dark_current_e_s: 20                  # at 20 degC
+      dark_doubling_c: 6.5
+      prnu: 0.01                            # pixel-to-pixel sensitivity
+      dsnu: 0.2                             # pixel-to-pixel dark current
+      hot_pixel_fraction: 1.0e-4
+      hot_pixel_e_s: 5000
+      dead_pixel_fraction: 2.0e-5
+      radiation_hits_cm2_s: 2
+      radiation_charge_e: 1500
+
+      # Scene
+      stars: true
+      faintest_magnitude: 8.5
+      aberration: true
+      missing_star_fraction: 0              # catalogue stars this camera never sees
+      false_stars: 0                        # mean per frame
+      false_star_magnitudes: [3, 6]
+      sky_mag_arcsec2: 22
+      bodies: true                          # Earth, Moon and Sun
+      earth_albedo: 0.3
+      limb_glow: 1

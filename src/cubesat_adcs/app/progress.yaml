@@ -1,0 +1,22 @@
+# Shown on the Progress page. Update when a phase moves.
+- name: Environment and speed check
+  status: done
+  parts: [Basilisk throughput measured, Targets set]
+- name: Physics, sensors, actuators
+  status: done
+  parts: [Orbit and attitude dynamics, Disturbances, Eight sensor types, "Magnetorquers, wheels and thrusters", B-dot detumble]
+- name: Star camera
+  status: done
+  parts: [Star catalog, Image renderer, "Earth, Moon and Sun", "Glare, ghosts and obstructions", Detector noise and defects, Live view in this app]
+- name: Faults, datasets, parallel environments
+  status: done
+  parts: [Fault injection, Domain randomization, Training datasets, Gymnasium environments]
+- name: Algorithms and benchmarks
+  status: done
+  parts: [Kalman and learned attitude filters, Classical and neural star trackers, "Sun, Earth and inertial pointing", Benchmark tables, ONNX export]
+- name: Reinforcement learning and flight software
+  status: done
+  parts: [Own CubeSats from a few parameters, PPO detumbling, BSK-RL example, Docker images, LG flight software in the loop]
+- name: Everything on the GPU
+  status: done
+  parts: [Physics as GPU kernels, "Checked against Basilisk", Sensor noise on the GPU, PPO training on the GPU, Spiking network for attitude]

@@ -1,0 +1,69 @@
+# Los Gatos CubeSat, a magnetorquer-only 3U.
+#
+# From the flight software (FlightSoftwareV1.1, apps/adcs): BMI270 IMU at +/-2000 deg/s,
+# +/-2 g and 100 Hz; on/off coil drive; 0.20 A m^2; 20 Hz control; 500 km at 51.6 deg.
+# Noise figures for the IMU are typical BMI270 datasheet values, not measurements.
+#
+# Everything under "provisional" is a placeholder until the hardware is measured. The firmware
+# simulator uses an inertia of [0.0050, 0.0060, 0.0045] kg m^2, which is too small for a 3U, so
+# the inertia here comes from the box size and mass instead.
+include: preset:cubesat_3u
+timing: {control_hz: 20}
+spacecraft:
+  name: lg_3u
+  provisional:
+    - mass_kg
+    - center_of_mass_m
+    - inertia_kg_m2
+    - residual_dipole_a_m2
+    - sensors.mag
+    - sensors.sun
+    - actuators.magnetorquers.max_dipole
+    - actuators.magnetorquers.time_constant_s
+    - actuators.magnetorquers.positions_m
+  sensors:
+    gyro:
+      type: gyroscope
+      rate_hz: 100
+      power_w: 0.002
+      errors:
+        bias: {dist: normal, std: 5.0e-3, size: 3}      # +/-0.5 deg/s typical offset, 2 sigma
+        bias_walk: 1.0e-5                               # value the firmware filter assumes
+        noise_density: 1.22e-4                          # 0.007 deg/s/sqrt(Hz)
+        scale_error: {dist: normal, std: 5.0e-3, size: 3}
+        range: 34.9
+        resolution: 1.065e-3                            # 16 bit over +/-2000 deg/s
+    accel:
+      type: accelerometer
+      rate_hz: 100
+      errors:
+        bias: {dist: normal, std: 0.1, size: 3}         # +/-20 mg typical offset, 2 sigma
+        noise_density: 1.57e-3                          # 160 ug/sqrt(Hz)
+        range: 19.6
+        resolution: 5.99e-4
+    mag:
+      type: magnetometer
+      rate_hz: 20
+      power_w: 0.005
+      mounting: {position_m: [0.03, 0.03, 0.12]}
+      errors:
+        bias: {dist: normal, std: 1.0e-6, size: 3}
+        noise_std: 1.0e-7
+        scale_error: {dist: normal, std: 1.0e-2, size: 3}
+        range: 4.0e-4
+        resolution: 1.5e-8
+    sun:
+      type: fine_sun_sensor
+      rate_hz: 20
+      mounting: {boresight: [0, 0, 1]}
+      noise_deg: 0.5
+      bias_deg: {dist: normal, std: 0.5, size: 2}
+  actuators:
+    magnetorquers:
+      axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+      max_dipole: 0.20
+      drive: on_off
+      deadband: 1.0e-4
+      time_constant_s: 0.005
+      power_w: 0.2
+      positions_m: [[0, -0.03, -0.05], [-0.03, 0, -0.05], [0, 0, -0.08]]

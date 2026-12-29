@@ -1,0 +1,17 @@
+# Generic 3U with every conventional sensor, coils and wheels, randomized for training.
+include: [preset:cubesat_3u, preset:sensors_generic, preset:actuators_generic, preset:randomized]
+name: train_3u
+attitude:
+  omega_rad_s: {dist: direction, magnitude: {dist: uniform, low: 0.0, high: 0.03}}
+spacecraft:
+  mass_kg: {dist: uniform, low: 3.4, high: 4.6}
+  actuators:
+    wheels:
+      misalignment_deg: {dist: normal, std: 0.5, size: [4, 3]}
+faults:
+  - probability: 0.2
+    dist: choice
+    values:
+      - {type: dropout, targets: [star_tracker], start_s: {dist: uniform, low: 0, high: 200}, duration_s: {dist: loguniform, low: 5, high: 200}}
+      - {type: bias, targets: [gyro], severity: {dist: uniform, low: 0.02, high: 0.3}, start_s: {dist: uniform, low: 0, high: 200}, ramp_s: 60}
+      - {type: noise, targets: [sensors], severity: {dist: uniform, low: 0.05, high: 0.3}, start_s: {dist: uniform, low: 0, high: 200}, duration_s: {dist: loguniform, low: 5, high: 200}}

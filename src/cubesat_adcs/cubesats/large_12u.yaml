@@ -1,0 +1,5 @@
+# Form factor and wheels are given. Their size, the coils and the rest are estimates.
+about: Example of a 12U with wheels of unknown size
+form: 12U
+wheels: true
+sensors: {gnss: true}
