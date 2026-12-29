@@ -348,7 +348,9 @@ class StarImages(StarPatterns):
             """A number for every image, evenly spread in its logarithm."""
             return low * (high / low) ** (wear * torch.rand(n, device=device))
 
-        frame, place, light, _, q = self.stars(n, extra * float(torch.rand(())), within)
+        frame, place, light, real, q = self.stars(n, extra * torch.rand(n, device=device), within)
+        # Planets, satellites and debris: from barely visible to brighter than nearly every star.
+        light = torch.where(real, light, 40 * 50 ** torch.rand_like(light))
         noise, blur, dim = vary(1.2, 8.0), vary(self.blur, 2.5), 1 / vary(1.0, 3.0)
         light = light * dim[frame] + 5 * noise[frame] * torch.randn_like(light)
         # The same limit as in starlight(): the mean of nine pixels against the noise.

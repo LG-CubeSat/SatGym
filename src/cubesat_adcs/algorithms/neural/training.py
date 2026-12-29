@@ -273,6 +273,7 @@ def train_tracker(
     begin: StarNet | SpikingStarNet | None = None,
     spiking: bool = False,
     guesses: int = 8,
+    keep: str | Path | None = None,
 ) -> StarNet | SpikingStarNet:
     """Learn the sky from made-up star patterns, then polish on rendered images.
 
@@ -281,6 +282,7 @@ def train_tracker(
 
     Shown the whole sky at once, the network learns nothing. It starts with a small range of
     attitudes, and the range grows whenever it does well. ``begin`` continues with a trained one.
+    ``keep`` is a file for a copy of the network every few minutes.
     ``spiking`` trains the small network of integrate-and-fire neurons instead.
     """
     device = frames.device
@@ -365,6 +367,8 @@ def train_tracker(
                 writer.add_scalar("train/median_deg", angle, step)
                 for k, v in test.items():
                     writer.add_scalar(f"check/{k}", v, step)
+            if keep and step % 5000 == 0:
+                save_model(keep, net, half=False)
             text = "  ".join(f"{k} {v:.3f}" for k, v in test.items())
             reach = f"range {math.degrees(within):.0f}"
             if spiking and not polishing:
@@ -504,8 +508,11 @@ def make_tracker(minutes, data, out, logs, workers=8, say=print, spiking=False) 
     name = "star_snn" if spiking else "star_cnn"
     # Its steps are quick on a GPU, so a larger batch costs almost no time.
     how = {"spiking": True, "rate": 3e-3, "batch": 2048, "polish": 0.25} if spiking else {}
-    net = train_tracker(frames, held, minutes, logs=Path(logs) / name, say=say, **how)
     path = Path(out) / f"{name}.pt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    how["keep"] = path.with_suffix(".unfinished.pt")
+    net = train_tracker(frames, held, minutes, logs=Path(logs) / name, say=say, **how)
     # Half precision would move the thresholds of the spiking one.
     save_model(path, net, half=not spiking, minutes=minutes, history=net.history)
+    how["keep"].unlink(missing_ok=True)
     return path
