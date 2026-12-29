@@ -9,10 +9,12 @@ thousands of suggestions can be tested per image.
 from __future__ import annotations
 
 import math
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
+import numpy as np
 import torch
 from torch import Tensor
 from torch.nn import functional as nn
@@ -196,8 +198,30 @@ def sky_index(band, faintest: float, widest: float, year: int, device: str) -> S
     return SkyIndex(band, faintest, widest, float(year), device)
 
 
+def calibration(camera: StarCamera) -> StarCamera:
+    """What a tracker believes about the lens. ``calibration_error_px`` is how far that puts a
+    star from its real place, on average over the image, from each of three causes: the lens
+    moved sideways, its focal length changed with temperature, or its distortion was measured badly.
+    """
+    e = camera.calibration_error_px
+    if not e:
+        return camera
+    g = np.random.default_rng(zlib.crc32(repr(camera.lens_key).encode())).normal(size=4)
+    radius = 0.4 * min(camera.resolution)  # typical distance of a star from the middle, px
+    slope = radius / camera.focal_px
+    x, y = camera.principal_offset_px
+    k1, *others = camera.distortion
+    return camera.model_copy(
+        update={
+            "principal_offset_px": [x + e * g[0], y + e * g[1]],
+            "focal_length_mm": camera.focal_length_mm * (1 + e * g[2] / radius),
+            "distortion": [k1 + e * g[3] / radius / slope**2, *others],
+        }
+    )
+
+
 class CatalogTracker:
-    """Turn images into attitudes. ``cameras`` holds each camera's lens, calibrated on the ground.
+    """Turn images into attitudes. ``cameras`` holds each camera's lens, see :func:`calibration`.
 
     Call it with images [B, H, W], years since J1991.25 [B], the velocity relative to the solar
     system [B, 3] in m/s for aberration, and which camera took each image.
@@ -209,7 +233,7 @@ class CatalogTracker:
     STAR_ERROR = 5.0e-4  # rad, how far a star may be from its place while testing
 
     def __init__(self, cameras: Sequence[StarCamera], device="cpu", faintest: float = 6.5):
-        self.device, self.cameras = device, list(cameras)
+        self.device, self.cameras = device, [calibration(c) for c in cameras]
         self.finder = SpotFinder(cameras[0], device=device)
         self.lens = Lens(self.cameras, device)
         self.faintest = faintest
@@ -220,7 +244,7 @@ class CatalogTracker:
     def reset(self, index: Tensor, cameras: Sequence[StarCamera] | None = None) -> None:
         if cameras is not None:
             for i, c in zip(index.tolist(), cameras, strict=True):
-                self.cameras[i] = c
+                self.cameras[i] = calibration(c)
             self.lens = Lens(self.cameras, self.device)
 
     def __call__(

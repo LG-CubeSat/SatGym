@@ -242,7 +242,11 @@ def test_star_tracker_solves_the_whole_sky_without_a_guess():
     fix = CatalogTracker([CAMERA])(image, scene.years, scene.velocity)
     error = F.error_angle(fix.q_SN, q) * 206265
     assert fix.valid.double().mean() > 0.95
-    assert error[fix.valid].median() < 10 and error[fix.valid].max() < 300
+    # Most of the error is the calibration, which is 0.1 px (14 arcsec) out of date.
+    assert error[fix.valid].median() < 25 and error[fix.valid].max() < 300
+    exact = CAMERA.model_copy(update={"calibration_error_px": 0.0})
+    fix = CatalogTracker([exact])(image, scene.years, scene.velocity)
+    assert (F.error_angle(fix.q_SN, q) * 206265)[fix.valid].median() < 10
     # Aberration is as large as the error that would remain if it were ignored.
     still = CatalogTracker([CAMERA])(image, scene.years)
     assert (F.error_angle(still.q_SN, q) * 206265)[still.valid].median() > 12

@@ -138,7 +138,7 @@ def test_inputs_hold_no_truth(store):
 
 def test_frames_match_the_live_camera(store):
     """Without noise, a frame rendered from disk is the frame the spacecraft took."""
-    quiet = {"shot_noise": False, "read_noise_e": 0, "radiation_hits_cm2_s": 0}
+    quiet = {"shot_noise": False, "read_noise_e": 0, "row_noise_e": 0, "radiation_hits_cm2_s": 0}
     template = SMALL.override({"spacecraft": {"sensors": {"camera": quiet}}})
     folder = store.folder.parent / "quiet"
     frames = FrameDataset(record(template, folder, 3, workers=0), "all", device="cpu")

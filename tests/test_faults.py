@@ -277,9 +277,14 @@ def test_camera_faults(make):
     assert (loud - clean).std() == pytest.approx(20, rel=0.05)
     shifted = (signal({"type": "bias", "size": 30}) - clean).mean().abs()
     assert shifted == pytest.approx(30, abs=0.01)
+    assert (signal({"type": "bias", "size": 30}) - clean).mean() > 0  # never darker than black
+    # Half of the extra noise is a pattern that stays, the rest changes with every image.
+    a, b = (loud - clean).flatten(1)[-2:]
+    assert torch.corrcoef(torch.stack([a, b]))[0, 1] == pytest.approx(0.5, abs=0.1)
     junk = signal({"type": "corruption"})
     rows = ((junk - clean).abs().amax(-1) > 0).float().mean(-1)
     assert ((rows > 0) & (rows <= 0.55)).all()
+    assert rows.max() - rows.min() < 0.05  # the same rows every time
     assert (signal({"type": "failure"}) + 64).max() == 0
 
     turned = crew(make, [{"type": "misalignment", "targets": ["s"], "size": 3}], camera)

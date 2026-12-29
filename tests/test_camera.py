@@ -207,11 +207,69 @@ def test_missing_and_false_stars(make):
 
     none = scene_at(crew(make, stars=False, false_stars=30, **CLEAN))
     r = none[0].renderer
-    g = torch.Generator().manual_seed(0)
-    count = [len(r._false_stars(none[1], g)[0]) for _ in range(200)]
-    assert np.mean(count) == pytest.approx(30, abs=2)
-    assert r.light(none[1]).max() == 0
-    assert r.light(none[1], g).max() > 100
+    assert r.light(none[1]).max() > 100
+    many = crew(make, n=40, stars=False, false_stars=30, **CLEAN)
+    model, scene = scene_at(many)
+    frame, x, y, _ = model.renderer._star_images(scene)
+    seen = (x > -0.5) & (x < 255.5) & (y > -0.5) & (y < 255.5)
+    assert torch.bincount(frame[seen]).double().mean() == pytest.approx(30, abs=3)
+
+
+def test_false_stars_stay_among_the_stars(make):
+    """The camera turns by 1.5 degrees. False stars must move with the sky, not jump."""
+    scenarios = crew(make, rate=(0.0, 0.05, 0.0), stars=False, false_stars=30, **CLEAN)
+    truth = record(scenarios, 0.8)
+    model = SensorBank(scenarios).sensors["s"]
+    seen = []
+    for end in (0.3, 0.8):
+        k = (truth.time[:, 0] - end).abs().argmin()
+        rows = Truth(truth.data[k - model.history : k + 1].transpose(0, 1), truth.layout)
+        _, u, flux = model.renderer.false_stars(model.scene(rows, torch.zeros(1, dtype=torch.long)))
+        seen.append((u, flux))
+    (u, f), (v, g) = seen
+    same = f[:, None] == g
+    assert same.any(1).float().mean() > 0.8
+    i, j = same.nonzero(as_tuple=True)
+    assert torch.rad2deg((u[i] - v[j]).norm(dim=-1)).max() < 0.06
+    assert ((u[i] - v[j]).norm(dim=-1) > 0).float().mean() > 0.3
+
+
+def test_electronics_leave_lasting_and_passing_patterns(make):
+    dark = CLEAN | {"stars": False, "black_level_dn": 200, "gain_e_per_dn": 1}
+    dark |= {"read_noise_e": 5, "read_noise_spread": 0.4, "column_noise_e": 10, "row_noise_e": 4}
+    dark |= {"blinking_pixel_fraction": 0.01, "blinking_pixel_e": 300, "blinking_dwell_s": 1}
+    camera, _ = scene_at(crew(make, **dark))
+    r, g = camera.renderer, torch.Generator().manual_seed(1)
+    zero, one = torch.zeros(1, 256, 256), torch.zeros(1, dtype=torch.long)
+
+    def frames(n, seconds):
+        at = [torch.tensor([seconds(k)], dtype=torch.float64) for k in range(n)]
+        return torch.cat([r.expose(zero, one, g, None, t) for t in at]).double() - 200
+
+    still = frames(200, lambda k: 5.0)
+    mean = still.mean(0)
+    calm = mean.sub(mean.median(0).values).abs() < 5  # pixels that are not at their upper level
+    assert mean.median(0).values.std() == pytest.approx(10, rel=0.15)
+    each = (still - still.median(-1, keepdim=True).values).std(0)  # without the row noise
+    assert each.median() == pytest.approx(5, rel=0.1)
+    assert each[calm].log().std() == pytest.approx(0.4, rel=0.15)
+    assert (still.median(-1).values).std(0).mean() == pytest.approx(4, rel=0.15)
+    # The same pixels are up at once, and later about half of them are others.
+    moving = frames(40, lambda k: 0.5 * k)
+    up = moving - mean.median(0).values > 60
+    ever = up.sum(0) >= 2
+    assert 0.004 < ever.double().mean() < 0.012
+    flips = (up[1:, ever] != up[:-1, ever]).double().mean()
+    assert 0.1 < flips < 0.4
+
+
+def test_new_hot_pixels_stay_and_only_grow(make):
+    camera, scene = scene_at(crew(make, hot_pixel_e_s=50000, **(CLEAN | {"stars": False})))
+    r = camera.renderer
+    masks = [r.render(scene, hot=torch.tensor([f]).double())[0].long() > 70 for f in (0.003, 0.01)]
+    assert masks[0].double().mean() == pytest.approx(0.003, rel=0.25)
+    assert masks[1].double().mean() == pytest.approx(0.01, rel=0.15)
+    assert not (masks[0] & ~masks[1]).any()
 
 
 def looking_at(make, target, **camera):

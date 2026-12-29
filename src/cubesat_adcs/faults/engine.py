@@ -49,6 +49,7 @@ class Effects:
     coupling: Tensor | None = None  # [K, N], extra coil field as a multiple of the normal one
     drop: Tensor | None = None  # [K, N], chance that a sample is lost
     corrupt: Tensor | None = None  # [K, N], chance that a sample is garbage
+    hot: Tensor | None = None  # [K, N], fraction of pixels that turned hot
     frozen: Tensor | None = None  # [K, N], bool
     dead: Tensor | None = None  # [K, N], bool
 
@@ -118,6 +119,8 @@ class FaultEngine:
         elif fault.type in ("bias", "misalignment"):
             d = 3 if fault.type == "misalignment" else d
             vector[:d] = draw[:d] / np.linalg.norm(draw[:d])
+            if kind == "star_camera" and fault.type == "bias":
+                vector[:d] = 1.0  # a light leak or a drifting black level, never less than black
         elif fault.type == "scale":
             vector[:d] = np.sign(draw[:d])
         size = fault.size or SIZES[fault.type][kind]
@@ -337,6 +340,8 @@ class FaultEngine:
                 out[name] = gather(np.add, 0.0, vector, at, (w,))
             elif kind == "sensitivity":
                 out["passed"] = gather(np.multiply, 1.0, 1 - amount.clip(0, 1), at)
+            elif kind == "hot_pixels":
+                out["hot"] = gather(np.maximum, 0.0, amount, at)
             elif kind == "interference":
                 out["coupling"] = gather(np.add, 0.0, amount, at)
             elif kind in ("dropout", "corruption"):

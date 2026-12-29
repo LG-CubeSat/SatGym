@@ -261,31 +261,53 @@ def run_estimators(task: str, level: str, count: int) -> list[dict]:
 
 CAMERA = {
     "nominal": {},
-    "degraded": {"defocus_px": 0.7, "read_noise_e": 20, "false_stars": 3},
+    "degraded": {
+        "defocus_px": 1.0,
+        "read_noise_e": 20,
+        "column_noise_e": 10,
+        "hot_pixel_fraction": 5e-3,
+        "false_stars": 3,
+        "calibration_error_px": 0.3,
+    },
     "severe": {
-        "defocus_px": 1.2,
+        "defocus_px": 2.0,
         "read_noise_e": 40,
+        "column_noise_e": 30,
+        "row_noise_e": 5,
+        "hot_pixel_fraction": 2e-2,
+        "blinking_pixel_fraction": 1e-2,
         "false_stars": 10,
         "missing_star_fraction": 0.15,
-        "hot_pixel_fraction": 1e-3,
+        "calibration_error_px": 1.0,
     },
-    # Never trained on: other optics errors and heavy radiation.
+    # Never trained on: other optics errors, and the radiation above the South Atlantic.
     "held_out": {
         "vignetting": 0.6,
-        "radiation_hits_cm2_s": 60,
+        "radiation_hits_cm2_s": 1000,
         "missing_star_fraction": 0.3,
         "prnu": 0.05,
+        "calibration_error_px": 0.3,
     },
 }
 
 
-def sky_images(level: str, count: int, device: str = "cpu"):
-    """The camera model, then ``count`` images and their scenes, 16 at a time, facing anywhere."""
+def sky_images(level: str | dict, count: int, device: str = "cpu"):
+    """The camera model, then ``count`` images and their scenes, 16 at a time, facing anywhere.
+
+    ``level`` is a benchmark level, or camera settings to change. With them, ``rate_deg_s`` sets
+    how fast the spacecraft turns.
+    """
     from cubesat_adcs.sensors.models import StarCamera
 
+    camera = dict(level if isinstance(level, dict) else CAMERA[level])
+    rate, turning = camera.pop("rate_deg_s", None), {}
+    if rate is not None:
+        speed = {"dist": "direction", "magnitude": math.radians(rate)}
+        turning = {"attitude": {"omega_rad_s": speed}}
     template = ScenarioTemplate(
         {"include": ["preset:train_3u", "preset:camera_mock"], "faults": []}
-        | {"spacecraft": {"sensors": {"camera": CAMERA[level]}}}
+        | turning
+        | {"spacecraft": {"sensors": {"camera": camera}}}
     )
     scenarios = [template.sample(FIRST_SEED + i) for i in range(16)]
     model = StarCamera("camera", scenarios, device)

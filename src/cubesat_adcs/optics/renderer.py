@@ -17,7 +17,7 @@ from cubesat_adcs import frames as F
 from cubesat_adcs.batching import splice
 from cubesat_adcs.config.schema import StarCamera
 from cubesat_adcs.optics import bodies
-from cubesat_adcs.optics.catalog import StarCatalog
+from cubesat_adcs.optics.catalog import YEAR, StarCatalog
 from cubesat_adcs.optics.geometry import Lens
 from cubesat_adcs.optics.photometry import SUN_COLOR, SUN_MAGNITUDE, photon_flux
 from cubesat_adcs.optics.scene import Scene
@@ -28,7 +28,7 @@ BRIGHTEST = 5e5  # e- per pixel from one star, beyond any full well
 SPLATS = 200_000  # star images drawn at once, to bound memory
 ARCSEC2 = (math.pi / 180 / 3600) ** 2
 
-MAPS = 512  # cameras whose pixel maps are kept, about 7 MB each at 512x512
+MAPS = 512  # cameras whose pixel maps are kept, about 9 MB each at 512x512
 
 Layer = Callable[[bodies.View], Tensor]
 
@@ -41,6 +41,12 @@ def scatter(values: Tensor, seed: Tensor) -> Tensor:
         x = (x ^ (x >> shift)) * factor
     x = x & 0xFFFFFFFF
     return (x ^ (x >> 15)).double() / 2**32
+
+
+def normal(values: Tensor, seed: Tensor, stream: int) -> Tensor:
+    """Like :func:`scatter`, but from a normal distribution. Each ``stream`` gives new numbers."""
+    a, b = (scatter(values, seed + 7919 * (stream + k)) for k in (0, 1))
+    return torch.sqrt(-2 * torch.log1p(-a)) * torch.cos(2 * math.pi * b)
 
 
 class Renderer:
@@ -110,7 +116,9 @@ class Renderer:
         )
         pixel_area = param(lambda c: (c.pixel_pitch_um * 1e-6) ** 2)
         self.pixel_e = pixel_area * param(lambda c: c.quantum_efficiency) * self.exposure
-        self.false_stars = param(lambda c: c.false_stars)
+        # False stars are objects all over the sky, so that they stay in place as the camera turns.
+        view = self.width * self.height / self.lens.focal**2
+        self.objects = (param(lambda c: c.false_stars) * 4 * math.pi / view).round().long()
         self.false_range = param(lambda c: c.false_star_magnitudes)
         self.base_temperature = param(lambda c: c.temperature_c)
         self.dark_doubling = param(lambda c: c.dark_doubling_c)
@@ -127,6 +135,9 @@ class Renderer:
 
         self.shot = param(lambda c: float(c.shot_noise)) > 0
         self.read_noise = param(lambda c: c.read_noise_e).float()
+        self.row_noise = param(lambda c: c.row_noise_e).float()
+        self.hot_charge = param(lambda c: c.hot_pixel_e_s * c.exposure_s).float()
+        self.dwell = param(lambda c: c.blinking_dwell_s)
         self.full_well = param(lambda c: c.full_well_e).float()
         self.gain = param(lambda c: c.gain).float()
         self.black = param(lambda c: c.black_level_dn).float()
@@ -150,6 +161,9 @@ class Renderer:
             and not any(x.dsnu or x.hot_pixel_fraction * x.hot_pixel_e_s for x in c),
         }
         self.shared["falloff"] = self.shared["rays"]
+        self.shared["loud"] = not any(x.read_noise_spread for x in c)
+        self.shared["column"] = not any(x.column_noise_e for x in c)
+        self.shared["blink"] = not any(x.blinking_pixel_fraction * x.blinking_pixel_e for x in c)
         rows = min(self.n, max(MAPS, self.batch))
         self.maps: dict[str, Tensor] = {}
         self._slot = torch.full((self.n,), -1, device=self.device)  # camera -> row
@@ -215,7 +229,18 @@ class Renderer:
         rate += torch.where(share < chance, excess * param(lambda c: c.hot_pixel_e_s), 0.0)
         dead = 1 - u[2] < param(lambda c: c.dead_pixel_fraction).double()
         rays = self.lens.rays(camera)
+        share, chance = (
+            scatter(pixel, seed + 7919 * 20).float(),
+            param(lambda c: c.blinking_pixel_fraction),
+        )
+        jump = -torch.log1p(-(share / chance.clamp_min(1e-30)).clamp(max=1 - 1e-6))
+        jump = torch.where(share < chance, jump * param(lambda c: c.blinking_pixel_e), 0.0)
         return {
+            "loud": torch.exp(
+                param(lambda c: c.read_noise_spread) * normal(pixel, seed, 10)
+            ).float(),
+            "column": normal(pixel[:1], seed, 12).float() * param(lambda c: c.column_noise_e),
+            "blink": jump,
             "shade": shade,
             "response": response.clamp_min(0).masked_fill(dead, 0),
             "dark": rate * param(lambda c: c.exposure_s),
@@ -265,30 +290,22 @@ class Renderer:
 
     # ------------------------------------------------------------ light
 
-    def light(self, scene: Scene, generator: torch.Generator | None = None) -> Tensor:
-        """Expected photoelectrons per pixel [B, H, W], without dark current.
-
-        Everything here is certain except false stars, which need a generator.
-        """
+    def light(self, scene: Scene) -> Tensor:
+        """Expected photoelectrons per pixel [B, H, W], without dark current."""
         camera = scene.camera
         even = self.sky[camera].float()[:, None, None] * self.map("falloff", camera)
-        focused = self._stars(scene, generator) + even
+        focused = self._stars(scene) + even
         self._add_bodies(scene, focused)
         focused *= self.map("shade", camera)
         if (self.stray[:, 0] + self.stray[:, 2]).any() or self.ghosts.numel():
             focused += self._stray(scene)
         return focused * self.map("response", camera)
 
-    def _stars(self, scene: Scene, generator) -> Tensor:
+    def _stars(self, scene: Scene) -> Tensor:
         total = torch.zeros(
             len(scene) * self.height * self.width, dtype=torch.int32, device=self.device
         )
         frame, x, y, electrons = self._star_images(scene)
-        if generator is not None and self.false_stars.any():
-            extra = self._false_stars(scene, generator)
-            frame, x, y, electrons = (
-                torch.cat(pair) for pair in zip((frame, x, y, electrons), extra, strict=True)
-            )
         for i in range(0, len(frame), SPLATS):
             part = slice(i, i + SPLATS)
             self._splat(total, scene.camera, frame[part], x[part], y[part], electrons[part])
@@ -310,6 +327,17 @@ class Renderer:
 
     def _unhidden(self, scene, frame, star, u):
         """Drop stars behind the Earth, Moon or Sun, and those this camera is set to miss."""
+        camera = scene.camera[frame]
+        blocked = self._blocked(scene, frame, u)
+        if self.hidden.any():
+            blocked |= scatter(self.catalog.hip[star], self.seeds[camera]) < self.hidden[camera]
+        keep = ~blocked
+        frame, star, u = frame[keep], star[keep], u[keep]
+        beta = scene.velocity[frame] / LIGHT * self.aberration[scene.camera[frame], None]
+        return frame, star, F.normalize(u + beta)
+
+    def _blocked(self, scene: Scene, frame: Tensor, u: Tensor) -> Tensor:
+        """Whether the Earth, Moon or Sun hides these directions."""
         r = scene.position[frame]
         # Same ellipsoid as the rendered Earth: stretch the polar axis to make it a sphere.
         k, pole = bodies.EARTH_A / bodies.EARTH_B - 1, scene.pole[frame]
@@ -321,18 +349,51 @@ class Renderer:
             offset = body[frame] - r
             distance = offset.norm(dim=-1)
             blocked |= F.dot(u, offset) / distance > torch.cos(torch.asin(radius / distance))
-        camera = scene.camera[frame]
-        blocked &= self.show_bodies[camera]
-        if self.hidden.any():
-            blocked |= scatter(self.catalog.hip[star], self.seeds[camera]) < self.hidden[camera]
-        keep = ~blocked
-        frame, star, u = frame[keep], star[keep], u[keep]
-        beta = scene.velocity[frame] / LIGHT * self.aberration[scene.camera[frame], None]
-        return frame, star, F.normalize(u + beta)
+        return blocked & self.show_bodies[scene.camera[frame]]
+
+    def false_stars(self, scene: Scene) -> tuple[Tensor, Tensor, Tensor]:
+        """Frame index, inertial direction and flux of planets, satellites and debris in view.
+
+        Every camera has its own set. Half stay fixed among the stars, and half drift by up to
+        0.1 degrees per second.
+        """
+        most = int(self.objects[scene.camera].max()) if len(scene) else 0
+        if not most:
+            empty = scene.years[:0]
+            return empty.long(), empty[:, None].expand(0, 3), empty
+        k = torch.arange(most, device=self.device)[None]
+        seed = self.seeds[scene.camera][:, None]
+        a, b, c, d, e, f = (scatter(k, seed + 7919 * (30 + i)) for i in range(6))
+
+        def sphere(z: Tensor, turn: Tensor) -> Tensor:
+            z, turn = 2 * z - 1, 2 * math.pi * turn
+            flat = (1 - z * z).clamp_min(0).sqrt()
+            return torch.stack([flat * torch.cos(turn), flat * torch.sin(turn), z], -1)
+
+        u = sphere(a, b)
+        side = F.normalize(F.cross(u, sphere(c, d)))
+        rate = math.radians(0.1) * (2 * e - 1).clamp_min(0)  # rad/s
+        angle = (rate * (scene.years * YEAR)[:, None] % (2 * math.pi))[..., None]
+        u = u * torch.cos(angle) + side * torch.sin(angle)
+        axis = torch.tensor([0.0, 0.0, 1.0], dtype=torch.float64, device=self.device)
+        boresight = F.rotate(F.conj(scene.middle), axis)
+        limit = torch.cos((self.lens.reach[scene.camera] + scene.turn / 2 + 0.0175).clamp(max=1.5))
+        near = (u * boresight[:, None]).sum(-1) > limit[:, None]
+        near &= k < self.objects[scene.camera][:, None]
+        frame, which = near.nonzero(as_tuple=True)
+        u = u[frame, which]
+        low, high = self.false_range[scene.camera[frame]].unbind(-1)
+        flux = self.unit_flux * 10 ** (-0.4 * (low + (high - low) * f[frame, which]))
+        keep = ~self._blocked(scene, frame, u)
+        return frame[keep], u[keep], flux[keep]
 
     def _star_images(self, scene: Scene):
         """Every star as a row of images along its trail."""
         frame, star, u = self.visible_stars(scene)
+        flux = self.star_flux[star]
+        if self.objects.any():
+            extra = self.false_stars(scene)
+            frame, u, flux = (torch.cat(x) for x in zip((frame, u, flux), extra, strict=True))
         camera = scene.camera[frame]
 
         def seen(which: Tensor, s: Tensor) -> Tensor:
@@ -355,23 +416,12 @@ class Renderer:
         s = (order + 0.5) / count[which]
         ray = seen(which, s)
         pixel = self.lens.project(ray, camera[which])
-        rate = self.star_flux[star] * self.collect[camera]
+        rate = flux * self.collect[camera]
         electrons = (rate / count)[which] * ray[:, 2].clamp_min(0)
         margin = 5 * float(self.sigma.max()) + 2
         size = torch.tensor([self.width, self.height], device=self.device)
         inside = (ray[:, 2] > 0.05) & ((pixel > -margin) & (pixel < size + margin)).all(-1)
         return frame[which][inside], pixel[inside, 0], pixel[inside, 1], electrons[inside]
-
-    def _false_stars(self, scene: Scene, generator):
-        mean = self.false_stars[scene.camera]
-        count = torch.poisson(mean, generator=generator).long()
-        frame = torch.arange(len(scene), device=self.device).repeat_interleave(count)
-        u = torch.rand(3, len(frame), generator=generator, dtype=torch.float64, device=self.device)
-        camera = scene.camera[frame]
-        low, high = self.false_range[camera].unbind(-1)
-        flux = self.unit_flux * 10 ** (-0.4 * (low + (high - low) * u[2]))
-        x, y = u[0] * self.width - 0.5, u[1] * self.height - 0.5
-        return frame, x, y, flux * self.collect[camera]
 
     def _splat(self, total: Tensor, cameras: Tensor, frame, x, y, electrons) -> None:
         """Add Gaussian spots, integrated over each pixel."""
@@ -507,20 +557,29 @@ class Renderer:
         camera: Tensor,
         generator: torch.Generator | None,
         temperature: Tensor | None = None,
+        seconds: Tensor | None = None,
+        hot: Tensor | None = None,
     ) -> Tensor:
         """Turn expected photoelectrons into raw counts. Without a generator there is no noise.
 
         ``temperature`` [B] replaces the configured one, which only affects dark current.
+        ``seconds`` [B] is when each frame was taken, which decides the state of blinking pixels.
+        ``hot`` [B] is an extra fraction of pixels that radiation has turned hot. Pixels that are
+        hot at one fraction are also hot at any larger one.
         """
 
         def each(x: Tensor) -> Tensor:
             return x[camera][:, None, None]
 
         dark = self.map("dark", camera)
+        if hot is not None and hot.any():
+            dark = dark + self._new_hot_pixels(camera, hot)
         if temperature is not None:
             warmer = (temperature - self.base_temperature[camera]) / self.dark_doubling[camera]
             dark = dark * torch.exp2(warmer).float()[:, None, None]
         charge = light + dark
+        if seconds is not None:
+            self._blink(charge, camera, seconds)
         if generator is not None:
             charge = self._shot_noise(charge, camera, generator)
             if self.hits.any():
@@ -528,9 +587,36 @@ class Renderer:
         charge = torch.minimum(charge, each(self.full_well))
         if generator is not None:
             normal = torch.randn_like(charge, generator=generator)
-            charge += normal.mul_(each(self.read_noise))
+            charge += normal.mul_(self.map("loud", camera)).mul_(each(self.read_noise))
+            if self.row_noise.any():
+                row = torch.randn(
+                    len(charge), self.height, 1, generator=generator, device=charge.device
+                )
+                charge += row * each(self.row_noise)
+        charge = charge + self.map("column", camera)
         counts = charge.div_(each(self.gain)).add_(each(self.black)).round_()
         return counts.clamp_(0, self.top).to(torch.uint16)
+
+    def _new_hot_pixels(self, camera: Tensor, fraction: Tensor) -> Tensor:
+        """Extra dark charge [B, H, W] of pixels damaged since the camera was made."""
+        pixel = torch.arange(self.height * self.width, device=self.device)
+        pixel = pixel.view(1, self.height, self.width)
+        seed = self.seeds[camera][:, None, None]
+        damaged = scatter(pixel, seed + 7919 * 25) < fraction[:, None, None]
+        size = -torch.log1p(-scatter(pixel, seed + 7919 * 26).clamp(max=1 - 1e-9))
+        return (damaged * size).float() * self.hot_charge[camera][:, None, None]
+
+    def _blink(self, charge: Tensor, camera: Tensor, seconds: Tensor) -> None:
+        """Add the charge of blinking pixels that are at their upper level now."""
+        blink = self.map("blink", camera).expand(charge.shape)
+        frame, row, column = blink.nonzero(as_tuple=True)
+        if not len(frame):
+            return
+        pixel, seed = row * self.width + column, self.seeds[camera[frame]]
+        phase = scatter(pixel, seed + 7919 * 22)
+        turn = (seconds[frame] / self.dwell[camera[frame]] + phase).floor().long()
+        up = scatter(pixel + 1000003 * (turn % 2**20), seed + 7919 * 23) < 0.5
+        charge[frame[up], row[up], column[up]] += blink[frame[up], row[up], column[up]]
 
     def _shot_noise(self, mean: Tensor, camera: Tensor, generator: torch.Generator) -> Tensor:
         """Poisson noise. Above a mean of 1000 a normal distribution stands in for it."""
@@ -579,15 +665,18 @@ class Renderer:
         generator: torch.Generator | None = None,
         passed: Tensor | None = None,  # [B], fraction of the light that a worn camera still sees
         temperature: Tensor | None = None,  # [B], degC
+        hot: Tensor | None = None,  # [B], fraction of pixels that radiation has turned hot
     ) -> Tensor:
         """Raw frames [B, H, W], uint16."""
         parts = [torch.empty(0, self.height, self.width, dtype=torch.uint16, device=self.device)]
         for i in range(0, len(scene), self.batch):
             at = slice(i, i + self.batch)
             part = scene[at]
-            light = self.light(part, generator)
+            light = self.light(part)
             if passed is not None:
                 light *= passed[at, None, None].float()
             warm = None if temperature is None else temperature[at]
-            parts.append(self.expose(light, part.camera, generator, warm))
+            new = None if hot is None else hot[at]
+            time = part.years * YEAR
+            parts.append(self.expose(light, part.camera, generator, warm, time, new))
         return torch.cat(parts)

@@ -22,19 +22,53 @@ from torch.nn import functional as nnf
 
 from cubesat_adcs.algorithms.neural.tracker import StarPatterns
 
+TILE = 16  # pixels
+
+
+def _median(x: Tensor, dim: int) -> Tensor:
+    return x.sort(dim).values.narrow(dim, x.shape[dim] // 2, 1)
+
+
+def starlight(image: Tensor, black: float) -> Tensor:
+    """Raw images [B, H, W] with only the light of stars left, in counts [B, H, W].
+
+    The flight computer does this before the chip. It is a handful of passes over the image, and
+    needs neither a star catalogue nor a list of bad pixels:
+
+    1. Take away the background: the median of every 16 x 16 tile, then of every column and row,
+       which removes the stripes of the electronics.
+    2. Drop pixels that are bright alone. The lens spreads a star over several, so these are hot.
+    3. Keep only places that stand out from the noise of their own tile.
+    """
+    b, h, w = image.shape
+    x = image.float() - black
+    tiles = x.reshape(b, h // TILE, TILE, w // TILE, TILE).transpose(2, 3)
+    ordered = tiles.flatten(3).sort(-1).values
+    middle = ordered[..., TILE**2 // 2]
+    x = (tiles - middle[..., None, None]).transpose(2, 3).reshape(b, h, w)
+    x = x - _median(x, 1)
+    x = x - _median(x, 2)
+    # One sigma of the noise in each tile. Stars cover too few pixels to change it.
+    noise = (middle - ordered[..., TILE**2 * 16 // 100]).clamp_min(1.0)
+    noise = noise.repeat_interleave(TILE, 1).repeat_interleave(TILE, 2)
+    x = torch.where(9 * _mean3(x) - x > x, x, 0.0)
+    lit = _mean3(x) > 1.5 * noise  # 4.5 sigma of a mean of nine pixels
+    return x.clamp_min(0) * nnf.max_pool2d(lit.float()[:, None], 3, 1, 1)[:, 0]
+
+
+def _mean3(x: Tensor) -> Tensor:
+    return nnf.avg_pool2d(x[:, None], 3, 1, 1)[:, 0]
+
 
 def to_bytes(image: Tensor, black: float, side: int) -> Tensor:
-    """Raw image [B, H, H] to the 8-bit input of the network [B, 1, side, side].
-
-    The flight computer adds up squares of pixels, then looks the sum up in a table. The table
-    keeps faint stars above the noise without cutting off bright ones.
-    """
+    """Raw image [B, H, H] to the 8-bit input of the network [B, 1, side, side]."""
     n = image.shape[-1] // side
-    return compress(n * n * (nnf.avg_pool2d(image.float()[:, None], n) - black))
+    return compress(n * n * nnf.avg_pool2d(starlight(image, black)[:, None], n))
 
 
 def compress(x: Tensor) -> Tensor:
-    return (16 + 24 * torch.asinh(x / 12)).round().clamp(0, 255)
+    """Fine steps for faint stars and coarse ones for bright stars. Darkness is zero."""
+    return (30 * torch.asinh(x / 12)).round().clamp(0, 255)
 
 
 class _Fire(torch.autograd.Function):
@@ -181,10 +215,19 @@ SHAPE = (
 class SpikingStarNet(nn.Module):
     """8-bit image [B, 1, side, side] to a matrix [B, 3, 3] near the attitude, and log sigma [B, 3].
 
-    ``most`` is the number of times a neuron may fire for one image: 15, 3 or 1.
+    ``most`` is the number of times a neuron may fire for one image: 15, 3 or 1. Many patches of
+    sky look alike, so the network makes several ``guesses`` with a score, and the best one counts.
     """
 
-    def __init__(self, black: float, side: int = 128, shape=SHAPE, dense=(512,), most: int = 15):
+    def __init__(
+        self,
+        black: float,
+        side: int = 128,
+        shape=SHAPE,
+        dense=(512,),
+        most: int = 15,
+        guesses: int = 8,
+    ):
         super().__init__()
         shape = tuple(tuple(s) for s in shape)
         self.settings = {
@@ -193,7 +236,9 @@ class SpikingStarNet(nn.Module):
             "shape": shape,
             "dense": tuple(dense),
             "most": most,
+            "guesses": guesses,
         }
+        self.guesses = guesses
         self.black, self.side = black, side
         layers, before = [], 1
         for k, (filters, kernel, stride, pool) in enumerate(shape):
@@ -204,7 +249,7 @@ class SpikingStarNet(nn.Module):
         for units in dense:
             layers.append(IFLayer(before, units, 0, most=most))
             before = units
-        self.layers, self.readout = nn.ModuleList(layers), Readout(before, 12, most)
+        self.layers, self.readout = nn.ModuleList(layers), Readout(before, 10 * guesses + 3, most)
 
     def prepare(self, image: Tensor) -> Tensor:
         return to_bytes(image, self.black, self.side)
@@ -216,11 +261,14 @@ class SpikingStarNet(nn.Module):
             x = layer(x)
             self.fired.append(x.detach())
         self.potential = self.readout(x)
-        return self.split(self.readout.read(self.potential))
+        self.every, self.score, log_sigma = self.split(self.readout.read(self.potential))
+        best = self.score.argmax(-1)
+        return self.every[torch.arange(len(best), device=best.device), best], log_sigma
 
-    @staticmethod
-    def split(y: Tensor) -> tuple[Tensor, Tensor]:
-        return y[:, :9].unflatten(1, (3, 3)), y[:, 9:].clamp(-9.0, 1.5)
+    def split(self, y: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        """Matrices [B, guesses, 3, 3], their scores [B, guesses], and log sigma of the best."""
+        k = self.guesses
+        return y[:, : 9 * k].unflatten(1, (k, 3, 3)), y[:, 9 * k : -3], y[:, -3:].clamp(-9.0, 1.5)
 
     def forward(self, image: Tensor) -> tuple[Tensor, Tensor]:
         return self.solve(self.prepare(image))
@@ -242,7 +290,7 @@ class SpikingStarNet(nn.Module):
         spikes = [f.permute(0, 2, 3, 1) for f in self.fired] + [self.potential[:, None, None]]
         out |= {f"spikes_{k}": v.to(torch.int32) for k, v in enumerate(spikes)}
         out |= {"images": x.permute(0, 2, 3, 1).byte(), "layers": len(parts), "black": self.black}
-        out |= {"side": self.side, "most": self.settings["most"]}
+        out |= {"side": self.side, "most": self.settings["most"], "guesses": self.guesses}
         out |= {"scale": self.readout.scale(), "offset": self.readout.offset}
         arrays = {k: v.cpu().numpy() if isinstance(v, Tensor) else v for k, v in out.items()}
         np.savez_compressed(path, **arrays)
@@ -255,32 +303,49 @@ class StarImages(StarPatterns):
         super().__init__(cameras, device)
         self.side = side
 
-    def batch(self, n: int, extra: float = 3.0, within: float = math.pi) -> tuple[Tensor, Tensor]:
+    def batch(self, n: int, extra: float = 10.0, within: float = math.pi, wear: float = 1.0):
+        """8-bit images [n, 1, side, side] and true attitudes.
+
+        Each image comes from a camera with its own wear, from none up to ``wear``: noise that
+        hides faint stars, blur, lost light, false and missing stars, and the Earth in the way.
+        ``extra`` is the largest mean number of false stars.
+        """
         device, side, ratio = self.device, self.side, self.lens.width / self.side
-        frame, place, light, real, q = self.stars(n, extra, within)
-        blur = torch.where(real, self.blur, 0.3) / ratio
-        place = (place + 0.5) / ratio  # pixel edges are whole numbers
+
+        def vary(low: float, high: float) -> Tensor:
+            """A number for every image, evenly spread in its logarithm."""
+            return low * (high / low) ** (wear * torch.rand(n, device=device))
+
+        frame, place, light, _, q = self.stars(n, extra * float(torch.rand(())), within)
+        noise, blur, dim = vary(1.2, 8.0), vary(self.blur, 2.5), 1 / vary(1.0, 3.0)
+        light = light * dim[frame] + 5 * noise[frame] * torch.randn_like(light)
+        # The same limit as in starlight(): the mean of nine pixels against the noise.
+        within_nine = torch.erf(1.5 / (math.sqrt(2) * blur)).square()
+        seen = light * within_nine[frame] / 9 > 1.5 * noise[frame]
+        seen &= (
+            torch.rand(len(light), device=device)
+            > 0.15 * wear * torch.rand(n, device=device)[frame]
+        )
+        # In a quarter of the images, the Earth covers everything beyond a line.
+        turn, edge = 2 * math.pi * torch.rand(n, device=device), torch.rand(n, device=device)
+        edge = torch.where(torch.rand(n, device=device) < 0.25 * wear, 1.2 * edge - 0.2, 9.0)
+        half = self.lens.width / 2
+        x, y = (place / half - 1).unbind(-1)
+        seen &= x * torch.cos(turn[frame]) + y * torch.sin(turn[frame]) < edge[frame]
+        frame, place, light, blur = frame[seen], place[seen], light[seen], blur[frame[seen]]
+
+        blur, place = blur / ratio, (place + 0.5) / ratio  # pixel edges are whole numbers
         near = torch.arange(-2, 3, device=device)
         first = place.floor()
         at = first[..., None] + near  # [star, 2, 5]
         low = (at - place[..., None]) / blur[:, None, None]
         high = (at + 1 - place[..., None]) / blur[:, None, None]
         part = torch.special.ndtr(high) - torch.special.ndtr(low)
+        part = 0.96 * torch.where(part > 0.03, part, 0.0)  # faint edges stay below the limit
         patch = light[:, None, None] * part[:, 1, :, None] * part[:, 0, None, :]
         column, row = at[:, 0, None, :].expand_as(patch), at[:, 1, :, None].expand_as(patch)
         ok = (column >= 0) & (column < side) & (row >= 0) & (row < side)
         index = (frame[:, None, None] * side + row.long()) * side + column.long()
         out = torch.zeros(n * side * side, device=device)
         out.index_add_(0, index[ok], patch[ok])
-        out = out.view(n, 1, side, side)
-        # Sky, dark current and stray light: a level and a slope, mostly small.
-        glow = 4 + 3 * torch.randn(n, 3, 1, 1, device=device).square()
-        ramp = torch.linspace(-1, 1, side, device=device)
-        sign = torch.randint(0, 2, (n, 2, 1, 1), device=device) * 2 - 1
-        out = out + ratio**2 / 4 * glow[:, :1] * (
-            1
-            + sign[:, :1] * (glow[:, 1:2] - 4) / 6 * ramp
-            + sign[:, 1:] * (glow[:, 2:] - 4) / 6 * ramp[:, None]
-        ).clamp(min=0)
-        noise = ((ratio * self.noise) ** 2 + out.clamp(min=0) / self.gain).sqrt()
-        return compress(out + noise * torch.randn_like(out)), q
+        return compress(out.view(n, 1, side, side)), q

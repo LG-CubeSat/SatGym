@@ -75,6 +75,8 @@ _ANY = (*SIZES["noise"],)
 SIZES |= {kind: dict.fromkeys(_ANY, 1.0) for kind in ("dropout", "corruption")}
 # On whenever severity is above zero. An actuator that is frozen repeats its last command.
 SIZES |= {kind: dict.fromkeys((*_ANY, "actuator"), 1.0) for kind in ("frozen", "failure")}
+# Fraction of a detector's pixels that radiation has turned hot. They stay hot.
+SIZES |= {"hot_pixels": {"star_camera": 0.01}}
 FAULT_TYPES = tuple(SIZES)
 ACTUATORS = ("magnetorquers", "wheels", "thrusters")
 
@@ -133,6 +135,7 @@ class Fault(Model):
         "corruption",
         "frozen",
         "failure",
+        "hot_pixels",
     ]
     targets: list[str] = Field(min_length=1)
     severity: Fraction = 1.0

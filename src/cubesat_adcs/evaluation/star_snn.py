@@ -17,8 +17,7 @@ from torch import Tensor
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.library import TITLES, models_dir
-from cubesat_adcs.algorithms.neural.tracker import StarNet
-from cubesat_adcs.algorithms.neural.training import FLOODED, load_tracker
+from cubesat_adcs.algorithms.neural.training import is_flooded, load_tracker
 from cubesat_adcs.evaluation.bench import CAMERA, sky_images, star_trackers
 
 INK, MUTED = "#191919", "#666666"
@@ -33,23 +32,21 @@ def test_images(count: int, level: str = "nominal", device: str = "cpu") -> tupl
     return tuple(torch.cat(x)[:count] for x in zip(*pairs, strict=True))
 
 
-def compare(level: str, count: int, device: str) -> tuple[dict, dict, Tensor, Tensor]:
-    """Errors in degrees [method][image], images without an answer, flooded images, attitudes."""
+def compare(level: str, count: int, device: str) -> tuple[dict, dict, Tensor]:
+    """Errors in degrees [method][image], images without an answer, and flooded images."""
     images = sky_images(level, count, device)
     cameras = next(images).configs
     trackers = star_trackers(cameras, device)
-    light = StarNet(float(cameras[0].black_level_dn), 1.9, size=8).to(device)
+    black = float(cameras[0].black_level_dn)
     error, silent, flooded = {k: [] for k in trackers}, {k: [] for k in trackers}, []
-    truth = []
     for image, scene in images:
-        truth.append(scene.middle.cpu())
-        flooded.append((light.cells(image)[:, 0] > 0).flatten(1).float().mean(-1).cpu() > FLOODED)
+        flooded.append(is_flooded(image, black).cpu())
         for k, f in trackers.items():
             fix = f(image, scene.years, scene.velocity, scene.camera)
             error[k].append(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle)).cpu())
             silent[k].append(~fix.valid.cpu())
     join = lambda d: {k: torch.cat(v) for k, v in d.items()}
-    return join(error), join(silent), torch.cat(flooded), torch.cat(truth)
+    return join(error), join(silent), torch.cat(flooded)
 
 
 def summary(name: str, level: str, error: Tensor, silent: Tensor) -> dict:
@@ -136,18 +133,11 @@ def run(out: str | Path, count: int = 2048, device: str | None = None, say=print
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    rows, clear, every, skies = [], {}, None, None
+    rows, clear, share = [], {}, None
     for level in CAMERA:
-        error, silent, bright, truth = compare(
-            level, count if level == "nominal" else count // 4, device
-        )
+        error, silent, flooded = compare(level, count if level == "nominal" else count // 4, device)
         if level == "nominal":
-            every, skies = bright, truth
-        # Every level shows the same skies. Strong noise looks like a flooded image, so the
-        # nominal image of a sky decides whether it is one.
-        if not torch.allclose(truth, skies[: len(truth)]):
-            raise RuntimeError(f"the {level} images show other skies")
-        flooded = every[: len(truth)]
+            share = flooded.double().mean().item()
         seen = {k: e[~flooded] for k, e in error.items()}
         rows += [summary(k, level, e, silent[k][~flooded]) for k, e in seen.items()]
         if level == "nominal":
@@ -161,7 +151,7 @@ def run(out: str | Path, count: int = 2048, device: str | None = None, say=print
         net(image)
     report = {
         "images": count,
-        "flooded": every.double().mean().item(),
+        "flooded": share,
         "trained_minutes": about.get("minutes"),
         "weights": sum(p.numel() for n, p in net.named_parameters() if n.endswith("weight")),
         "neurons": sum(f[0].numel() for f in net.fired),
