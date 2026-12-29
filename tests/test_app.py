@@ -1,6 +1,9 @@
 import base64
 import io
+import re
+from html import unescape
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import pytest
 from PIL import Image
@@ -8,6 +11,8 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from cubesat_adcs.app.server import create_app
+from cubesat_adcs.app.session import controllers_for
+from cubesat_adcs.config import ScenarioTemplate
 
 ROOT = Path(__file__).parents[1]
 
@@ -46,6 +51,23 @@ def test_pages_and_listings(client):
     assert {r["method"] for r in progress["spiking"]["results"]} >= {"Learned, spiking", "TRIAD"}
     assert client.get("/api/plots/spiking.png").status_code == 200
     assert client.get("/api/plots/..%2f..%2fpyproject.toml").status_code == 404
+
+
+def test_the_guide_matches_the_app(client):
+    page = client.get("/guide/index.html").text
+    assert 'href="/guide/index.html"' in client.get("/").text
+    for picture in re.findall(r'src="([^"]+)"', page):
+        assert client.get(f"/guide/{picture}").status_code == 200, picture
+    parts = set(re.findall(r'<section id="([^"]+)"', page))
+    assert parts == set(re.findall(r'<a href="#([^"]+)"', page))
+    known = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"]}
+    runs = [dict(parse_qsl(unescape(r))) for r in re.findall(r'class="run" href="#([^"]+)"', page)]
+    assert len(runs) == 4
+    for run in runs:
+        scenario = ScenarioTemplate.load(f"configs/scenarios/{run['scenario']}.yaml").sample(0)
+        assert run["scenario"] in known
+        assert run["controller"] in controllers_for(scenario)
+        assert run["estimator"] in ("none", "mekf")
 
 
 def test_run_a_scenario_live(client):

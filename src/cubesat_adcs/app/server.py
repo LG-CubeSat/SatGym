@@ -121,14 +121,16 @@ class Validation:
         )
 
 
-SPIKING = Path("docs/benchmarks/spiking")  # made by evaluation/spiking.py
+# Made by evaluation/spiking.py and evaluation/star_snn.py.
+STUDIES = {name: Path("docs/benchmarks") / name for name in ("spiking", "star_snn")}
 
 
-def spiking() -> dict | None:
-    """How the spiking filter did beside the others on flights that training never saw."""
-    if not (SPIKING / "spiking.png").exists() or not (SPIKING / "spiking.json").exists():
+def study(name: str) -> dict | None:
+    """How a spiking network did beside other methods on cases that training never saw."""
+    folder = STUDIES[name]
+    if not (folder / f"{name}.png").exists() or not (folder / f"{name}.json").exists():
         return None
-    data = json.loads((SPIKING / "spiking.json").read_text("utf-8"))
+    data = json.loads((folder / f"{name}.json").read_text("utf-8"))
     data["results"] = [
         r | {"method": TITLES.get(r["method"], r["method"])} for r in data["results"]
     ]
@@ -219,7 +221,7 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
                 "phases": phases,
                 "validation": validation.report(),
                 "benchmark": results,
-                "spiking": spiking(),
+                **{name: study(name) for name in STUDIES},
             }
         )
 
@@ -231,8 +233,8 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
 
     async def plot(request: Request):
         folder, name = validation.folder(), request.path_params["name"]
-        if name == "spiking.png":
-            folder = SPIKING
+        if name.removesuffix(".png") in STUDIES:
+            folder = STUDIES[name.removesuffix(".png")]
         if folder is None or name not in {p.name for p in folder.glob("*.png")}:
             return JSONResponse({"error": "not found"}, 404)
         return FileResponse(folder / name, headers={"Cache-Control": "no-cache"})

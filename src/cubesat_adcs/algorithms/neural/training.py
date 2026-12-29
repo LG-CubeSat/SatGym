@@ -13,6 +13,7 @@ from torch import Tensor
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.neural.fusion import Evidence, FrontEnd, FusionNet
+from cubesat_adcs.algorithms.neural.spiking_tracker import SpikingStarNet, StarImages
 from cubesat_adcs.algorithms.neural.tracker import StarNet, StarPatterns, nearest_rotation
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.simulation import Simulation
@@ -215,9 +216,10 @@ def _writer(logs):
     return SummaryWriter(str(logs))
 
 
-def load_tracker(path: str | Path, device="cpu") -> StarNet:
+def load_tracker(path: str | Path, device="cpu") -> StarNet | SpikingStarNet:
     saved = torch.load(path, map_location=device, weights_only=True)
-    net = StarNet(**saved["settings"]).to(device)
+    kind = SpikingStarNet if "most" in saved["settings"] else StarNet
+    net = kind(**saved["settings"]).to(device)
     net.load_state_dict(saved["state"])
     return net.eval()
 
@@ -246,8 +248,9 @@ def train_tracker(
     logs: str | Path | None = None,
     seed: int = 0,
     say: Callable[[str], None] = print,
-    begin: StarNet | None = None,
-) -> StarNet:
+    begin: StarNet | SpikingStarNet | None = None,
+    spiking: bool = False,
+) -> StarNet | SpikingStarNet:
     """Learn the sky from made-up star patterns, then polish on rendered images.
 
     ``frames`` and ``held`` are :class:`FrameDataset`, best with ``reorient=True`` so that a few
@@ -255,42 +258,54 @@ def train_tracker(
 
     Shown the whole sky at once, the network learns nothing. It starts with a small range of
     attitudes, and the range grows whenever it does well. ``begin`` continues with a trained one.
+    ``spiking`` trains the small network of integrate-and-fire neurons instead.
     """
     device = frames.device
     torch.manual_seed(seed)
     camera = frames.model.configs[0]
     noise = (camera.read_noise_e**2 + 10 * camera.gain) ** 0.5 / camera.gain + 0.3
     width, height = camera.resolution
-    net = begin or StarNet(float(camera.black_level_dn), noise, height, width, size)
-    net = net.to(device).train()
-    patterns = StarPatterns(frames.model.configs, device)
+    black = float(camera.black_level_dn)
+    if begin is None:
+        begin = SpikingStarNet(black) if spiking else StarNet(black, noise, height, width, size)
+        within = 0.1  # rad
+    else:
+        spiking, within = isinstance(begin, SpikingStarNet), math.pi
+    net = begin.to(device).train()
+    if spiking:
+        patterns = StarImages(frames.model.configs, device, net.side)
+    else:
+        patterns = StarPatterns(frames.model.configs, device)
+    net.history = []  # minutes, median and 95% error in degrees
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.01, fused=True)
     writer, start, step, seen, epoch = _writer(logs), time.perf_counter(), 0, 0, 0
     recent: list[Tensor] = []
-    rendered, within = iter(()), 0.1 if begin is None else math.pi  # rad
+    rendered = iter(())
     while (done := (time.perf_counter() - start) / 60 / minutes) < 1:
         first = 1 - polish
         polishing = done >= first
         if polishing:
             now, top = (done - first) / polish, 0.3 * rate
+            if spiking:
+                net.fix_thresholds()
             item = next(rendered, None)
             if item is None:
                 frames.set_epoch(epoch)
-                rendered = iter(frames.loader(128, seed=seed + epoch))
+                rendered = iter(frames.loader(batch // 6, seed=seed + epoch))
                 epoch += 1
                 item = next(rendered)
             with torch.no_grad():
-                cells, q = net.cells(item["inputs"]["image"]), item["targets"]["q_SN"]
+                x, q = net.prepare(item["inputs"]["image"]), item["targets"]["q_SN"]
             # Mixed with made-up ones, which keep the whole sky in memory.
             more, extra = patterns.batch(batch - len(q))
-            cells, q = torch.cat([cells, more]), torch.cat([q.float(), extra])
+            x, q = torch.cat([x, more]), torch.cat([q.float(), extra])
         else:
             now, top = done / first, rate
-            cells, q = patterns.batch(batch, within=within)
+            x, q = patterns.batch(batch, within=within)
         for group in optimizer.param_groups:
             group["lr"] = top * min(1, (step + 1) / 500) * (1 - 0.97 * now)
         with torch.autocast(device.type, torch.bfloat16):
-            m, log_sigma = net.solve(cells)
+            m, log_sigma = net.solve(x)
         loss, error = tracker_loss(m, log_sigma, q)
         optimizer.zero_grad()
         loss.backward()
@@ -300,12 +315,14 @@ def train_tracker(
         step, seen = step + 1, seen + len(q)
         growing = step % 20 == 0 and within < math.pi and not polishing
         # Guessing the middle would give an error near 0.8 of the range.
-        if growing and torch.cat(recent[-5:]).median().item() < 0.25 * min(within, 0.6):
+        good = 0.35 if spiking else 0.25
+        if growing and torch.cat(recent[-5:]).median().item() < good * min(within, 0.6):
             within = min(within * 1.05, math.pi)
         if step % 500 == 0:
             angle = torch.rad2deg(torch.cat(recent[-20:])).median().item()
             recent.clear()
             test = check_tracker(net, held, 512)
+            net.history.append((done * minutes, test["median"], test["p95"]))
             if writer:
                 writer.add_scalar("train/loss", loss.item(), step)
                 writer.add_scalar("train/median_deg", angle, step)
@@ -320,20 +337,24 @@ def train_tracker(
 
 
 @torch.no_grad()
-def check_tracker(net: StarNet, held, count: int = 1024, batch: int = 256) -> dict[str, float]:
+def check_tracker(net, held, count: int = 1024, batch: int = 256) -> dict[str, float]:
     """Errors in degrees on spacecraft and cameras kept out of training.
 
     Frames flooded by the Earth or the Sun show too few stars for any method, so they are only
     counted. ``flooded`` is their share.
     """
     net.eval()
-    errors, floods = [], []
+    errors, floods, camera = [], [], held.model.configs[0]
+    light = StarNet(float(camera.black_level_dn), 1.9, size=8).to(held.device)
     pick = torch.linspace(0, len(held) - 1, count).long().numpy()
     for k in range(0, count, batch):
         item = held.batch(pick[k : k + batch])
-        with torch.autocast(held.device.type, torch.bfloat16):
-            cells = net.cells(item["inputs"]["image"])
-            m, s = net.solve(cells)
+        image = item["inputs"]["image"]
+        cells = light.cells(image)
+        # Spikes are counted as on the chip, where every number is exact.
+        half = held.device.type == "cuda" and isinstance(net, StarNet)
+        with torch.autocast(held.device.type, torch.bfloat16, enabled=half):
+            m, s = net.solve(cells if isinstance(net, StarNet) else net.prepare(image))
         floods.append((cells[:, 0] > 0).flatten(1).float().mean(-1) > FLOODED)
         errors.append(tracker_loss(m, s, item["targets"]["q_SN"])[1])
     net.train()
@@ -407,7 +428,7 @@ def make_filter(
     return path
 
 
-def make_tracker(minutes, data, out, logs, workers=8, say=print) -> Path:
+def make_tracker(minutes, data, out, logs, workers=8, say=print, spiking=False) -> Path:
     from cubesat_adcs.data import FrameDataset, TrajectoryStore, record
 
     folder = Path(data) / "camera"
@@ -418,7 +439,11 @@ def make_tracker(minutes, data, out, logs, workers=8, say=print) -> Path:
     store = TrajectoryStore(folder)
     frames = FrameDataset(store, "train", reorient=True)
     held = FrameDataset(store, "validation", reorient=True, seed=9)
-    net = train_tracker(frames, held, minutes, logs=Path(logs) / "star_cnn", say=say)
-    path = Path(out) / "star_cnn.pt"
-    save_model(path, net, half=True, minutes=minutes)
+    name = "star_snn" if spiking else "star_cnn"
+    # Its steps are quick on a GPU, so a larger batch costs almost no time.
+    how = {"spiking": True, "rate": 3e-3, "batch": 2048, "polish": 0.25} if spiking else {}
+    net = train_tracker(frames, held, minutes, logs=Path(logs) / name, say=say, **how)
+    path = Path(out) / f"{name}.pt"
+    # Half precision would move the thresholds of the spiking one.
+    save_model(path, net, half=not spiking, minutes=minutes, history=net.history)
     return path

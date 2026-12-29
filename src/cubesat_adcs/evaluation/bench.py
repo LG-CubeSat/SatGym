@@ -279,10 +279,8 @@ CAMERA = {
 }
 
 
-def run_images(level: str, count: int, device: str = "cpu") -> list[dict]:
-    """Attitude from single images with no prior knowledge."""
-    from cubesat_adcs.algorithms.neural.tracker import NeuralTracker
-    from cubesat_adcs.algorithms.neural.training import load_tracker
+def sky_images(level: str, count: int, device: str = "cpu"):
+    """The camera model, then ``count`` images and their scenes, 16 at a time, facing anywhere."""
     from cubesat_adcs.sensors.models import StarCamera
 
     template = ScenarioTemplate(
@@ -291,15 +289,11 @@ def run_images(level: str, count: int, device: str = "cpu") -> list[dict]:
     )
     scenarios = [template.sample(FIRST_SEED + i) for i in range(16)]
     model = StarCamera("camera", scenarios, device)
-    trackers: dict[str, Callable] = {"catalog": CatalogTracker(model.configs, device)}
-    path = models_dir() / "star_cnn.pt"
-    if path.exists():
-        trackers["cnn"] = NeuralTracker(load_tracker(path), device)
+    yield model
     g = torch.Generator().manual_seed(FIRST_SEED)
     noise = torch.Generator(device).manual_seed(FIRST_SEED)
-    error, valid = {k: [] for k in trackers}, {k: [] for k in trackers}
     with Simulation(scenarios, workers=0, draw=False) as sim:
-        while len(error["catalog"]) * 16 < count:
+        for _ in range(math.ceil(count / 16)):
             for _ in range(4):
                 sim.step()
             rows = sim.truth
@@ -309,11 +303,30 @@ def run_images(level: str, count: int, device: str = "cpu") -> list[dict]:
             part = rows.layout.slices["q_BN"]
             data[..., part] = F.mul(turn, data[..., part])
             scene = model.scene(type(rows)(data, rows.layout), torch.arange(16, device=device))
-            image = model.renderer.render(scene, noise)
-            for k, f in trackers.items():
-                fix = f(image, scene.years, scene.velocity, scene.camera)
-                error[k].append(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle)).cpu())
-                valid[k].append(fix.valid.cpu())
+            yield model.renderer.render(scene, noise), scene
+
+
+def star_trackers(cameras, device: str = "cpu") -> dict[str, Callable]:
+    from cubesat_adcs.algorithms.neural.tracker import NeuralTracker
+    from cubesat_adcs.algorithms.neural.training import load_tracker
+
+    trackers: dict[str, Callable] = {"catalog": CatalogTracker(cameras, device)}
+    for name, file in (("cnn", "star_cnn.pt"), ("star_snn", "star_snn.pt")):
+        if (models_dir() / file).exists():
+            trackers[name] = NeuralTracker(load_tracker(models_dir() / file), device)
+    return trackers
+
+
+def run_images(level: str, count: int, device: str = "cpu") -> list[dict]:
+    """Attitude from single images with no prior knowledge."""
+    images = sky_images(level, count, device)
+    trackers = star_trackers(next(images).configs, device)
+    error, valid = {k: [] for k in trackers}, {k: [] for k in trackers}
+    for image, scene in images:
+        for k, f in trackers.items():
+            fix = f(image, scene.years, scene.velocity, scene.camera)
+            error[k].append(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle)).cpu())
+            valid[k].append(fix.valid.cpu())
     out = []
     for k in trackers:
         e, ok = torch.cat(error[k]), torch.cat(valid[k])
@@ -539,18 +552,20 @@ def _image_cost(gpu: GpuMeter | None) -> list[dict]:
     makers: dict[str, Callable] = {"catalog": lambda d: CatalogTracker([camera], d)}
     if path.exists():
         makers["cnn"] = lambda d: load_tracker(path, d)
+    if (models_dir() / "star_snn.pt").exists():
+        makers["star_snn"] = lambda d: load_tracker(models_dir() / "star_snn.pt", d)
     years = torch.full((16,), 36.0, dtype=torch.float64)
     for name, make in makers.items():
 
         def call(f, x, name=name):
             with torch.no_grad():
-                return f(x) if name == "cnn" else f(x, years[: len(x)])
+                return f(x, years[: len(x)]) if name == "catalog" else f(x)
 
         f = make("cpu")
         seconds, _ = _time(lambda f=f: call(f, image[:1]), 2.0)
         row = {"method": name, "runs_on": "one CPU core", "latency_ms": seconds * 1e3}
         row |= {"update_hz": 1 / seconds, "parameters": 0}
-        if name == "cnn":
+        if name != "catalog":
             row["parameters"], row["storage_kb"] = _size(f)
         else:
             from cubesat_adcs.algorithms.determination.star_tracker import sky_index

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import io
 import queue
 import threading
@@ -73,6 +74,16 @@ def explain(e: dict) -> str:
     where = ".".join(str(x) for x in e["loc"])
     message = e["msg"].removeprefix("Value error, ")
     return f"{where}: {message}" if where else message
+
+
+@functools.lru_cache(1)
+def spiking_tracker():
+    """The small spiking star tracker, or None if its weights are missing."""
+    from cubesat_adcs.algorithms.neural.tracker import NeuralTracker
+    from cubesat_adcs.algorithms.neural.training import load_tracker
+
+    path = models_dir() / "star_snn.pt"
+    return NeuralTracker(load_tracker(path)) if path.exists() else None
 
 
 class Session:
@@ -400,23 +411,47 @@ class Session:
             "background": float(np.median(raw)),
             "saturated": float((raw >= top).mean()),
             "exposure_s": cfg.exposure_s,
-            "stars": self._expected_stars(stamp),
         }
+        scene = self._scene(stamp)
+        frame["stars"] = [] if scene is None else self._expected_stars(scene)
+        frame["guess"] = None if scene is None else self._guess(r.value, cfg, scene)
         with self.lock:
             self.frame = frame
         self.publish(frame)
 
-    def _expected_stars(self, stamp: float, faintest: float = 5.5) -> list[list[float]]:
-        """Column, row and magnitude of catalogue stars at the middle of the exposure."""
+    def _scene(self, stamp: float):
+        """What the camera looked at, or None once the truth of that moment is forgotten."""
         sensor = self.sim.sensors.sensors[self.camera]
         end = round((stamp + sensor.lag[0].item()) * self.scenario.timing.dynamics_hz)
         ticks = torch.arange(end - sensor.history, end + 1)
         if self.sim.sensors.tick - int(ticks[0]) >= len(self.rows):
-            return []
+            return None
         rows = self.rows[ticks % len(self.rows)][None]
-        renderer = sensor.renderer
-        camera = torch.zeros(1, dtype=torch.long)
-        scene = sensor.scene(Truth(rows, self.sim.pool.layout), camera)
+        return sensor.scene(Truth(rows, self.sim.pool.layout), torch.zeros(1, dtype=torch.long))
+
+    def _guess(self, image, cfg, scene) -> dict | None:
+        """What the spiking star tracker makes of this one image, and how far off that is."""
+        tracker = spiking_tracker()
+        # It learned one camera: 512 x 512 pixels and a field of 20 degrees.
+        view = cfg.resolution[0] / cfg.focal_px
+        if tracker is None or tuple(cfg.resolution) != (512, 512) or abs(view - 0.352) > 0.01:
+            return None
+        fix = tracker(image)
+        fired = [f for f in tracker.net.fired if f.shape[-1] > 1]
+        return {
+            "error_deg": round(float(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle))), 2),
+            "sigma_deg": round(float(torch.rad2deg(fix.sigma.amax())), 2),
+            "sure": bool(fix.valid[0]),
+            # Spikes of each layer at each place, summed over its neurons, brightest is 255.
+            "spikes": [
+                (255 * m / m.max().clamp_min(1)).byte().tolist()
+                for m in (f[0].sum(0) for f in fired)
+            ],
+        }
+
+    def _expected_stars(self, scene, faintest: float = 5.5) -> list[list[float]]:
+        """Column, row and magnitude of catalogue stars at the middle of the exposure."""
+        renderer = self.sim.sensors.sensors[self.camera].renderer
         frame, star, u = renderer.visible_stars(scene)
         bright = renderer.magnitude[star] <= faintest
         frame, star, u = frame[bright], star[bright], u[bright]

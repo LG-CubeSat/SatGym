@@ -20,6 +20,9 @@ cubesat-adcs app
 
 The app opens at http://127.0.0.1:8050. On Windows you can also double-click `start_app.bat`.
 
+**New here? Press Guide at the top of the app.** It explains the screen and has five short walkthroughs that set
+themselves up with one click.
+
 For an NVIDIA GPU, install PyTorch for CUDA first:
 `pip install torch --index-url https://download.pytorch.org/whl/cu134`, then `pip install -e .[gpu,neural]`.
 

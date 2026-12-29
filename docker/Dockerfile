@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir "torch==2.16.0" --index-url https://download.pyto
 # The dependencies change less often than the code, so they get a layer of their own.
 COPY pyproject.toml ./
 RUN mkdir -p src/cubesat_adcs && touch src/cubesat_adcs/__init__.py \
- && pip install --no-cache-dir -e ".[dev,validation,neural,rl,gpu]"
+ && pip install --no-cache-dir -e ".[dev,validation,neural,rl,gpu,akida]"
 
 COPY --chown=adcs . .
 USER adcs
