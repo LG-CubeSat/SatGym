@@ -69,6 +69,10 @@ simulation without writing anything.
 | interference | More coil field in the magnetometer | Magnetometer |
 | dropout, corruption | Lost or garbage samples | Every sensor |
 | frozen, failure | Repeats the last value, or dies | Everything |
+| hot pixels | Radiation makes pixels bright for good, up to 1% of them at full severity | Star camera |
+
+A fault lasts until its end time. On the star camera, half of the extra noise is a fixed pattern that stays in place from
+image to image, a garbage band always hits the same rows, and hot pixels stay hot until the fault ends.
 
 Each fault takes a severity from 0 to 1 and can target one sensor, a type, a named group or one
 actuator. It can start at a fixed or random time, ramp up, switch on and off, or wait for a
