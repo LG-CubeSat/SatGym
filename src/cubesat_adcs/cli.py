@@ -260,8 +260,12 @@ def train(
     memory: Annotated[float, typer.Option(help="Share of the GPU's memory to use at most.")] = 0.4,
     workers: Annotated[int, typer.Option(help="Physics processes while recording.")] = 8,
     gpu: Annotated[
-        bool | None, typer.Option(help="detumble: physics on the GPU. Default: if there is one.")
+        bool | None,
+        typer.Option(
+            help="Fly on the GPU. Default: detumble if there is one, filter from 4096 flights."
+        ),
     ] = None,
+    width: Annotated[int, typer.Option(help="filter: neurons in each layer.")] = 96,
     seed: Annotated[int, typer.Option(help="detumble on the GPU: random seed.")] = 0,
 ) -> None:
     """Train an attitude filter, a star tracker, or a detumble policy with PPO.
@@ -294,7 +298,11 @@ def train(
     if torch.cuda.is_available():
         torch.cuda.set_per_process_memory_fraction(memory)
     if what == "filter":
-        path = training.make_filter(cell, minutes, flights, data, out, logs, workers, typer.echo)
+        many = flights >= 2 * training.GPU_SHARD and torch.cuda.is_available()
+        fly = "cuda" if (many if gpu is None else gpu) else "cpu"
+        path = training.make_filter(
+            cell, minutes, flights, data, out, logs, workers, typer.echo, fly, width
+        )
     else:
         path = training.make_tracker(minutes, data, out, logs, workers, typer.echo)
     typer.echo(f"saved {path}")

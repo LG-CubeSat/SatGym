@@ -131,6 +131,11 @@ class FusionNet(nn.Module):
             self.head.bias[sources : 2 * sources] = -3.0
             self.head.bias[2 * sources :] = -4.0
 
+    @property
+    def spikes(self) -> tuple[Tensor, ...] | None:
+        """The last spikes of a spiking filter, one [N, width] for each layer."""
+        return getattr(self.cell, "spikes", None)
+
     def start(self, n: int, device=None, dtype=torch.float32) -> State:
         """Attitude, gyro bias, steps since the start (zero: not started), and the cell's state."""
         q = torch.zeros(n, 4, device=device, dtype=dtype)

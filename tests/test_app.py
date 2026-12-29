@@ -210,3 +210,38 @@ def test_starting_twice_never_opens_an_outdated_app(reply, monkeypatch):
             with pytest.raises(SystemExit, match="older version"):
                 server.serve(old.server_port)
             assert not opened
+
+
+def test_a_filter_limits_the_speed_until_it_is_switched_off(client):
+    with client.websocket_connect("/api/live") as ws:
+
+        def ask(**command):
+            ws.send_json(command)
+            m = until(ws, "state")  # one for each command
+            return m["speed"], m["limit"]
+
+        until(ws, "state")
+        ask(cmd="load", yaml=text("leo_all_sensors"), estimator="mekf")
+        assert ask(cmd="speed", value=30) == (3, 3)
+        assert ask(cmd="estimator", name="fusion_spiking") == (3, 3)
+        assert ask(cmd="speed", value=1) == (1, 3)
+        assert ask(cmd="speed", value=30) == (3, 3)
+        assert ask(cmd="estimator", name="triad") == (30, None)
+
+
+def test_the_spiking_filter_shows_its_neurons(client):
+    with client.websocket_connect("/api/live") as ws:
+        ws.send_json({"cmd": "load", "yaml": text("leo_all_sensors"), "estimator": "mekf"})
+        ws.send_json({"cmd": "step"})
+        until(ws, "meta")
+        while (sample := until(ws, "sample"))["t"] == 0:
+            pass
+        assert "spikes" not in sample
+        ws.send_json({"cmd": "estimator", "name": "fusion_spiking"})
+        fired = 0
+        for _ in range(20):
+            ws.send_json({"cmd": "step"})
+            sample = until(ws, "sample")
+            assert len(sample["spikes"]) == 128 and set(sample["spikes"]) <= {"0", "1"}
+            fired += sample["firing"]
+        assert 0 < fired / 20 <= 0.5

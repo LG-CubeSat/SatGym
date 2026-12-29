@@ -167,6 +167,7 @@ class Spiking(Cell):
         s2 = self._fire(v2) * (1 - s2)
         out = c * out + (1 - c) * s2
         if not torch.onnx.is_in_onnx_export():
+            self.spikes = (s1.detach(), s2.detach())
             self.activity = (s1.mean() + s2.mean()).detach() / 2
             if self.training and torch.is_grad_enabled():
                 self.fired.append(torch.cat([s1.mean(0), s2.mean(0)]))

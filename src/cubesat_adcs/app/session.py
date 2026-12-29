@@ -32,6 +32,8 @@ from cubesat_adcs.simulation import Simulation
 from cubesat_adcs.truth import Truth
 
 PERIOD = 0.05  # s of real time between snapshots
+FILTER_LIMIT = 3.0  # times real time, with an attitude filter running
+NEURONS = 64  # of each spiking layer that the browser draws
 HISTORY = 3000  # samples kept for browsers that connect late
 
 
@@ -85,6 +87,7 @@ class Session:
         self.frame: dict | None = None  # the newest camera image
         self.sim: Simulation | None = None
         self.playing, self.speed = False, 10.0
+        self.estimator_name = "none"
         self.thread = threading.Thread(target=self._loop, daemon=True, name="simulation")
         self.thread.start()
 
@@ -93,7 +96,23 @@ class Session:
         self.thread.join(10)
 
     def state(self) -> dict:
-        return {"type": "state", "playing": self.playing, "speed": self.speed}
+        return {
+            "type": "state",
+            "playing": self.playing,
+            "speed": self.pace,
+            "limit": self.limit,
+        }
+
+    @property
+    def limit(self) -> float | None:
+        """The highest speed. A filter costs more than the physics, so it cannot run faster."""
+        slow = self.estimator_name == "mekf" or self.estimator_name.startswith("fusion_")
+        return FILTER_LIMIT if slow else None
+
+    @property
+    def pace(self) -> float:
+        """The chosen speed, or the limit. The choice returns when the filter is switched off."""
+        return min(self.speed, self.limit or self.speed)
 
     def greeting(self) -> list[dict]:
         """Everything a newly connected browser needs."""
@@ -126,7 +145,7 @@ class Session:
                 self._fail(e)
                 continue
             try:
-                due = min(due + PERIOD * self.speed, self._now() + 2 * PERIOD * self.speed)
+                due = min(due + PERIOD * self.pace, self._now() + 2 * PERIOD * self.pace)
                 dipoles, power = [], []
                 while self._now() < due - 1e-9 and time.perf_counter() - start < PERIOD:
                     self._step()
@@ -221,6 +240,7 @@ class Session:
         if name in POINTING and estimator == "none":
             estimator = "mekf"  # pointing needs to know the attitude
         self.estimator = self.controller = None
+        self.firing: list[torch.Tensor] = []
         self.command, self.estimate = None, None
         if estimator != "none":
             mission = Mission.from_scenarios([self.scenario])
@@ -249,8 +269,19 @@ class Session:
             if self.estimator:
                 self.estimate = self.estimator(obs, self.command), q
             self.command = None if self.controller is None else self.controller(obs)
+        if spikes := getattr(getattr(self.estimator, "net", None), "spikes", None):
+            self.firing.append(torch.stack(spikes)[:, 0])
         self.sim.step(self.command)
         self._remember()
+
+    def _spikes(self) -> dict:
+        """For a spiking filter: who fires now, and the share that fired in a step since last time."""
+        if not self.firing:
+            return {}
+        now, share = self.firing[-1], torch.stack(self.firing).mean()
+        self.firing = []
+        some = now[:, torch.linspace(0, now.shape[1] - 1, NEURONS).long()].flatten()
+        return {"spikes": "".join("1" if x else "0" for x in some), "firing": float(share)}
 
     def _judge(self) -> list[float] | None:
         """Error of the latest estimate and the error it expects of itself (3 sigma), degrees."""
@@ -340,7 +371,7 @@ class Session:
                 f | {"severity": round(f["severity"], 3)} for f in self.sim.sensors.faults.active()
             ],
             "sensors": {k: self._assess(k, r) for k, r in self.sim.observation.items()},
-        }
+        } | self._spikes()
         with self.lock:
             self.history.append(sample)
         self.publish(sample)

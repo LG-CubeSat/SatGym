@@ -1,9 +1,9 @@
-import { TimeChart, color } from "./charts.js";
+import { SpikeChart, TimeChart, color } from "./charts.js";
 import { AttitudeView, OrbitView } from "./views.js";
 
 const $ = (id) => document.getElementById(id);
 const attitude = new AttitudeView($("attitude")), orbit = new OrbitView($("orbit"));
-let socket, meta, latest, charts = [], scenarios = [], playing = false, fresh = false;
+let socket, meta, latest, charts = [], spikes, scenarios = [], playing = false, fresh = false;
 
 const send = (message) => socket?.readyState === 1 && socket.send(JSON.stringify(message));
 const XYZ = () => ["x", "y", "z"].map((name) => ({ name, color: color(name) }));
@@ -31,8 +31,11 @@ function connect() {
     else if (m.type === "state") {
       playing = m.playing;
       $("play").textContent = playing ? "Pause" : "Play";
-      const speeds = [...$("speed").options].map((o) => o.value);
-      if (speeds.includes(String(m.speed))) $("speed").value = m.speed;
+      const speeds = [...$("speed").options];
+      for (const o of speeds) o.disabled = m.limit != null && Number(o.value) > m.limit;
+      if (speeds.some((o) => o.value === String(m.speed))) $("speed").value = m.speed;
+      $("limited").hidden = m.limit == null;
+      $("limited").textContent = `Speed is limited to ${m.limit}x while the Kalman filter or a learned filter runs, because each step takes more computing. This changes only how fast you watch, not the results. For higher speeds, set "Attitude from" to None, TRIAD or QUEST.`;
     }
   };
 }
@@ -97,7 +100,8 @@ function show(m) {
     series: [{ name: "Error", color: color("x") }, { name: "Expected limit (3σ)", color: color("muted") }],
   });
   error.empty = "No estimate yet.";
-  charts = [error, new TimeChart($("charts"), { title: "Body rate", unit: "deg/s", series: XYZ(), read: (s) => s.rate })];
+  spikes = new SpikeChart($("charts"));
+  charts = [error, spikes, new TimeChart($("charts"), { title: "Body rate", unit: "deg/s", series: XYZ(), read: (s) => s.rate })];
   software(m);
   if (m.torquers === 3) charts.push(new TimeChart($("charts"), { title: "Coil dipole, average", unit: "A m²", series: XYZ(), read: (s) => s.dipole }));
   if (m.wheels) charts.push(new TimeChart($("charts"), {
@@ -119,6 +123,7 @@ function show(m) {
 function software(m) {
   $("controller").value = m.controller;
   $("estimator").value = m.estimator;
+  if (spikes) spikes.box.hidden = m.estimator !== "fusion_spiking";
 }
 
 // One box or tick per camera setting. Settings that were changed stand out.

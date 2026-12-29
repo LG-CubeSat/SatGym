@@ -41,13 +41,19 @@ def collect(
     seconds: float,
     controller: Callable | None = None,
     workers: int | None = None,
+    device: str = "cpu",
 ) -> tuple[Evidence, Tensor]:
-    """Fly spacecraft and keep the evidence [craft, step, ...] with the true attitude."""
+    """Fly spacecraft and keep the evidence [craft, step, ...] with the true attitude.
+
+    On ``device="cuda"`` the physics runs there too, which suits hundreds of flights at a time.
+    """
     crew = [template.sample(s) for s in seeds]
     rows, truth, command = [], [], None
-    with Simulation(crew, workers) as sim:
-        front = FrontEnd(Design.from_template(template), Mission.from_scenarios(crew))
-        law = controller(crew) if controller else None
+    physics = "basilisk" if device == "cpu" else "gpu"
+    with Simulation(crew, workers, device, physics=physics) as sim:
+        mission = Mission.from_scenarios(crew)
+        front = FrontEnd(Design.from_template(template), mission, device)
+        law = controller(crew, device=device) if controller else None
         for _ in range(round(seconds / sim.dt)):
             obs = sim.observation
             e = front(obs, command)
@@ -341,41 +347,54 @@ def check_tracker(net: StarNet, held, count: int = 1024, batch: int = 256) -> di
 
 # ------------------------------------------------------------------ from nothing to weights
 
-SHARD = 256  # flights recorded at a time
+SHARD, GPU_SHARD = 256, 2048  # flights recorded at a time
 
 
 FLIGHTS = {"include": "preset:train_fusion"}
 
 
-def record_flights(count: int, folder: Path, workers: int, say=print) -> tuple[Evidence, Tensor]:
-    """Fly the ``train_fusion`` preset, half of the time with B-dot running, or load from disk."""
+def record_flights(
+    count: int, folder: Path, workers: int, say=print, device: str = "cpu", only: int | None = None
+) -> tuple[Evidence, Tensor]:
+    """Fly the ``train_fusion`` preset, half of the time with B-dot running, or load from disk.
+
+    With ``device="cuda"`` the GPU flies 2048 at a time. ``only`` makes one part, so that several
+    processes can share the work.
+    """
     from cubesat_adcs.algorithms.control import BDot
 
     template = ScenarioTemplate(FLIGHTS)
     folder.mkdir(parents=True, exist_ok=True)
+    name, size, seed = ("flights", SHARD, 100_000)
+    if device != "cpu":
+        name, size, seed = ("gpu_flights", GPU_SHARD, 200_000)
     parts = []
-    for k in range(max(1, count // SHARD)):
-        path = folder / f"flights_{k}.pt"
+    for k in range(max(1, count // size)) if only is None else [only]:
+        path = folder / f"{name}_{k}.pt"
         if not path.exists():
-            first = 100_000 + SHARD * k
-            seeds = range(first, first + SHARD)
-            e, q = collect(template, seeds, 60, BDot if k % 2 else None, workers)
-            torch.save([vars(e), q], path)
-            say(f"recorded {(k + 1) * SHARD} of {count} flights")
+            first = seed + size * k
+            law = BDot if k % 2 else None
+            e, q = collect(template, range(first, first + size), 60, law, workers, device)
+            torch.save([vars(e.map(lambda t: t.cpu())), q.cpu()], path)
+            say(f"recorded part {k + 1}: {size} flights")
         parts.append(torch.load(path, weights_only=True))
     keys = Evidence.__dataclass_fields__
     e = Evidence(**{k: torch.cat([p[0][k] for p in parts]) for k in keys})
     return e, torch.cat([p[1] for p in parts])
 
 
-def make_filter(cell, minutes, flights, data, out, logs, workers=8, say=print) -> Path:
-    e, q = record_flights(flights, Path(data), workers, say)
-    held = torch.arange(len(q)) % 12 == 0
+def make_filter(
+    cell, minutes, flights, data, out, logs, workers=8, say=print, device="cpu", width=96
+) -> Path:
+    """``device`` is where the flights are recorded. Training uses a GPU if there is one."""
+    e, q = record_flights(flights, Path(data), workers, say, device)
+    held = torch.arange(len(q)) % (12 if len(q) < 10_000 else 32) == 0
     net = train_fusion(
         (e.map(lambda t: t[~held]), q[~held]),
         (e.map(lambda t: t[held]), q[held]),
         1 / ScenarioTemplate(FLIGHTS).sample(0).timing.control_hz,
         cell,
+        width,
         minutes=minutes,
         logs=Path(logs) / f"fusion_{cell}",
         say=say,

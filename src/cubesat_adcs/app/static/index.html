@@ -32,13 +32,14 @@
     <label>Attitude from <select id="estimator"></select></label>
     <label>Controller <select id="controller"></select></label>
     <label>Speed <select id="speed">
-      <option value="1">1x</option><option value="5">5x</option><option value="10" selected>10x</option>
+      <option value="1">1x</option><option value="3">3x</option><option value="5">5x</option><option value="10" selected>10x</option>
       <option value="30">30x</option><option value="1000">Fastest</option>
     </select></label>
     <button id="play" class="primary">Play</button>
     <button id="step">Step</button>
   </section>
   <p id="outdated" role="alert" hidden>The simulator was updated while it was running, so parts of this page will not work. Stop it with Ctrl+C in its terminal and start it again. This page then reloads by itself.</p>
+  <p id="limited" role="status" hidden></p>
   <p id="error" role="alert" hidden></p>
   <section id="editor" hidden>
     <textarea id="yaml" spellcheck="false" aria-label="Scenario YAML"></textarea>

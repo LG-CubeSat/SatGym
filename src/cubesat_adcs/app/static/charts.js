@@ -144,3 +144,71 @@ export class TimeChart {
     this.tip.style.top = `${this.canvas.offsetTop + 8}px`;
   }
 }
+
+// One dot for each neuron that fires, over the same time axis as the other charts.
+export class SpikeChart {
+  constructor(parent) {
+    Object.assign(this, { times: [], spikes: [], dirty: true });
+    this.box = document.createElement("div");
+    this.box.className = "chart";
+    const head = document.createElement("h3");
+    head.textContent = "Spikes of the network";
+    this.rate = document.createElement("div");
+    this.rate.className = "legend";
+    this.canvas = document.createElement("canvas");
+    this.canvas.setAttribute("role", "img");
+    this.canvas.setAttribute("aria-label", "Which neurons fire over time");
+    this.box.append(head, this.rate, this.canvas);
+    parent.append(this.box);
+  }
+
+  add(sample) {
+    this.times.push(sample.t);
+    this.spikes.push(sample.spikes ?? null);
+    if (this.times.length > LIMIT) { this.times.shift(); this.spikes.shift(); }
+    if (sample.firing != null) this.rate.textContent = `${(100 * sample.firing).toFixed(0)}% of neurons fire in a step`;
+    this.dirty = true;
+  }
+
+  draw() {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight, ratio = devicePixelRatio || 1;
+    if (w !== this.w || h !== this.h || ratio !== this.ratio) {
+      [this.w, this.h, this.ratio, this.dirty] = [w, h, ratio, true];
+      this.canvas.width = w * ratio;
+      this.canvas.height = h * ratio;
+    }
+    if (!this.dirty || !w) return;
+    this.dirty = false;
+    const c = this.canvas.getContext("2d"), n = this.times.length;
+    c.setTransform(ratio, 0, 0, ratio, 0, 0);
+    c.clearRect(0, 0, w, h);
+    c.font = "11px system-ui, sans-serif";
+    c.fillStyle = color("muted");
+    const first = this.spikes.findIndex((s) => s);
+    if (n < 2 || first < 0) return void c.fillText("Press Play to start.", 8, h / 2);
+    const left = 46, right = w - 6, top = 8, bottom = h - 20, gap = 6;
+    const t0 = this.times[0], t1 = this.times[n - 1], count = this.spikes[first].length, half = count / 2;
+    const X = (t) => left + ((t - t0) / (t1 - t0)) * (right - left), tall = (bottom - top - gap) / count;
+    c.textAlign = "right";
+    c.fillText("Layer 1", left - 6, top + (half * tall) / 2 + 4);
+    c.fillText("Layer 2", left - 6, bottom - (half * tall) / 2 + 4);
+    const minutes = t1 > 300, scale = minutes ? 60 : 1, ts = niceStep((t1 - t0) / scale, 6);
+    c.textAlign = "center";
+    for (let t = Math.ceil(t0 / scale / ts) * ts; t * scale <= t1; t += ts) {
+      const x = X(t * scale);
+      if (x < right - 20) c.fillText(`${+t.toFixed(3)} ${minutes ? "min" : "s"}`, x, h - 5);
+    }
+    // At most one sample for each dot's width, or dots of different moments would pile up.
+    const wide = 1.5, one = color("x"), two = color("y");
+    for (let i = 0, last = -Infinity; i < n; i++) {
+      const x = X(this.times[i]), s = this.spikes[i];
+      if (!s || x - last < wide) continue;
+      last = x;
+      for (let k = 0; k < count; k++) {
+        if (s[k] !== "1") continue;
+        c.fillStyle = k < half ? one : two;
+        c.fillRect(x - wide, top + k * tall + (k < half ? 0 : gap), wide, Math.max(tall - 0.25, 0.75));
+      }
+    }
+  }
+}
