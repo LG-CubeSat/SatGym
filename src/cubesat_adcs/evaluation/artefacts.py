@@ -51,12 +51,13 @@ def cases() -> list[tuple[str, dict]]:
 
 def measure(name: str, change: dict, count: int, device: str) -> list[dict]:
     images = sky_images(dict(change), count, device)
-    cameras = next(images).configs
+    model = next(images)
+    cameras = model.configs
     trackers = star_trackers(cameras, device)
     black = float(cameras[0].black_level_dn)
     error, sure = {k: [] for k in trackers}, {k: [] for k in trackers}
     for image, scene in images:
-        clear = ~is_flooded(image, black)
+        clear = ~is_flooded(image, black, model.renderer.hidden_share(scene))
         for k, f in trackers.items():
             fix = f(image, scene.years, scene.velocity, scene.camera)
             error[k].append(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle))[clear].cpu())

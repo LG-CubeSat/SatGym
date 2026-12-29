@@ -35,12 +35,13 @@ def test_images(count: int, level: str = "nominal", device: str = "cpu") -> tupl
 def compare(level: str, count: int, device: str) -> tuple[dict, dict, Tensor]:
     """Errors in degrees [method][image], images without an answer, and flooded images."""
     images = sky_images(level, count, device)
-    cameras = next(images).configs
+    model = next(images)
+    cameras = model.configs
     trackers = star_trackers(cameras, device)
     black = float(cameras[0].black_level_dn)
     error, silent, flooded = {k: [] for k in trackers}, {k: [] for k in trackers}, []
     for image, scene in images:
-        flooded.append(is_flooded(image, black).cpu())
+        flooded.append(is_flooded(image, black, model.renderer.hidden_share(scene)).cpu())
         for k, f in trackers.items():
             fix = f(image, scene.years, scene.velocity, scene.camera)
             error[k].append(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle)).cpu())

@@ -23,7 +23,15 @@ from torch.nn import functional as nnf
 from cubesat_adcs.algorithms.neural.tracker import StarPatterns
 
 TILE = 16  # pixels
+FAINT = 2.5  # counts; less noise than this does not reveal fainter stars
 BODY = 300  # counts above black in the middle of a tile that the Earth, Moon or Sun fills
+
+
+def _between(tiles: int, like: Tensor) -> Tensor:
+    """Weights [pixels, tiles] that blend the values of tiles linearly between their centres."""
+    at = (torch.arange(tiles * TILE, device=like.device) + 0.5) / TILE - 0.5
+    away = (at.clamp(0, tiles - 1)[:, None] - torch.arange(tiles, device=like.device)).abs()
+    return (1 - away).clamp_min(0).to(like.dtype)
 
 
 def _median(x: Tensor, dim: int) -> Tensor:
@@ -36,9 +44,10 @@ def starlight(image: Tensor, black: float) -> Tensor:
     The flight computer does this before the chip. It is a handful of passes over the image, and
     needs neither a star catalogue nor a list of bad pixels:
 
-    1. Take away the background: the median of every 16 x 16 tile, then of every column and row,
-       which removes the stripes of the electronics.
-    2. Drop pixels that are bright alone. The lens spreads a star over several, so these are hot.
+    1. Take away the background: the median of every 16 x 16 tile, blended smoothly between tiles,
+       then that of every column and row, which removes the stripes of the electronics.
+    2. Allow a pixel at most twice the light of the fourth brightest of the nine around it. The
+       lens spreads a star over at least that many, and hot pixels have dark neighbours.
     3. Keep only places that stand out from the noise of their own tile.
     4. Drop tiles filled by the Earth, Moon or Sun, and those around them, which hold its edge.
     """
@@ -47,18 +56,31 @@ def starlight(image: Tensor, black: float) -> Tensor:
     tiles = x.reshape(b, h // TILE, TILE, w // TILE, TILE).transpose(2, 3)
     ordered = tiles.flatten(3).sort(-1).values
     middle = ordered[..., TILE**2 // 2]
-    x = (tiles - middle[..., None, None]).transpose(2, 3).reshape(b, h, w)
+    x = x - _between(h // TILE, x) @ middle @ _between(w // TILE, x).mT
     x = x - _median(x, 1)
     x = x - _median(x, 2)
     # One sigma of the noise in each tile. Stars cover too few pixels to change it.
-    noise = (middle - ordered[..., TILE**2 * 16 // 100]).clamp_min(1.0)
+    noise = (middle - ordered[..., TILE**2 * 16 // 100]).clamp_min(FAINT)
     noise = noise.repeat_interleave(TILE, 1).repeat_interleave(TILE, 2)
-    x = torch.where(9 * _mean3(x) - x > x, x, 0.0)
+    x = torch.minimum(x, 2 * _fourth(x))
     lit = _mean3(x) > 1.5 * noise  # 4.5 sigma of a mean of nine pixels
     lit = nnf.max_pool2d(lit.float()[:, None], 3, 1, 1)[:, 0]
     body = nnf.max_pool2d((middle > BODY).float()[:, None], 3, 1, 1)[:, 0]
     body = body.repeat_interleave(TILE, 1).repeat_interleave(TILE, 2)
     return x.clamp_min(0) * lit * (1 - body)
+
+
+def _fourth(x: Tensor) -> Tensor:
+    """The fourth largest of the nine numbers around each pixel [B, H, W]."""
+    _, h, w = x.shape
+    around = nnf.pad(x, (1, 1, 1, 1))
+    top = [torch.full_like(x, -torch.inf) for _ in range(4)]
+    for i in range(3):
+        for j in range(3):
+            new = around[:, i : i + h, j : j + w]
+            for k in range(4):
+                top[k], new = torch.maximum(top[k], new), torch.minimum(top[k], new)
+    return top[3]
 
 
 def _mean3(x: Tensor) -> Tensor:
@@ -305,7 +327,12 @@ class StarImages(StarPatterns):
     """Endless made-up skies as 8-bit images for :class:`SpikingStarNet`."""
 
     def __init__(self, cameras, device="cuda", side: int = 128):
-        super().__init__(cameras, device)
+        # The least worn mix of these cameras. Every batch adds its own wear.
+        best = {
+            "quantum_efficiency": max(c.quantum_efficiency for c in cameras),
+            "defocus_px": min(c.defocus_px for c in cameras),
+        }
+        super().__init__([c.model_copy(update=best) for c in cameras], device)
         self.side = side
 
     def batch(self, n: int, extra: float = 10.0, within: float = math.pi, wear: float = 1.0):
@@ -325,6 +352,7 @@ class StarImages(StarPatterns):
         noise, blur, dim = vary(1.2, 8.0), vary(self.blur, 2.5), 1 / vary(1.0, 3.0)
         light = light * dim[frame] + 5 * noise[frame] * torch.randn_like(light)
         # The same limit as in starlight(): the mean of nine pixels against the noise.
+        noise = noise.clamp_min(FAINT)
         within_nine = torch.erf(1.5 / (math.sqrt(2) * blur)).square()
         seen = light * within_nine[frame] / 9 > 1.5 * noise[frame]
         seen &= (

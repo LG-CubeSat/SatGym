@@ -519,3 +519,15 @@ def test_the_star_catalogue_is_tried_again_when_every_mirror_fails(tmp_path, mon
     monkeypatch.setattr(catalog.time, "sleep", waits.append)
     assert catalog.fetch_catalog().parent == tmp_path
     assert sum(waits) == catalog.PAUSES_S[1]
+
+
+def test_hidden_share_counts_the_night_side_of_the_earth():
+    """Looking down shows only the Earth, day or night, and looking up shows only sky."""
+    from cubesat_adcs.optics.renderer import Renderer
+    from test_algorithms import CAMERA, sky
+
+    up = torch.tensor([[math.sqrt(0.5), 0.0, -math.sqrt(0.5), 0.0]], dtype=torch.float64)
+    looks = torch.cat([up, up * torch.tensor([1, 1, -1, 1])])
+    _, scene = sky(looks)
+    share = Renderer([CAMERA.model_copy(update={"bodies": True})], [0], "cpu").hidden_share(scene)
+    assert sorted(share.tolist()) == [0.0, 1.0]

@@ -164,6 +164,7 @@ class FrameDataset(_Batched):
         state = Truth(self._middle(rows, scene), rows.layout)
         targets = {"q_SN": F.canonical(scene.middle).float()} | truth_targets(state)
         targets["time"] = torch.from_numpy(self.data["time"][where, sample]).to(self.device).float()
+        targets["hidden_share"] = model.renderer.hidden_share(scene)
         if "severity" in self.data:
             severity = torch.from_numpy(np.asarray(self.data["severity"][where, sample]))
             targets["severity"] = severity.to(self.device)

@@ -224,13 +224,16 @@ def load_tracker(path: str | Path, device="cpu") -> StarNet | SpikingStarNet:
     return net.eval()
 
 
-def is_flooded(image: Tensor, black: float) -> Tensor:
-    """Whether the Earth, Moon or Sun brightens more than a fifth of each raw image [B, H, W].
+def is_flooded(image: Tensor, black: float, hidden: Tensor) -> Tensor:
+    """Whether the Earth, Moon or Sun hides or outshines more than a fifth of each raw image
+    [B, H, W]. ``hidden`` is the share they hide, see :meth:`Renderer.hidden_share`.
 
-    It compares the median of 16 x 16 tiles with the black level, which noise does not change.
+    For the light, it compares the median of 16 x 16 tiles with the black level, which noise does
+    not change.
     """
     tiles = image.float().unfold(1, 16, 16).unfold(2, 16, 16).flatten(3)
-    return (tiles.median(-1).values > black + 100).flatten(1).float().mean(-1) > 0.2
+    bright = (tiles.median(-1).values > black + 100).flatten(1).float().mean(-1)
+    return (bright > 0.2) | (hidden > 0.2)
 
 
 def tracker_loss(m: Tensor, log_sigma: Tensor, q: Tensor) -> tuple[Tensor, Tensor]:
@@ -390,7 +393,7 @@ def check_tracker(net, held, count: int = 1024, batch: int = 256) -> dict[str, f
         half = held.device.type == "cuda" and isinstance(net, StarNet)
         with torch.autocast(held.device.type, torch.bfloat16, enabled=half):
             m, s = net.solve(net.prepare(image))
-        floods.append(is_flooded(image, black))
+        floods.append(is_flooded(image, black, item["targets"]["hidden_share"]))
         errors.append(tracker_loss(m, s, item["targets"]["q_SN"])[1])
     net.train()
     flooded = torch.cat(floods)

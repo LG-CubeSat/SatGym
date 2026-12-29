@@ -351,6 +351,18 @@ class Renderer:
             blocked |= F.dot(u, offset) / distance > torch.cos(torch.asin(radius / distance))
         return blocked & self.show_bodies[scene.camera[frame]]
 
+    def hidden_share(self, scene: Scene) -> Tensor:
+        """The part of each image where the Earth, Moon or Sun hides the stars, from 0 to 1. The
+        night side of the Earth hides them without making the image bright."""
+        n, side = len(scene), 16
+        at = (torch.arange(side, device=self.device, dtype=torch.float64) + 0.5) / side
+        grid = torch.stack(torch.meshgrid(at, at, indexing="xy"), -1).flatten(0, 1)
+        grid = grid * grid.new_tensor([self.lens.width, self.lens.height]) - 0.5
+        frame = torch.arange(n, device=self.device).repeat_interleave(side**2)
+        ray = self.lens.unproject(grid.repeat(n, 1), scene.camera[frame]).double()
+        u = F.rotate(F.conj(scene.middle[frame]), F.normalize(ray))
+        return self._blocked(scene, frame, u).view(n, -1).float().mean(-1)
+
     def false_stars(self, scene: Scene) -> tuple[Tensor, Tensor, Tensor]:
         """Frame index, inertial direction and flux of planets, satellites and debris in view.
 

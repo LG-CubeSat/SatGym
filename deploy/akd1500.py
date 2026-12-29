@@ -96,10 +96,12 @@ def prepare(image: np.ndarray, net) -> np.ndarray:
     tiles = x.reshape(size // tile, tile, size // tile, tile).transpose(0, 2, 1, 3)
     ordered = np.sort(tiles.reshape(*tiles.shape[:2], -1), -1)
     middle = ordered[..., tile**2 // 2]
-    x = (tiles - middle[..., None, None]).transpose(0, 2, 1, 3).reshape(size, size)
+    at = np.clip((np.arange(size) + 0.5) / tile - 0.5, 0, size // tile - 1)
+    blend = np.maximum(1 - abs(at[:, None] - np.arange(size // tile)), 0).astype(np.float32)
+    x = x - blend @ middle @ blend.T
     x = x - np.sort(x, 0)[size // 2]
     x = x - np.sort(x, 1)[:, size // 2, None]
-    noise = np.maximum(middle - ordered[..., tile**2 * 16 // 100], 1)
+    noise = np.maximum(middle - ordered[..., tile**2 * 16 // 100], 2.5)
     noise = noise.repeat(tile, 0).repeat(tile, 1)
 
     def around(a: np.ndarray, join) -> np.ndarray:
@@ -107,7 +109,13 @@ def prepare(image: np.ndarray, net) -> np.ndarray:
         b, (h, w) = np.pad(a, 1), a.shape
         return join.reduce([b[i : i + h, j : j + w] for i in range(3) for j in range(3)])
 
-    x = np.where(around(x, np.add) - x > x, x, 0)
+    top = [np.full_like(x, -np.inf) for _ in range(4)]  # the four largest of nine
+    padded = np.pad(x, 1)
+    for i, j in np.ndindex(3, 3):
+        new = padded[i : i + size, j : j + size]
+        for k in range(4):
+            top[k], new = np.maximum(top[k], new), np.minimum(top[k], new)
+    x = np.minimum(x, 2 * top[3])
     lit = around(around(x, np.add) / 9 > 1.5 * noise, np.logical_or)
     lit &= ~around(middle > 300, np.logical_or).repeat(tile, 0).repeat(tile, 1)
     n = size // side
