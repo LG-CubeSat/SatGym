@@ -50,8 +50,10 @@ typical values, not a real product. Three ways to change it:
 | Motion | Stars and bodies smear along the true attitude during the exposure |
 | Bodies | Ellipsoidal Earth with day, night and a glowing edge; Moon with phase; Sun. All hide stars |
 | Unwanted light | Glare from the Sun, Moon and sunlit ground; ghost reflections; obstructions; sky background |
-| Detector | Shot, read and dark noise, pixel-to-pixel variation, hot and dead pixels, radiation tracks, saturation, bit depth |
-| Star errors | False stars, and catalogue stars that a given camera never sees |
+| Detector, always in the same place | Hot and dead pixels, pixels noisier than others, column stripes, pixel-to-pixel sensitivity and dark current |
+| Detector, new in every image | Shot and read noise, row stripes, radiation tracks, saturation, bit depth. Blinking pixels stay at one of two levels for about a second |
+| Star errors | Catalogue stars that a given camera never sees, and false stars such as planets, satellites and debris. False stars have a place in the sky and stay there or drift slowly |
+| Calibration | The lens has moved a little since it was calibrated, and star trackers only know the calibration |
 
 Setting a value to zero or false switches that effect off. `Renderer(layers=...)` replaces how
 Earth, Moon and Sun are drawn, for example with a textured Earth.

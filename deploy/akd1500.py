@@ -89,20 +89,47 @@ def place(model, device) -> dict:
 
 
 def prepare(image: np.ndarray, net) -> np.ndarray:
-    """Raw square image to the 8-bit input: add up squares of pixels, then compress."""
-    side = int(net["side"])
-    n = image.shape[0] // side
-    total = image.astype(np.int64).reshape(side, n, side, n).sum((1, 3))
-    x = total - n * n * float(net["black"])
-    return np.clip(np.round(16 + 24 * np.arcsinh(x / 12)), 0, 255).astype(np.uint8)
+    """Raw square image to the 8-bit input. The same steps as ``starlight`` and ``to_bytes`` in
+    ``spiking_tracker.py``, which explains them."""
+    size, side, tile = len(image), int(net["side"]), 16
+    x = image.astype(np.float32) - np.float32(net["black"])
+    tiles = x.reshape(size // tile, tile, size // tile, tile).transpose(0, 2, 1, 3)
+    ordered = np.sort(tiles.reshape(*tiles.shape[:2], -1), -1)
+    middle = ordered[..., tile**2 // 2]
+    at = np.clip((np.arange(size) + 0.5) / tile - 0.5, 0, size // tile - 1)
+    blend = np.maximum(1 - abs(at[:, None] - np.arange(size // tile)), 0).astype(np.float32)
+    x = x - blend @ middle @ blend.T
+    x = x - np.sort(x, 0)[size // 2]
+    x = x - np.sort(x, 1)[:, size // 2, None]
+    noise = np.maximum(middle - ordered[..., tile**2 * 16 // 100], 2.5)
+    noise = noise.repeat(tile, 0).repeat(tile, 1)
+
+    def around(a: np.ndarray, join) -> np.ndarray:
+        """Every number joined with its eight neighbours."""
+        b, (h, w) = np.pad(a, 1), a.shape
+        return join.reduce([b[i : i + h, j : j + w] for i in range(3) for j in range(3)])
+
+    top = [np.full_like(x, -np.inf) for _ in range(4)]  # the four largest of nine
+    padded = np.pad(x, 1)
+    for i, j in np.ndindex(3, 3):
+        new = padded[i : i + size, j : j + size]
+        for k in range(4):
+            top[k], new = np.maximum(top[k], new), np.minimum(top[k], new)
+    x = np.minimum(x, 2 * top[3])
+    lit = around(around(x, np.add) / 9 > 1.5 * noise, np.logical_or)
+    lit &= ~around(middle > 300, np.logical_or).repeat(tile, 0).repeat(tile, 1)
+    n = size // side
+    total = (np.maximum(x, 0) * lit).reshape(side, n, side, n).sum((1, 3))
+    return np.clip(np.round(30 * np.arcsinh(total / 12)), 0, 255).astype(np.uint8)
 
 
 def attitude(potential: np.ndarray, net) -> tuple[np.ndarray, np.ndarray]:
     """Rotation matrix from the stars to the camera, and one sigma about each axis in degrees."""
-    y = potential.reshape(-1) * net["scale"] + net["offset"]
-    u, _, vt = np.linalg.svd(y[:9].reshape(3, 3).astype(float))
+    y, k = potential.reshape(-1) * net["scale"] + net["offset"], int(net["guesses"])
+    best = y[9 * k : -3].argmax()
+    u, _, vt = np.linalg.svd(y[9 * best : 9 * best + 9].reshape(3, 3).astype(float))
     turn = u @ np.diag([1, 1, np.linalg.det(u @ vt)]) @ vt
-    return turn, np.degrees(np.exp(np.clip(y[9:], -9, 1.5)))
+    return turn, np.degrees(np.exp(np.clip(y[-3:], -9, 1.5)))
 
 
 def main() -> None:

@@ -364,7 +364,13 @@ class StarCamera(SensorBase):
     full_well_e: Positive = 30000.0
     gain_e_per_dn: Positive | None = None  # None: the full well just fits
     black_level_dn: NonNegative = 64.0
-    read_noise_e: NonNegative = 8.0
+    read_noise_e: NonNegative = 8.0  # of the median pixel
+    read_noise_spread: NonNegative = 0.0  # sigma of its logarithm: some pixels are much noisier
+    column_noise_e: NonNegative = 0.0  # offset of each column, always the same
+    row_noise_e: NonNegative = 0.0  # offset of each row, new in every frame
+    blinking_pixel_fraction: Fraction = 0.0  # pixels that jump between two levels
+    blinking_pixel_e: NonNegative = 60.0  # mean size of the jump
+    blinking_dwell_s: Positive = 1.0  # they may jump once in this time
     shot_noise: bool = True
     dark_current_e_s: NonNegative = 20.0  # at 20 degC
     dark_doubling_c: Positive = 6.5
@@ -381,12 +387,15 @@ class StarCamera(SensorBase):
     faintest_magnitude: Annotated[float, Field(le=11)] = 8.5
     aberration: bool = True
     missing_star_fraction: Fraction = 0.0  # catalogue stars this camera never sees
-    false_stars: NonNegative = 0.0  # mean per frame
+    false_stars: NonNegative = 0.0  # mean number in view: planets, satellites and debris
     false_star_magnitudes: Annotated[list[float], Field(min_length=2, max_length=2)] = [3.0, 6.0]
     sky_mag_arcsec2: Positive | None = 22.0
     bodies: bool = True
     earth_albedo: Fraction = 0.3
     limb_glow: NonNegative = 1.0
+
+    # How far the lens has moved since it was calibrated. Star trackers only know the calibration.
+    calibration_error_px: NonNegative = 0.0
 
     @model_validator(mode="after")
     def _consistent(self):

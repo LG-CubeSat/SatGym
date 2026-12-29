@@ -13,7 +13,7 @@ from cubesat_adcs import frames as F
 from cubesat_adcs.batching import put
 from cubesat_adcs.optics.bodies import earthshine
 from cubesat_adcs.optics.catalog import YEAR, years_since_catalog
-from cubesat_adcs.optics.renderer import Renderer
+from cubesat_adcs.optics.renderer import Renderer, normal, scatter
 from cubesat_adcs.optics.scene import Scene
 from cubesat_adcs.sensors.base import DTYPE, SensorModel, VectorErrorModel, quantize
 from cubesat_adcs.truth import Truth
@@ -345,12 +345,12 @@ class StarCamera(SensorModel):
         """Images [B, H, W] for truth rows [B, T]. ``faults`` holds fields of ``Effects`` [B]."""
         e = faults or {}
         scene = self.scene(rows, camera, e.get("tilt"))
-        frames = self.renderer.render(scene, generator, e.get("passed"), temperature)
+        frames = self.renderer.render(scene, generator, e.get("passed"), temperature, e.get("hot"))
         if generator is not None and any(k in e for k in ("bias", "noise", "step", "corrupt")):
-            frames = self._disturb(frames, e, generator)
+            frames = self._disturb(frames, camera, e, generator)
         return frames
 
-    def _disturb(self, frames: Tensor, e: dict[str, Tensor], generator) -> Tensor:
+    def _disturb(self, frames: Tensor, camera: Tensor, e: dict[str, Tensor], generator) -> Tensor:
         def each(name: str) -> Tensor:
             return e[name].reshape(-1, 1, 1).float()
 
@@ -358,15 +358,19 @@ class StarCamera(SensorModel):
         if "bias" in e:
             x += each("bias")
         if "noise" in e:
-            x += each("noise") * torch.randn_like(x, generator=generator)
+            # Failing electronics: half of it stays in place, as stripes and grain, for good.
+            pixel, column = self._pattern(camera)
+            flicker = torch.randn_like(x, generator=generator)
+            x += each("noise") * (math.sqrt(0.5) * flicker + 0.5 * pixel + 0.5 * column)
         if "step" in e:
             x = quantize(x, each("step"))
         out = x.round_().clamp_(0, self.renderer.top).to(torch.uint16)
-        if "corrupt" in e:  # a band of rows holds random counts
-            u = torch.rand(3, len(x), generator=generator, dtype=DTYPE, device=x.device)
-            for i in (u[0] < e["corrupt"]).nonzero()[:, 0].tolist():
-                first = int(u[1, i] * x.shape[1])
-                last = first + 1 + int(u[2, i] * x.shape[1] / 2)
+        if "corrupt" in e:  # a band of rows holds random counts, always the same rows of a camera
+            chance = torch.rand(len(x), generator=generator, dtype=DTYPE, device=x.device)
+            where = [scatter(self.renderer.seeds[camera], torch.tensor(k)) for k in (71, 72)]
+            for i in (chance < e["corrupt"]).nonzero()[:, 0].tolist():
+                first = int(where[0][i] * x.shape[1])
+                last = first + 1 + int(where[1][i] * x.shape[1] / 2)
                 band = out[i, first:last]
                 band.copy_(
                     torch.randint(
@@ -374,6 +378,14 @@ class StarCamera(SensorModel):
                     ).to(torch.uint16)
                 )
         return out
+
+    def _pattern(self, camera: Tensor) -> tuple[Tensor, Tensor]:
+        """Lasting grain [B, H, W] and stripes [B, 1, W] of failing electronics, one sigma each."""
+        h, w = self.renderer.height, self.renderer.width
+        seed = self.renderer.seeds[camera][:, None, None]
+        at = torch.arange((h + 1) * w, device=camera.device).view(1, h + 1, w)
+        both = normal(at, seed, 40).float()
+        return both[:, 1:], both[:, :1]
 
     def corrupted(self, value, hit):
         return value  # already done in frames()
@@ -389,7 +401,8 @@ class StarCamera(SensorModel):
         e, faults = self.faults, {}
         if e is not None:
             chosen = {
-                k: getattr(e, k) for k in ("tilt", "passed", "bias", "noise", "step", "corrupt")
+                k: getattr(e, k)
+                for k in ("tilt", "passed", "hot", "bias", "noise", "step", "corrupt")
             }
             faults = {k: v[sample, camera] for k, v in chosen.items() if v is not None}
         warm = self.temperature().expand(shape)[sample, camera] if self.warm_at.size else None

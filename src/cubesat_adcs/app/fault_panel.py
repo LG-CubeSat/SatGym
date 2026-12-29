@@ -17,6 +17,7 @@ TITLES = {
     "corruption": "Garbage samples",
     "frozen": "Frozen",
     "failure": "Dead",
+    "hot_pixels": "Hot pixels",
 }
 # Unit of a reading, and the factor from the simulator's unit to it.
 UNITS = {
@@ -51,6 +52,8 @@ def _full_effect(fault: str, kind: str) -> str:
         return f"turned by {size:g} deg"
     if fault == "scale":
         return f"{100 * size:g}% wrong on each axis"
+    if fault == "hot_pixels":
+        return f"{100 * size:g}% of the pixels turn hot"
     if fault == "interference":
         return f"{size:g} times the normal coil field"
     unit, factor = UNITS[kind]

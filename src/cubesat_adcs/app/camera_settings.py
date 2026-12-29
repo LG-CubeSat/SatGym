@@ -29,6 +29,9 @@ SETTINGS: dict[str, list[tuple[str, str, str]]] = {
         ("quantum_efficiency", "Quantum efficiency", "0 to 1"),
         ("full_well_e", "Full well", "e-"),
         ("read_noise_e", "Read noise", "e-"),
+        ("column_noise_e", "Column pattern", "e-"),
+        ("row_noise_e", "Row noise", "e-"),
+        ("blinking_pixel_fraction", "Blinking pixels", "fraction"),
         ("dark_current_e_s", "Dark current at 20 °C", "e-/s"),
         ("temperature_c", "Temperature", "°C"),
         ("hot_pixel_fraction", "Hot pixels", "fraction"),
@@ -39,7 +42,7 @@ SETTINGS: dict[str, list[tuple[str, str, str]]] = {
     "Scene": [
         ("faintest_magnitude", "Faintest star", "mag"),
         ("missing_star_fraction", "Missing stars", "fraction"),
-        ("false_stars", "False stars", "per frame"),
+        ("false_stars", "False stars", "in view"),
         ("dropout_probability", "Lost frames", "fraction"),
         ("stars", "Stars", ""),
         ("bodies", "Earth, Moon and Sun", ""),

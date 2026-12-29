@@ -224,7 +224,21 @@ def load_tracker(path: str | Path, device="cpu") -> StarNet | SpikingStarNet:
     return net.eval()
 
 
-FLOODED = 0.12  # share of image cells with light. Stars alone fill about 5%.
+def lost_share(image: Tensor, black: float, hidden: Tensor) -> Tensor:
+    """The part of each raw image [B, H, W] that the Earth, Moon or Sun hides or outshines, from
+    0 to 1. ``hidden`` is the part they hide, see :meth:`Renderer.hidden_share`.
+
+    For the light, it compares the median of 16 x 16 tiles with the black level, which noise does
+    not change.
+    """
+    tiles = image.float().unfold(1, 16, 16).unfold(2, 16, 16).flatten(3)
+    bright = (tiles.median(-1).values > black + 100).flatten(1).float().mean(-1)
+    return torch.maximum(bright, hidden.float())
+
+
+def is_flooded(image: Tensor, black: float, hidden: Tensor) -> Tensor:
+    """Whether more than a fifth of each raw image is lost, see :func:`lost_share`."""
+    return lost_share(image, black, hidden) > 0.2
 
 
 def tracker_loss(m: Tensor, log_sigma: Tensor, q: Tensor) -> tuple[Tensor, Tensor]:
@@ -235,6 +249,19 @@ def tracker_loss(m: Tensor, log_sigma: Tensor, q: Tensor) -> tuple[Tensor, Tenso
     # The matrix itself is compared, which gives useful slopes even when far off.
     distance = (m.float() - C).square().sum((-1, -2))
     return (distance + 1e-6).sqrt().mean() + 0.05 * honest, error.norm(dim=-1)
+
+
+def guess_loss(net: SpikingStarNet, log_sigma: Tensor, m: Tensor, q: Tensor) -> tuple:
+    """Like :func:`tracker_loss`, for several guesses: the closest one learns to be closer, and
+    the scores learn which one it was."""
+    whole, error = tracker_loss(m, log_sigma, q)
+    if net.guesses == 1:
+        return whole, error
+    away = net.every.float() - F.to_dcm(q.float())[:, None]
+    away = (away.square().sum((-1, -2)) + 1e-6).sqrt()
+    single = (m.float() - F.to_dcm(q.float())).square().sum((-1, -2)).add(1e-6).sqrt().mean()
+    likely = torch.log_softmax(net.score.float(), -1) - away / 0.3
+    return whole - single - 0.3 * torch.logsumexp(likely, -1).mean(), error
 
 
 def train_tracker(
@@ -250,6 +277,8 @@ def train_tracker(
     say: Callable[[str], None] = print,
     begin: StarNet | SpikingStarNet | None = None,
     spiking: bool = False,
+    guesses: int = 8,
+    keep: str | Path | None = None,
 ) -> StarNet | SpikingStarNet:
     """Learn the sky from made-up star patterns, then polish on rendered images.
 
@@ -258,6 +287,7 @@ def train_tracker(
 
     Shown the whole sky at once, the network learns nothing. It starts with a small range of
     attitudes, and the range grows whenever it does well. ``begin`` continues with a trained one.
+    ``keep`` is a file for a copy of the network every few minutes.
     ``spiking`` trains the small network of integrate-and-fire neurons instead.
     """
     device = frames.device
@@ -267,7 +297,11 @@ def train_tracker(
     width, height = camera.resolution
     black = float(camera.black_level_dn)
     if begin is None:
-        begin = SpikingStarNet(black) if spiking else StarNet(black, noise, height, width, size)
+        begin = (
+            SpikingStarNet(black, guesses=guesses)
+            if spiking
+            else StarNet(black, noise, height, width, size)
+        )
         within = 0.1  # rad
     else:
         spiking, within = isinstance(begin, SpikingStarNet), math.pi
@@ -280,6 +314,7 @@ def train_tracker(
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.01, fused=True)
     writer, start, step, seen, epoch = _writer(logs), time.perf_counter(), 0, 0, 0
     recent: list[Tensor] = []
+    whole = 0.0 if within == math.pi else None  # when it had learned the whole clean sky
     rendered = iter(())
     while (done := (time.perf_counter() - start) / 60 / minutes) < 1:
         first = 1 - polish
@@ -301,12 +336,19 @@ def train_tracker(
             x, q = torch.cat([x, more]), torch.cat([q.float(), extra])
         else:
             now, top = done / first, rate
-            x, q = patterns.batch(batch, within=within)
+            how = {}
+            if spiking:
+                # First the clean sky. Then the cameras get worse, up to a third of the way.
+                how["wear"] = 0.0 if whole is None else min(1.0, (done - whole) / 0.33)
+            x, q = patterns.batch(batch, within=within, **how)
         for group in optimizer.param_groups:
             group["lr"] = top * min(1, (step + 1) / 500) * (1 - 0.97 * now)
         with torch.autocast(device.type, torch.bfloat16):
             m, log_sigma = net.solve(x)
-        loss, error = tracker_loss(m, log_sigma, q)
+        if spiking:
+            loss, error = guess_loss(net, log_sigma, m, q)
+        else:
+            loss, error = tracker_loss(m, log_sigma, q)
         optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -318,6 +360,8 @@ def train_tracker(
         good = 0.35 if spiking else 0.25
         if growing and torch.cat(recent[-5:]).median().item() < good * min(within, 0.6):
             within = min(within * 1.05, math.pi)
+            if within == math.pi:
+                whole = done
         if step % 500 == 0:
             angle = torch.rad2deg(torch.cat(recent[-20:])).median().item()
             recent.clear()
@@ -328,8 +372,12 @@ def train_tracker(
                 writer.add_scalar("train/median_deg", angle, step)
                 for k, v in test.items():
                     writer.add_scalar(f"check/{k}", v, step)
+            if keep and step % 5000 == 0:
+                save_model(keep, net, half=False)
             text = "  ".join(f"{k} {v:.3f}" for k, v in test.items())
             reach = f"range {math.degrees(within):.0f}"
+            if spiking and not polishing:
+                reach += f"  wear {how['wear']:.2f}"
             say(f"{done * minutes:5.1f} min  {seen:,} skies  {reach}  train {angle:.3f}  {text}")
     if writer:
         writer.close()
@@ -345,17 +393,16 @@ def check_tracker(net, held, count: int = 1024, batch: int = 256) -> dict[str, f
     """
     net.eval()
     errors, floods, camera = [], [], held.model.configs[0]
-    light = StarNet(float(camera.black_level_dn), 1.9, size=8).to(held.device)
+    black = float(camera.black_level_dn)
     pick = torch.linspace(0, len(held) - 1, count).long().numpy()
     for k in range(0, count, batch):
         item = held.batch(pick[k : k + batch])
         image = item["inputs"]["image"]
-        cells = light.cells(image)
         # Spikes are counted as on the chip, where every number is exact.
         half = held.device.type == "cuda" and isinstance(net, StarNet)
         with torch.autocast(held.device.type, torch.bfloat16, enabled=half):
-            m, s = net.solve(cells if isinstance(net, StarNet) else net.prepare(image))
-        floods.append((cells[:, 0] > 0).flatten(1).float().mean(-1) > FLOODED)
+            m, s = net.solve(net.prepare(image))
+        floods.append(is_flooded(image, black, item["targets"]["hidden_share"]))
         errors.append(tracker_loss(m, s, item["targets"]["q_SN"])[1])
     net.train()
     flooded = torch.cat(floods)
@@ -428,12 +475,36 @@ def make_filter(
     return path
 
 
+def _between(low: float, high: float) -> dict:
+    return {"dist": "loguniform" if low else "uniform", "low": low, "high": high}
+
+
+# Cameras from new to badly worn, a different one on every spacecraft.
+WORN = {
+    "read_noise_e": _between(6, 45),
+    "read_noise_spread": _between(0, 0.5),
+    "column_noise_e": _between(0, 35),
+    "row_noise_e": _between(0, 6),
+    "blinking_pixel_fraction": _between(1e-4, 1.5e-2),
+    "hot_pixel_fraction": _between(1e-4, 3e-2),
+    "radiation_hits_cm2_s": _between(1, 300),
+    "defocus_px": _between(0, 2.5),
+    "quantum_efficiency": _between(0.15, 0.4),
+    "temperature_c": _between(0, 40),
+    "vignetting": _between(0, 0.4),
+    "false_stars": _between(0, 10),
+    "missing_star_fraction": _between(0, 0.15),
+}
+
+
 def make_tracker(minutes, data, out, logs, workers=8, say=print, spiking=False) -> Path:
     from cubesat_adcs.data import FrameDataset, TrajectoryStore, record
 
-    folder = Path(data) / "camera"
+    folder = Path(data) / ("worn_camera" if spiking else "camera")
     if not folder.exists():
         tree = {"include": ["preset:train_3u", "preset:camera_mock"], "faults": []}
+        if spiking:
+            tree["spacecraft"] = {"sensors": {"camera": WORN}}
         template = ScenarioTemplate(tree | {"duration_s": 30})
         record(template, folder, 192, 50_000, workers=workers)
     store = TrajectoryStore(folder)
@@ -442,8 +513,11 @@ def make_tracker(minutes, data, out, logs, workers=8, say=print, spiking=False) 
     name = "star_snn" if spiking else "star_cnn"
     # Its steps are quick on a GPU, so a larger batch costs almost no time.
     how = {"spiking": True, "rate": 3e-3, "batch": 2048, "polish": 0.25} if spiking else {}
-    net = train_tracker(frames, held, minutes, logs=Path(logs) / name, say=say, **how)
     path = Path(out) / f"{name}.pt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    how["keep"] = path.with_suffix(".unfinished.pt")
+    net = train_tracker(frames, held, minutes, logs=Path(logs) / name, say=say, **how)
     # Half precision would move the thresholds of the spiking one.
     save_model(path, net, half=not spiking, minutes=minutes, history=net.history)
+    how["keep"].unlink(missing_ok=True)
     return path

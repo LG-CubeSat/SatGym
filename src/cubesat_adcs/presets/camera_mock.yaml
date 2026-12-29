@@ -40,13 +40,19 @@ spacecraft:
       full_well_e: 30000
       gain_e_per_dn: null                   # null: the full well just fits
       black_level_dn: 64
-      read_noise_e: 8
+      read_noise_e: 8                       # of the median pixel
+      read_noise_spread: 0.3                # some pixels are much noisier
+      column_noise_e: 3                     # the same stripes in every image
+      row_noise_e: 1.5                      # new stripes in every image
+      blinking_pixel_fraction: 2.0e-3       # pixels that jump between two levels
+      blinking_pixel_e: 60
+      blinking_dwell_s: 1
       shot_noise: true
       dark_current_e_s: 20                  # at 20 degC
       dark_doubling_c: 6.5
       prnu: 0.01                            # pixel-to-pixel sensitivity
       dsnu: 0.2                             # pixel-to-pixel dark current
-      hot_pixel_fraction: 1.0e-4
+      hot_pixel_fraction: 1.0e-3            # after months in orbit; a new detector has fewer
       hot_pixel_e_s: 5000
       dead_pixel_fraction: 2.0e-5
       radiation_hits_cm2_s: 2
@@ -57,9 +63,10 @@ spacecraft:
       faintest_magnitude: 8.5
       aberration: true
       missing_star_fraction: 0              # catalogue stars this camera never sees
-      false_stars: 0                        # mean per frame
+      false_stars: 0.5                      # planets, satellites and debris in view, on average
       false_star_magnitudes: [3, 6]
       sky_mag_arcsec2: 22
       bodies: true                          # Earth, Moon and Sun
       earth_albedo: 0.3
       limb_glow: 1
+      calibration_error_px: 0.1             # how far the lens moved since it was calibrated

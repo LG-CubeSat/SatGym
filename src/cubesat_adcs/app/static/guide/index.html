@@ -142,8 +142,8 @@ cubesat-adcs app</pre>
   <ol>
     <li>A third picture appears: what the star camera sees, with real stars from the Hipparcos catalogue.</li>
     <li>Tick <b>Mark known stars</b>. Rings show where bright stars should be.</li>
-    <li>Below the image, the spiking star tracker says where it thinks the camera points and how sure it is. The small maps show where its neurons fire, from the first layer to the last. It is a first version: typically 11° off, and often not sure enough to answer.</li>
-    <li>Open <b>Camera settings</b>, raise the read noise, and press <b>Apply</b>. The spiking tracker loses its way, because it never trained with a noisier camera.</li>
+    <li>Below the image, the spiking star tracker says where it thinks the camera points and how sure it is. The small maps show where its neurons fire, from the first layer to the last. It is typically 16° off, and nearly always says that it is not sure enough to answer.</li>
+    <li>Open <b>Camera settings</b>, raise the read noise, and press <b>Apply</b>. The spiking tracker trained with noisy cameras, so it copes until faint stars drown in the noise.</li>
     <li>Try other seeds. Sometimes the Earth fills the view, and then no star tracker can work.</li>
   </ol>
   <figure><img src="stars.jpg" width="923" height="767" loading="lazy" alt="A star camera image with rings around the known stars"></figure>
@@ -250,11 +250,13 @@ cubesat-adcs app</pre>
       <tr><td>Weakened</td><td>Less light, or a weaker coil or wheel</td></tr>
       <tr><td>Coil interference</td><td>The coils disturb the magnetometer more than usual</td></tr>
       <tr><td>Lost samples, Garbage samples</td><td>Some readings are missing, or random</td></tr>
+      <tr><td>Hot pixels</td><td>Radiation turns pixels of the star camera bright, for good</td></tr>
       <tr><td>Frozen</td><td>Repeats its last reading or command</td></tr>
       <tr><td>Dead</td><td>Stops working</td></tr>
     </tbody>
   </table></div>
   <p><b>Severity</b> sets the size, and the line below the form says what 100% means. <b>Grows over</b> makes it creep in slowly, which is harder to notice. <b>Lasts</b> repairs it after that many seconds. Leave it empty for a permanent fault. Several faults can act at once.</p>
+  <p>A fault stays until it ends or you clear it. On the star camera, half of "Extra noise" is a fixed pattern that stays in place from image to image, as with failing electronics.</p>
 </section>
 
 <section id="scenarios">

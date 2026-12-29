@@ -131,9 +131,9 @@ class StarPatterns:
         self.blur, self.gain = math.hypot(c.blur_px, 0.29), c.gain
         self.noise = math.hypot(c.read_noise_e / c.gain, 0.29)
 
-    def stars(self, n: int, extra: float, within: float) -> tuple[Tensor, ...]:
+    def stars(self, n: int, extra: float | Tensor, within: float) -> tuple[Tensor, ...]:
         """Image number, pixel, counts, and whether it is real, for every star of ``n`` images,
-        then the ``n`` true attitudes. ``extra`` false stars or hot pixels on average.
+        then the ``n`` true attitudes. ``extra`` false stars or hot pixels on average, one number or [n].
 
         Attitudes are at most ``within`` radians from the identity, evenly spread.
         """
@@ -150,7 +150,7 @@ class StarPatterns:
         camera = torch.randint(0, self.n, (n,), device=device)[frame]
         place = self.lens.project(u, camera).float()
         light = self.light[star] * torch.exp(0.05 * torch.randn(len(star), device=device))
-        false = torch.poisson(torch.full((n,), extra, device=device)).long()
+        false = torch.poisson(torch.ones(n, device=device) * extra).long()
         who = torch.arange(n, device=device).repeat_interleave(false)
         size = place.new_tensor([self.lens.width, self.lens.height])
         frame, place = (
