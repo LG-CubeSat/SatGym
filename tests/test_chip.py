@@ -153,6 +153,29 @@ def test_an_impossible_star_attitude_is_refused(gate, moves):
     assert (error > 1).all() if moves else (error < 0.5).all()
 
 
+def test_a_stuck_neuron_still_learns():
+    """At its limit of spikes a neuron no longer notices its input, but the training cost does."""
+    cell = SpikingDense(20, 4, 3).train()
+    cell.first.data[:] = -20.0
+    cell(torch.full((5, 20), 7.0))
+    assert (cell.spikes == 15).all()
+    cell.habit().backward()
+    assert (cell.first.grad < 0).all()  # a higher threshold costs less
+
+
+def test_a_larger_net_begins_as_the_smaller_one():
+    torch.manual_seed(4)
+    new = TrustNet(KINDS, 0.1, INERTIA, hidden=60, sums=4, means=(0.0, 1.0), grains=(5.0, 20.0))
+    plain = TrustNet(KINDS, 0.1, INERTIA, hidden=40, sums=4, means=(0.0, 1.0)).eval()
+    torch.nn.init.normal_(plain.cell.readout, std=0.02)
+    with pytest.raises(AssertionError):  # other sums
+        TrustNet(KINDS, 0.1, INERTIA, hidden=40, sums=8, means=(0.0, 1.0)).go_on_from(plain)
+    new.eval().go_on_from(plain)
+    x = 0.8 * torch.randn(400, len(plain.gain))
+    a, b = plain.cell(plain.encode(x)), new.cell(new.encode(x))
+    assert torch.corrcoef(torch.stack([a.flatten(), b.flatten()]))[0, 1] > 0.9
+
+
 def test_only_whole_numbers_go_in_and_out_of_the_chip():
     net = small().eval()
     x = net.encode(3 * torch.randn(50, len(net.gain) // 2))

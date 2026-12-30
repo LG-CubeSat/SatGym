@@ -71,7 +71,7 @@ class SpikingDense(nn.Module):
         self.first = nn.Parameter(torch.full((hidden,), 0.8))  # thresholds, in units of ``usual``
         self.step = nn.Parameter(torch.full((hidden,), math.log(0.25)))
         self.offset = nn.Parameter(torch.zeros(outputs))
-        self.usual, self.fired = usual, []
+        self.usual, self.fired, self.pushed = usual, [], []
         self.activity = torch.zeros(())
 
     def thresholds(self) -> tuple[Tensor, Tensor]:
@@ -86,24 +86,39 @@ class SpikingDense(nn.Module):
         """``x`` holds whole numbers from 0 to 15."""
         first, step = self.thresholds()
         v = nn.functional.linear(x, _whole(self.weight, 7)[0])
-        s = _Fire.apply((v - first) / step, MOST)
+        drive = (v - first) / step
+        s = _Fire.apply(drive, MOST)
         self.spikes, self.activity = s.detach(), s.detach().mean()
         if self.training and torch.is_grad_enabled():
             self.fired.append(s.mean(0))
+            self.pushed.append((drive - 4).relu().mean())
         potential = nn.functional.linear(s, _whole(self.readout, 7)[0])
         self.potential = potential.detach()
         return potential * self.scale() + self.offset
 
     def habit(self) -> Tensor:
-        """The training cost of neurons that never fire, a small one for every spike, and a larger one
-        beyond two spikes for each decision. Without that one the wide network became unstable."""
-        rate = torch.stack(self.fired).mean(0)
-        self.fired = []
-        return (
-            0.05 * (0.02 - rate).relu().mean() / 0.02
-            + 0.02 * rate.mean()
-            + 0.1 * (rate - 2).relu().mean()
-        )
+        """The training cost of neurons that never fire, a small one for every spike, and one for
+        potentials far above the threshold. A neuron at its limit of spikes learns nothing from the
+        spikes themselves, and without the last cost half of them got stuck there."""
+        rate, pushed = torch.stack(self.fired).mean(0), torch.stack(self.pushed).mean()
+        self.fired, self.pushed = [], []
+        silent = (0.02 - rate).relu().mean() / 0.02
+        return 0.05 * silent + 0.02 * rate.mean() + 0.02 * pushed
+
+    @torch.no_grad()
+    def go_on_from(self, old: SpikingDense, inputs: Tensor, outputs: Tensor) -> None:
+        """Begin as a smaller network, whose inputs and outputs are at these places in this one."""
+        n, faint = len(old.weight), 0.03
+        size = old.weight.square().mean(1, keepdim=True).sqrt()
+        self.weight[:n] = faint * size * torch.randn_like(self.weight[:n])
+        self.weight[:n, inputs] = old.weight
+        # The whole weights are in units of their mean size, which the new inputs make smaller.
+        finer = size[:, 0] / self.weight[:n].square().mean(1).sqrt()
+        self.first[:n] = old.first * old.usual * finer / self.usual
+        self.step[:n] = old.step + torch.log(old.usual * finer / self.usual)
+        self.readout[:, n:] *= 0.05
+        self.readout[outputs[:, None], torch.arange(n)] = old.readout
+        self.offset[outputs] = old.offset
 
 
 class _Pass(torch.autograd.Function):
@@ -181,6 +196,15 @@ class TrustNet(nn.Module):
                 self.cell.readout[: self.n_sensors + 6] *= 0.05
         blend = [1.0 if m == 0 else 1 - math.exp(-dt / m) for m in means]
         constant("blend", torch.tensor(blend)[:, None])
+
+    @torch.no_grad()
+    def go_on_from(self, old: TrustNet) -> None:
+        """Begin as a smaller network with the same means and sums, and only the first grain."""
+        assert (self.means, self.sums, self.grains[0]) == (old.means, old.sums, old.grains[0])
+        n = len(old.gain)
+        self.gain[:n] = old.gain
+        plus, minus = torch.arange(n), torch.arange(n) + len(self.gain)
+        self.cell.go_on_from(old.cell, torch.cat([plus, minus]), torch.arange(len(old.cell.offset)))
 
     def _count(self) -> int:
         mags = int((self.kinds == FIELD).sum())

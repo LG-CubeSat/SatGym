@@ -97,7 +97,7 @@ def record_faulty_flights(
 
 
 # What does not leak needs smaller steps to stay stable, and a few constants can take larger ones.
-RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 4e-4, "two_chips": 4e-4}
+RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 3e-4, "two_chips": 3e-4}
 # Estimators for AKD1500 chips, as settings of :class:`TrustNet`: one that shares its chip with the
 # star tracker, and one with a chip of its own.
 CHIPS = {
@@ -307,7 +307,7 @@ def train_estimator(
     device: str = "cuda",
     seed: int = 0,
     say: Callable[[str], None] = print,
-    begin: EstimatorNet | None = None,
+    begin: EstimatorNet | TrustNet | None = None,
     compare: bool = False,
     net: nn.Module | None = None,
 ) -> EstimatorNet:
@@ -429,6 +429,9 @@ def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256)
         path = out / cell / ESTIMATOR
         torch.manual_seed(0)
         net = TrustNet(names.kinds, names.dt, design.inertia.tolist(), **CHIPS[cell])
+        smaller = out / "one_chip" / ESTIMATOR
+        if cell != "one_chip" and smaller.exists():  # grow out of it, which is more stable
+            net.go_on_from(load_estimator(smaller))
         more = {"net": net, "flight": 500}
     path.parent.mkdir(parents=True, exist_ok=True)
     net = train_estimator(

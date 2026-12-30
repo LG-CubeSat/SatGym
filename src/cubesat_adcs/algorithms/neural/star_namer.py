@@ -261,7 +261,9 @@ class NamedStars:
     """
 
     LOOSE = 5e-3  # rad; a badly known lens moves stars by several pixels
-    CHANCE = 18.0  # minus the logarithm of the chance that a wrong attitude fits as well
+    # With several tries: how many right names there have to be, if the logarithm of the odds against
+    # so many spots on stars by chance is at least so much. From 6,144 images of defective cameras.
+    PROOF = ((4, 15.0), (3, 21.0), (2, 30.0))
     LENS = (1.5, 1.5, 1.0)  # error of the attitude for each radian that stars typically miss by
 
     def __init__(
@@ -358,8 +360,9 @@ class NamedStars:
             best = luck.unflatten(0, (n, t)).argmax(-1) + t * torch.arange(n, device=d)
             q, seen, match, error, middle = (x[best] for x in (q, seen, match, error, middle))
             ok, named, count, luck = (x[best] for x in (ok, named, count, luck))
-            self.luck = luck
-            named = torch.where((luck > self.CHANCE) & (named >= 2), named.clamp_min(4), named)
+            self.luck, self.raw, self.count = luck, named, count
+            sure = [(named >= least) & (luck > odds) for least, odds in self.PROOF]
+            named = torch.where(torch.stack(sure).any(0), named.clamp_min(4), 0)
         ok = ok & (named >= 4) & (count >= 4)
         eye = torch.eye(3, dtype=torch.float64, device=d)
         info = (
