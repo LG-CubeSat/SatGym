@@ -30,6 +30,11 @@ spacecraft:
       ghosts:
         - {scale: -0.6, radius_px: 14, fraction: 1.0e-5}
         - {scale: 0.35, radius_px: 30, fraction: 1.0e-5}
+      corner_blur_px: 0                     # how far stars in the corners stretch, like a comet
+      halo_fraction: 0                      # light that a hazy or dirty lens spreads out
+      halo_px: 12
+      dust: 0                               # specks on the lens, on average
+      sun_streaks: 0                        # lines of sunlight, as a multiple of the stray light
       obstructions: []                      # for example {center: [0.5, 0], radius: 0.2}
 
       # Detector
@@ -57,6 +62,14 @@ spacecraft:
       dead_pixel_fraction: 2.0e-5
       radiation_hits_cm2_s: 2
       radiation_charge_e: 1500
+      readout_s: 0                          # rolling shutter: how much later the last row is
+      blooming: 0                           # overflowing charge that spills along the column
+      smear: 0                              # light caught while a frame shifts to the readout
+      charge_trail: 0                       # charge that the furthest row leaves behind
+      afterimage: 0                         # light of the frame before that is still there
+      bad_columns: 0                        # on average, half dead and half too bright
+      band_noise_e: 0                       # waves of electrical interference
+      corner_glow_e_s: 0                    # light of the readout electronics in one corner
 
       # Scene
       stars: true
@@ -65,6 +78,8 @@ spacecraft:
       missing_star_fraction: 0              # catalogue stars this camera never sees
       false_stars: 0.5                      # planets, satellites and debris in view, on average
       false_star_magnitudes: [3, 6]
+      satellite_trails: 0                   # satellites that cross an image, on average
+      flakes: 0                             # sunlit flakes of ice or paint near the lens
       sky_mag_arcsec2: 22
       bodies: true                          # Earth, Moon and Sun
       earth_albedo: 0.3

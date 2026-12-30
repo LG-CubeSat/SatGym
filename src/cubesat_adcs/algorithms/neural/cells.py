@@ -186,3 +186,68 @@ class Spiking(Cell):
         if torch.onnx.is_in_onnx_export():
             return (v > 1).to(v.dtype)
         return _Spike.apply(v - 1)
+
+
+class _Count(torch.autograd.Function):
+    """How many whole thresholds a potential holds, up to ``most``. Backwards it is a straight line
+    that flattens outside the range."""
+
+    @staticmethod
+    def forward(ctx, v, most):
+        ctx.save_for_backward((v - 0.5 - v.clamp(0.5, most + 0.5) + 0.5).abs())
+        return v.floor().clamp(0, most)
+
+    @staticmethod
+    def backward(ctx, grad):
+        (off,) = ctx.saved_tensors
+        return grad / (1 + 2 * off) ** 2, None
+
+
+@register("if")
+class IntegrateFire(Cell):
+    """Two layers of integrate-and-fire neurons with recurrent spikes, and nothing that leaks.
+
+    A neuron adds up its input and fires once for every whole threshold it holds, up to 15 times a
+    step, and each spike takes one threshold off. What is left stays until the next step, for any
+    length of time. A potential stops at ``REST``, as in the registers of a chip. Forgetting is
+    something the network has to do itself, with spikes that inhibit. The output neurons only add
+    up spikes and never fire.
+    """
+
+    MOST, REST, FULL = 15, -4.0, 8.0
+
+    def __init__(self, inputs: int, width: int):
+        super().__init__()
+        self.neurons, self.width = width, 2 * width
+        self.enter, self.deeper = nn.Linear(inputs, width), nn.Linear(width, width)
+        self.back = nn.Linear(width, width, bias=False)
+        self.again = nn.Linear(width, width, bias=False)
+        self.leave = nn.Linear(width, width, bias=False)
+        for layer, size in ((self.back, 0.1), (self.again, 0.2), (self.leave, 0.1)):
+            nn.init.orthogonal_(layer.weight, size)
+        self.activity = torch.zeros(())
+        self.fired: list[Tensor] = []
+
+    def start(self, n, device=None, dtype=torch.float32):
+        return tuple(torch.zeros(n, self.neurons, device=device, dtype=dtype) for _ in range(4))
+
+    def forward(self, x, state):
+        v1, v2, s2, total = state
+        v1 = (v1 + self.enter(x) + self.back(s2)).clamp_min(self.REST)
+        s1 = _Count.apply(v1, self.MOST)
+        v2 = (v2 + self.deeper(s1) + self.again(s2)).clamp_min(self.REST)
+        s2 = _Count.apply(v2, self.MOST)
+        total = (total + self.leave(s2)).clamp(-self.FULL, self.FULL)
+        self.spikes = (s1.detach(), s2.detach())
+        self.activity = (s1.mean() + s2.mean()).detach() / 2
+        if self.training and torch.is_grad_enabled():
+            self.fired.append(torch.cat([s1.mean(0), s2.mean(0)]))
+        # A potential above the most spikes in a step is lost, as on a chip that saturates.
+        rest1, rest2 = (v1 - s1).clamp(max=1.0), (v2 - s2).clamp(max=1.0)
+        return torch.cat([s2 / 4, total], -1), (rest1, rest2, s2, total)
+
+    def habit(self) -> Tensor:
+        """A training cost for neurons that never fire, and a small one for every spike."""
+        rate = torch.stack(self.fired).mean(0)
+        self.fired = []
+        return ((0.02 - rate).relu() / 0.02).mean() * 0.1 + 0.02 * rate.mean()

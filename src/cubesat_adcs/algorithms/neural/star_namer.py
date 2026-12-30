@@ -361,8 +361,9 @@ class NamingTracker:
             self.lens = Lens(self.cameras, self.device)
 
     @torch.no_grad()
-    def __call__(self, images, years, motion=None, camera=None, chunk: int = 32) -> StarFix:
+    def __call__(self, images, years, motion=None, camera=None, chunk: int = 0) -> StarFix:
         b, d = len(images), self.device
+        chunk = chunk or (32 if str(d) == "cpu" else 128)
         camera = torch.arange(b, device=d) % self.lens.n if camera is None else camera.to(d)
         motion = torch.zeros(b, 3).double().to(d) if motion is None else motion.to(d)
         parts = []

@@ -355,6 +355,11 @@ class StarCamera(SensorBase):
     obstructions: list[Obstruction] = []
     ghosts: list[Ghost] = []
     stray_light: StrayLight = StrayLight()
+    corner_blur_px: NonNegative = 0.0  # how far stars in the corners stretch, like a comet
+    halo_fraction: Fraction = 0.0  # light that haze or a dirty lens spreads into a wide halo
+    halo_px: Positive = 12.0
+    dust: NonNegative = 0.0  # mean number of specks on the lens
+    sun_streaks: NonNegative = 0.0  # lines of sunlight, as a multiple of the stray light
 
     # Detector
     exposure_s: Positive = 0.1
@@ -381,6 +386,14 @@ class StarCamera(SensorBase):
     dead_pixel_fraction: Fraction = 2e-5
     radiation_hits_cm2_s: NonNegative = 2.0
     radiation_charge_e: NonNegative = 1500.0  # mean, per pixel crossed
+    readout_s: NonNegative = 0.0  # rolling shutter: how much later the last row is exposed
+    blooming: Fraction = 0.0  # overflowing charge that spills along the column
+    smear: Fraction = 0.0  # light that falls on a frame while it shifts to the readout
+    charge_trail: Fraction = 0.0  # charge that the furthest row leaves behind on its way
+    afterimage: Fraction = 0.0  # light of the frame before that is still there
+    bad_columns: NonNegative = 0.0  # mean number, half of them dead and half too bright
+    band_noise_e: NonNegative = 0.0  # height of waves of electrical interference
+    corner_glow_e_s: NonNegative = 0.0  # light of the readout electronics in one corner
 
     # Scene
     stars: bool = True
@@ -389,6 +402,8 @@ class StarCamera(SensorBase):
     missing_star_fraction: Fraction = 0.0  # catalogue stars this camera never sees
     false_stars: NonNegative = 0.0  # mean number in view: planets, satellites and debris
     false_star_magnitudes: Annotated[list[float], Field(min_length=2, max_length=2)] = [3.0, 6.0]
+    satellite_trails: NonNegative = 0.0  # mean number in an image
+    flakes: NonNegative = 0.0  # mean number of sunlit flakes of ice or paint near the lens
     sky_mag_arcsec2: Positive | None = 22.0
     bodies: bool = True
     earth_albedo: Fraction = 0.3

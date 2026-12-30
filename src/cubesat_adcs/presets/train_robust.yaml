@@ -1,0 +1,50 @@
+# Flights on which every sensor except GNSS may be missing, fail, lie, and come back.
+include: [preset:cubesat_3u, preset:suite_robust, preset:camera_mock, preset:actuators_generic, preset:randomized]
+name: train_robust
+duration_s: 60
+attitude:
+  omega_rad_s: {dist: direction, magnitude: {dist: loguniform, low: 0.001, high: 0.2}}
+spacecraft:
+  mass_kg: {dist: uniform, low: 3.4, high: 4.6}
+  sensors:
+    camera: {rate_hz: 2}
+faults:
+  # Not on board, or dead since launch.
+  - {probability: 0.1, type: failure, targets: [gyro]}
+  - {probability: 0.1, type: failure, targets: [mag_a]}
+  - {probability: 0.1, type: failure, targets: [mag_b, mag_c]}
+  - {probability: 0.1, type: failure, targets: [magnetometer]}
+  - {probability: 0.15, type: failure, targets: [fine_sun_sensor]}
+  - {probability: 0.15, type: failure, targets: [coarse_sun_sensors]}
+  - {probability: 0.15, type: failure, targets: [camera]}
+  # Outages that end, some of them again and again.
+  - &outage
+    probability: 0.4
+    type: failure
+    targets: &any {dist: choice, values: [[gyro], [mag_a], [mag_b], [mag_c], [magnetometer], [fine_sun_sensor], [coarse_sun_sensors], [camera], [camera, fine_sun_sensor], [camera, gyro]]}
+    start_s: {dist: uniform, low: 0, high: 45}
+    duration_s: {dist: loguniform, low: 1, high: 40}
+  - <<: *outage
+    probability: 0.4
+    duration_s: 60
+    intermittent: {on_s: {dist: loguniform, low: 0.5, high: 10}, off_s: {dist: loguniform, low: 1, high: 15}}
+  # Readings that are wrong but look fine.
+  - &lie
+    probability: 0.4
+    dist: choice
+    values:
+      - {type: noise, targets: *any, severity: &size {dist: loguniform, low: 0.03, high: 1.0}, start_s: &when {dist: uniform, low: 0, high: 45}, duration_s: &long {dist: loguniform, low: 2, high: 60}}
+      - {type: bias, targets: *any, severity: *size, start_s: *when, duration_s: *long, ramp_s: {dist: choice, values: [0, 0, 5, 20]}}
+      - {type: scale, targets: {dist: choice, values: [[gyro], [mag_a], [mag_b], [mag_c], [magnetometer], [css]]}, severity: *size, start_s: *when, duration_s: *long}
+      - {type: misalignment, targets: *any, severity: *size, start_s: *when, duration_s: *long}
+      - {type: quantization, targets: {dist: choice, values: [[gyro], [mag_a], [magnetometer], [css]]}, severity: *size, start_s: *when, duration_s: *long}
+      - {type: corruption, targets: *any, severity: {dist: loguniform, low: 0.01, high: 0.5}, start_s: *when, duration_s: *long}
+      - {type: frozen, targets: *any, start_s: *when, duration_s: *long}
+      - {type: dropout, targets: *any, severity: {dist: uniform, low: 0.1, high: 0.95}, start_s: *when, duration_s: *long}
+  - {<<: *lie, probability: 0.4}
+  - {<<: *lie, probability: 0.3}
+  - probability: 0.2
+    dist: choice
+    values:
+      - {type: hot_pixels, targets: [camera], severity: {dist: uniform, low: 0.1, high: 1.0}, start_s: *when}
+      - {type: sensitivity, targets: [camera], severity: {dist: uniform, low: 0.2, high: 0.95}, start_s: *when, duration_s: *long}

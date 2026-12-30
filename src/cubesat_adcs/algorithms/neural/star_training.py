@@ -112,6 +112,7 @@ def train_picker(
     keep=None,
     seed: int = 0,
     quiet: float = 0.5,
+    begin: StarPicker | None = None,
     say: Callable[[str], None] = print,
     **settings,
 ) -> StarPicker:
@@ -123,7 +124,7 @@ def train_picker(
     seen, held = _Pictures(store, "train", batch, seed), _Pictures(store, "validation", batch, 9)
     device, black = seen.data.device, float(seen.data.model.configs[0].black_level_dn)
     tests = [held.next() for _ in range(8)]
-    net = StarPicker(black, **settings).to(device).train()
+    net = (begin or StarPicker(black, **settings)).to(device).train()
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.01, fused=True)
     writer, start, step, shown = _writer(logs), time.perf_counter(), 0, 0.0
     net.history = []
@@ -294,20 +295,26 @@ def train_namer(
     return net.eval()
 
 
-def make_picker(minutes, data, out, logs, workers=8, say=print) -> Path:
-    store, path = worn_cameras(data, workers, say), Path(out) / PICKER
+def make_picker(
+    minutes, data, out, logs, workers=8, say=print, cameras="defective", begin=None
+) -> Path:
+    store, path = worn_cameras(data, workers, say, cameras), Path(out) / PICKER
     keep = path.with_suffix(".unfinished.pt")
-    net = train_picker(store, minutes, logs=Path(logs) / "star_picker", keep=keep, say=say)
+    old = load_picker(begin) if begin else None
+    logs = Path(logs) / "star_picker"
+    net = train_picker(store, minutes, logs=logs, keep=keep, begin=old, say=say)
     save_model(path, net, minutes=minutes, history=net.history)
     keep.unlink(missing_ok=True)
     return path
 
 
-def make_namer(minutes, data, out, logs, workers=8, say=print, begin=None, polish=0.4) -> Path:
+def make_namer(
+    minutes, data, out, logs, workers=8, say=print, begin=None, polish=0.4, cameras="defective"
+) -> Path:
     """Needs a trained picker in ``out``, or takes the one that ships with the package."""
     from cubesat_adcs.algorithms.library import models_dir
 
-    store, path = worn_cameras(data, workers, say), Path(out) / NAMER
+    store, path = worn_cameras(data, workers, say, cameras), Path(out) / NAMER
     first = path.with_name(PICKER)
     picker = load_picker(first if first.exists() else models_dir() / PICKER, "cuda")
     names = load_namer(begin).names if begin else 8192

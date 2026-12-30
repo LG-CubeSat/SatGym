@@ -6,6 +6,7 @@ depend on the order in which a GPU adds it and repeats exactly.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable, Sequence
 
@@ -16,7 +17,7 @@ from torch import Tensor
 from cubesat_adcs import frames as F
 from cubesat_adcs.batching import splice
 from cubesat_adcs.config.schema import StarCamera
-from cubesat_adcs.optics import bodies
+from cubesat_adcs.optics import bodies, defects
 from cubesat_adcs.optics.catalog import YEAR, StarCatalog
 from cubesat_adcs.optics.geometry import Lens
 from cubesat_adcs.optics.photometry import SUN_COLOR, SUN_MAGNITUDE, photon_flux
@@ -28,6 +29,7 @@ BRIGHTEST = 5e5  # e- per pixel from one star, beyond any full well
 SPLATS = 200_000  # star images drawn at once, to bound memory
 ARCSEC2 = (math.pi / 180 / 3600) ** 2
 
+FLAKES, TRAILS = 6, 8  # the most in one image
 MAPS = 512  # cameras whose pixel maps are kept, about 9 MB each at 512x512
 
 Layer = Callable[[bodies.View], Tensor]
@@ -146,6 +148,20 @@ class Renderer:
         self.hits = param(lambda c: c.radiation_hits_cm2_s) * area_cm2 * self.exposure
         self.hit_charge = param(lambda c: c.radiation_charge_e)
 
+        # Defects, see defects.py. Times are in units of the exposure.
+        self.roll = param(lambda c: c.readout_s / c.exposure_s)
+        self.period = param(lambda c: 1 / c.rate_hz / c.exposure_s)
+        self.corner_blur = param(lambda c: c.corner_blur_px)
+        self.halo = param(lambda c: [c.halo_fraction, c.halo_px])
+        self.sun_streaks = param(lambda c: c.sun_streaks)
+        self.blooming = param(lambda c: c.blooming).float()
+        self.smear = param(lambda c: c.smear).float()
+        self.charge_trail = param(lambda c: c.charge_trail).float()
+        self.afterimage = param(lambda c: c.afterimage).float()
+        self.band_noise = param(lambda c: c.band_noise_e).float()
+        self.trails = param(lambda c: c.satellite_trails)
+        self.flakes = param(lambda c: c.flakes)
+
     # ------------------------------------------------------------ fixed properties of a detector
 
     def _allocate_maps(self) -> None:
@@ -153,16 +169,19 @@ class Renderer:
         c = self.configs
         self.shared = {
             "rays": self.lens.identical,
-            "shade": all(
+            "shade": not any(x.dust for x in c)
+            and all(
                 (x.vignetting, x.obstructions) == (c[0].vignetting, c[0].obstructions) for x in c
             ),
-            "response": not any(x.prnu or x.dead_pixel_fraction for x in c),
+            "response": not any(x.prnu or x.dead_pixel_fraction or x.bad_columns for x in c),
             "dark": len({x.dark_rate_e_s * x.exposure_s for x in c}) == 1
-            and not any(x.dsnu or x.hot_pixel_fraction * x.hot_pixel_e_s for x in c),
+            and not any(
+                x.dsnu or x.hot_pixel_fraction * x.hot_pixel_e_s or x.corner_glow_e_s for x in c
+            ),
         }
-        self.shared["falloff"] = self.shared["rays"]
+        self.shared["falloff"], self.shared["dust"] = self.shared["rays"], False
         self.shared["loud"] = not any(x.read_noise_spread for x in c)
-        self.shared["column"] = not any(x.column_noise_e for x in c)
+        self.shared["column"] = not any(x.column_noise_e or x.bad_columns for x in c)
         self.shared["blink"] = not any(x.blinking_pixel_fraction * x.blinking_pixel_e for x in c)
         rows = min(self.n, max(MAPS, self.batch))
         self.maps: dict[str, Tensor] = {}
@@ -218,6 +237,12 @@ class Renderer:
 
         pixel = torch.arange(h * w, device=self.device).view(h, w)
         seed = self.seeds[camera][:, None, None]
+        specks = None
+        if any(c.dust for c in self.configs):
+            at = torch.arange(1 + 4 * defects.SPECKS, device=self.device)[None]
+            mean = param(lambda c: c.dust)[:, 0, 0]
+            specks = defects.dust(scatter(at, seed[..., 0] + 7919 * 50), mean, h, w)
+            shade = shade * (1 - specks)
         u = [scatter(pixel + k * h * w, seed) for k in range(3)]
         radius, angle = torch.sqrt(-2 * torch.log1p(-u[0])), 2 * math.pi * u[1]
         normals = (radius * torch.cos(angle)).float(), (radius * torch.sin(angle)).float()
@@ -228,6 +253,16 @@ class Renderer:
         excess = -torch.log1p(-(share / chance.clamp_min(1e-30)).clamp(max=1 - 1e-6))
         rate += torch.where(share < chance, excess * param(lambda c: c.hot_pixel_e_s), 0.0)
         dead = 1 - u[2] < param(lambda c: c.dead_pixel_fraction).double()
+        if any(c.corner_glow_e_s for c in configs):
+            glow = defects.corner_glow(h, w, self.seeds[camera] % 4)
+            rate += glow * param(lambda c: c.corner_glow_e_s)
+        column = normal(pixel[:1], seed, 12).float() * param(lambda c: c.column_noise_e)
+        if any(c.bad_columns for c in configs):
+            kind = scatter(pixel[:1], seed + 7919 * 52).float()
+            chance = param(lambda c: c.bad_columns) / w
+            bright = scatter(pixel[:1], seed + 7919 * 53).float() * 600 + 50  # e-
+            column = column + bright * (kind < chance / 2)
+            dead = dead | (1 - kind < chance / 2)
         rays = self.lens.rays(camera)
         share, chance = (
             scatter(pixel, seed + 7919 * 20).float(),
@@ -239,14 +274,14 @@ class Renderer:
             "loud": torch.exp(
                 param(lambda c: c.read_noise_spread) * normal(pixel, seed, 10)
             ).float(),
-            "column": normal(pixel[:1], seed, 12).float() * param(lambda c: c.column_noise_e),
+            "column": column,
             "blink": jump,
             "shade": shade,
             "response": response.clamp_min(0).masked_fill(dead, 0),
             "dark": rate * param(lambda c: c.exposure_s),
             "rays": rays,
             "falloff": rays[..., 2] ** 4,  # brightness of an even scene towards the edge
-        }
+        } | ({} if specks is None else {"dust": specks})
 
     def _blend(self, size: int, nodes: int) -> Tensor:
         """Weights [size, nodes] for linear interpolation between evenly spaced nodes."""
@@ -296,10 +331,47 @@ class Renderer:
         even = self.sky[camera].float()[:, None, None] * self.map("falloff", camera)
         focused = self._stars(scene) + even
         self._add_bodies(scene, focused)
+        if self.afterimage[camera].any():
+            before = self._frame_before(scene)
+            old = self._stars(before)
+            self._add_bodies(before, old)
+            focused += old * self.afterimage[camera][:, None, None]
+        if self.halo[camera, 0].any():
+            focused = defects.halo(focused, *self.halo[camera].unbind(-1))
         focused *= self.map("shade", camera)
+        if self.flakes[camera].any():
+            chance = self.flakes[camera] / FLAKES * (scene.illumination > 0)
+            defects.flakes(focused, chance, self._luck(scene, FLAKES * 6, 60).unflatten(1, (-1, 6)))
         if (self.stray[:, 0] + self.stray[:, 2]).any() or self.ghosts.numel():
             focused += self._stray(scene)
         return focused * self.map("response", camera)
+
+    def _luck(self, scene: Scene, count: int, stream: int) -> Tensor:
+        """Random numbers [B, count] that are new in every frame and repeat exactly."""
+        moment = (scene.years * YEAR * 1000).round().long() % 2**31
+        seed = self.seeds[scene.camera] + 7919 * stream
+        at = torch.arange(count, device=self.device)[None] + 1009 * moment[:, None]
+        return scatter(at, seed[:, None])
+
+    def _spin(self, scene: Scene) -> Tensor:
+        """How the camera turns in one exposure [B, 3], as a rotation vector in its own axes."""
+        frames = torch.arange(len(scene), device=self.device)
+        a, b = (scene.attitude(frames, torch.full_like(scene.span, s)) for s in (0.0, 1.0))
+        return F.to_rotvec(F.mul(F.conj(a), b))
+
+    def _frame_before(self, scene: Scene) -> Scene:
+        """The same scene one frame earlier, if the camera kept turning as it does now."""
+        back = -self._spin(scene) * self.period[scene.camera, None]
+        q = F.mul(scene.q_SN, F.from_rotvec(back)[:, None].expand_as(scene.q_SN))
+        return dataclasses.replace(scene, q_SN=q)
+
+    def _rolled(self, scene: Scene, frame: Tensor, ray: Tensor, spin: Tensor) -> Tensor:
+        """Directions as a rolling shutter sees them: rows further down are exposed later. The
+        middle row keeps the time of the frame."""
+        camera = scene.camera[frame]
+        row = self.lens.project(ray, camera)[:, 1].clamp(0, self.height - 1)
+        late = (row / (self.height - 1) - 0.5) * self.roll[camera]
+        return F.rotate(F.from_rotvec(spin[frame] * late[:, None]), ray)
 
     def _stars(self, scene: Scene) -> Tensor:
         total = torch.zeros(
@@ -309,6 +381,16 @@ class Renderer:
         for i in range(0, len(frame), SPLATS):
             part = slice(i, i + SPLATS)
             self._splat(total, scene.camera, frame[part], x[part], y[part], electrons[part])
+        if self.trails[scene.camera].any():
+            u = self._luck(scene, TRAILS * 7, 61).unflatten(1, (-1, 7))
+            sigma, chance = self.sigma[scene.camera], self.trails[scene.camera] / TRAILS
+            frame, at, share, magnitude = defects.satellites(
+                chance, u, sigma, self.height, self.width
+            )
+            light = self.unit_flux * 10 ** (-0.4 * magnitude) * self.collect[scene.camera[frame]]
+            for i in range(0, len(frame), SPLATS):
+                p = slice(i, i + SPLATS)
+                self._splat(total, scene.camera, frame[p], *at[p].unbind(-1), (light * share)[p])
         return total.view(len(scene), self.height, self.width).float() / FIXED
 
     def visible_stars(self, scene: Scene) -> tuple[Tensor, Tensor, Tensor]:
@@ -407,6 +489,8 @@ class Renderer:
         star = torch.cat([star, torch.full_like(other[0], -1)])
         frame, u, flux = (torch.cat(x) for x in zip((frame, u, flux), other, strict=True))
         camera, ray = scene.camera[frame], F.rotate(scene.middle[frame], u)
+        if self.roll[scene.camera].any():
+            ray = self._rolled(scene, frame, ray, self._spin(scene))
         pixel = self.lens.project(ray, camera)
         size = pixel.new_tensor([self.width, self.height])
         inside = (ray[:, 2] > 0.05) & ((pixel > -0.5) & (pixel < size - 0.5)).all(-1)
@@ -444,13 +528,22 @@ class Renderer:
         order = torch.arange(len(which), device=self.device) - first
         s = (order + 0.5) / count[which]
         ray = seen(which, s)
+        if self.roll[scene.camera].any():
+            ray = self._rolled(scene, frame[which], ray, self._spin(scene))
         pixel = self.lens.project(ray, camera[which])
         rate = flux * self.collect[camera]
         electrons = (rate / count)[which] * ray[:, 2].clamp_min(0)
+        front, frame = ray[:, 2] > 0.05, frame[which]
+        if self.corner_blur[scene.camera].any():
+            camera, reach = scene.camera[frame], math.hypot(self.height, self.width) / 2
+            pixel, electrons = defects.comet(
+                pixel, electrons, self.lens.center[camera], self.corner_blur[camera], reach
+            )
+            front, frame = (x.repeat_interleave(len(defects.COMET)) for x in (front, frame))
         margin = 5 * float(self.sigma.max()) + 2
         size = torch.tensor([self.width, self.height], device=self.device)
-        inside = (ray[:, 2] > 0.05) & ((pixel > -margin) & (pixel < size + margin)).all(-1)
-        return frame[which][inside], pixel[inside, 0], pixel[inside, 1], electrons[inside]
+        inside = front & ((pixel > -margin) & (pixel < size + margin)).all(-1)
+        return frame[inside], pixel[inside, 0], pixel[inside, 1], electrons[inside]
 
     def _splat(self, total: Tensor, cameras: Tensor, frame, x, y, electrons) -> None:
         """Add Gaussian spots, integrated over each pixel."""
@@ -552,8 +645,26 @@ class Renderer:
         # The light falls off exponentially, so its logarithm is what interpolates well.
         coarse = glare.clamp_min(1e-9).log().float()
         out = (self.blend_rows @ coarse @ self.blend_columns.T).exp_()
+        if self.sun_streaks[camera].any():
+            self._add_sun_streaks(scene, to_sun, out)
+        if any(c.dust for c in self.configs):
+            out *= 1 + 3 * self.map("dust", camera)  # dust shines when light falls on it
         self._add_ghosts(scene, ((to_sun, scene.illumination), (to_moon, moon_e)), out)
         return out
+
+    def _add_sun_streaks(self, scene: Scene, to_sun: Tensor, image: Tensor) -> None:
+        """Lines of light through the place of the Sun, up to 60 degrees outside the image."""
+        ray = F.rotate(scene.middle, F.normalize(to_sun))
+        strong = self.sun_streaks[scene.camera]
+        frame = ((ray[:, 2] > 0.5) & (scene.illumination > 0) & (strong > 0)).nonzero()[:, 0]
+        if not len(frame):
+            return
+        camera, ray = scene.camera[frame], ray[frame]
+        flat = ray[:, :2] / ray[:, 2:] * self.lens.focal[camera, None] + self.lens.center[camera]
+        at = torch.arange(6, device=self.device)[None]  # the same scratches in every frame
+        u = scatter(at, self.seeds[camera][:, None] + 7919 * 62)
+        lines = defects.streaks_of_light(flat, u, self.height, self.width)
+        image[frame] *= 1 + strong[frame].float()[:, None, None] * lines
 
     def _add_ghosts(self, scene: Scene, sources, image: Tensor) -> None:
         """Even discs of light, each a reflection of a bright body in or near the field."""
@@ -607,12 +718,18 @@ class Renderer:
             warmer = (temperature - self.base_temperature[camera]) / self.dark_doubling[camera]
             dark = dark * torch.exp2(warmer).float()[:, None, None]
         charge = light + dark
+        if self.smear[camera].any():
+            charge += each(self.smear) * light.mean(1, keepdim=True)
         if seconds is not None:
             self._blink(charge, camera, seconds)
         if generator is not None:
             charge = self._shot_noise(charge, camera, generator)
             if self.hits.any():
                 charge += self._radiation(camera, generator)
+        if self.charge_trail[camera].any():
+            charge = defects.trail(charge, each(self.charge_trail))
+        if self.blooming[camera].any():
+            charge = defects.bloom(charge, each(self.full_well), each(self.blooming))
         charge = torch.minimum(charge, each(self.full_well))
         if generator is not None:
             normal = torch.randn_like(charge, generator=generator)
@@ -622,6 +739,9 @@ class Renderer:
                     len(charge), self.height, 1, generator=generator, device=charge.device
                 )
                 charge += row * each(self.row_noise)
+            if self.band_noise[camera].any():
+                u = torch.rand(len(charge), 2, generator=generator, device=charge.device)
+                charge += defects.bands(self.height, u) * each(self.band_noise)
         charge = charge + self.map("column", camera)
         counts = charge.div_(each(self.gain)).add_(each(self.black)).round_()
         return counts.clamp_(0, self.top).to(torch.uint16)

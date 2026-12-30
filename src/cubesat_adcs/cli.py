@@ -250,9 +250,13 @@ def export(
 
 @app.command()
 def train(
-    what: Annotated[str, typer.Argument(help="filter, tracker, picker, namer or detumble.")],
+    what: Annotated[
+        str,
+        typer.Argument(help="filter, tracker, picker, namer, estimator, everything or detumble."),
+    ],
     cell: Annotated[
-        str, typer.Option(help="Filter memory: mlp, gru, transformer, spiking.")
+        str,
+        typer.Option(help="Memory of the filter or estimator: mlp, gru, transformer, spiking, if."),
     ] = "gru",
     minutes: Annotated[float, typer.Option(help="Training time.")] = 10,
     flights: Annotated[int, typer.Option(help="Flights to record for training.")] = 2048,
@@ -274,18 +278,31 @@ def train(
         bool, typer.Option("--spiking", help="tracker: the small spiking one for an AKD1500.")
     ] = False,
     seed: Annotated[int, typer.Option(help="detumble on the GPU: random seed.")] = 0,
+    begin: Annotated[
+        Path | None, typer.Option(help="everything: folder of star networks to go on from.")
+    ] = None,
 ) -> None:
     """Train an attitude filter, a star tracker, or a detumble policy with PPO.
 
     The best star tracker has two spiking networks: picker finds the stars in the image, and namer
     recognises them. Train the picker first.
 
+    "estimator" is the full spiking estimator that survives failing sensors, on flights recorded
+    with the star networks in --out. "everything" trains all three, one after the other, in about
+    four hours. It goes on where it stopped.
+
     Set CUBESAT_ADCS_MODELS to the --out folder to try the result.
     """
     import torch
 
-    if what not in ("filter", "tracker", "picker", "namer", "detumble"):
-        raise typer.BadParameter("train filter, tracker, picker, namer or detumble")
+    known = ("filter", "tracker", "picker", "namer", "estimator", "everything", "detumble")
+    if what not in known:
+        raise typer.BadParameter(f"train one of {', '.join(known)}")
+    if what == "everything":
+        from cubesat_adcs.algorithms.neural.pipeline import train_everything
+
+        train_everything(out, data, logs, begin, say=typer.echo)
+        return
     if what == "detumble":
         if gpu if gpu is not None else torch.cuda.is_available():
             from cubesat_adcs.rl import gpu_ppo
@@ -318,6 +335,10 @@ def train(
 
         make = star_training.make_picker if what == "picker" else star_training.make_namer
         path = make(minutes, data, out, logs, workers, typer.echo)
+    elif what == "estimator":
+        from cubesat_adcs.algorithms.neural.robust_training import make_estimator
+
+        path = make_estimator(cell, minutes, 6, data, out, logs, typer.echo, width)
     else:
         path = training.make_tracker(minutes, data, out, logs, workers, typer.echo, spiking)
     typer.echo(f"saved {path}")
