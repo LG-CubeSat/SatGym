@@ -36,7 +36,7 @@ SECOND = 55_000  # weights that fit in the smaller dense core
 COARSE, FINE = "coarse", "fine"
 SIZES = {FINE: (1.7e-3, 1.8e-3), COARSE: (0.14, 0.03), FIELD: (0.015, 4e-3)}
 MAP = 4e-3  # error of the map of the magnetic field, the same for all magnetometers
-STAR = (3.6e-4, 1.0e-4)
+STAR = (1.0e-4, 1.0e-4)
 GYRO = (1.0e-3, 4.0e-4)  # rad/s
 
 
@@ -133,6 +133,18 @@ class _Pass(torch.autograd.Function):
         return slope, None, None
 
 
+class _Calm(torch.autograd.Function):
+    """Take small numbers for zero and bring the others closer to it, but let slopes through."""
+
+    @staticmethod
+    def forward(ctx, x, least):
+        return x.sign() * (x.abs() - least).clamp_min(0)
+
+    @staticmethod
+    def backward(ctx, slope):
+        return slope, None
+
+
 class TrustNet(nn.Module):
     """One decision, with the same inputs and outputs as
     :class:`~cubesat_adcs.algorithms.neural.estimator.EstimatorNet`.
@@ -141,6 +153,8 @@ class TrustNet(nn.Module):
     the inputs themselves. With ``hidden=0`` there is no network, and the filter trusts every sensor
     as designed. ``gate`` is the largest squared surprise, in sigmas, for the three numbers of a
     sensor. Beyond it a reading soon counts for nothing, as in the ordinary Kalman filter.
+    ``calm`` is how much doubt in a sensor is taken for none, so that the network leaves the filter
+    alone while all is well, and ``slow`` lowers how fast the filter forgets when nothing is said.
     ``grains`` are the steps of the inputs in one unit. With a coarse and a fine one, 4 bits can show
     both large and small numbers.
     """
@@ -149,11 +163,14 @@ class TrustNet(nn.Module):
     QUIET = -1.0, 9.0  # logarithm of how much noisier than designed a sensor can be
 
     def __init__(self, kinds, dt: float, inertia, hidden: int = 1400, sums: int = 24,
-                 means=(0.0, 0.3, 1.0, 3.0, 10.0, 30.0), gate: float = 0.0, grains=(5.0,)):  # fmt: skip
+                 means=(0.0, 0.3, 1.0, 3.0, 10.0, 30.0), gate: float = 0.0, grains=(5.0,),
+                 calm: float = 0.0, slow: float = 0.0):  # fmt: skip
         super().__init__()
         self.settings = {"kinds": list(kinds), "dt": dt, "inertia": [list(r) for r in inertia]}
         self.settings |= {"hidden": hidden, "sums": sums, "means": list(means), "net": "trust"}
         self.settings |= {"gate": gate, "grains": list(grains)}
+        self.settings |= {"calm": calm, "slow": slow}
+        self.calm, self.slow = calm, slow
         self.gate, self.grains = gate, tuple(grains)
         self.k, self.dt, self.sums, self.means = len(kinds), dt, sums, tuple(means)
         k, self.n_sensors = self.k, self.k + 2  # directions, gyro, star tracker
@@ -360,7 +377,7 @@ class TrustNet(nn.Module):
             louder, change = out.double().split([self.n_sensors + 6, self.sums], -1)
             limit = self.SUMS_MOST
             sums = _Pass.apply(sums + 0.2 * change.to(kind), -limit, limit)
-        doubt = _Pass.apply(2 * louder[:, : self.n_sensors], *self.QUIET)
+        doubt = _Pass.apply(_Calm.apply(2 * louder[:, : self.n_sensors], self.calm), *self.QUIET)
         jump, spread = louder[:, self.n_sensors :].split([3, 3], -1)
 
         R = variance * torch.exp(2 * doubt)
@@ -382,7 +399,8 @@ class TrustNet(nn.Module):
         bias, rate = (bias + dx[:, 3:6]).clamp(-0.3, 0.3), (rate + dx[:, 6:9]).clamp(-3, 3)
         fixed = fixed + dx[:, 9:]
         # The network can also say that the filter itself has gone wrong.
-        size = torch.exp(2 * _Pass.apply(4 * jump - 8, -12, 1)) * self.dt * (jump != 0)
+        wrong = _Pass.apply(4 * jump - 8 - self.slow, -12 - self.slow, 1)
+        size = torch.exp(2 * wrong) * self.dt * (jump != 0)
         extra = torch.cat([size[:, :1].expand(n, 3), 0.01 * size[:, 1:2].expand(n, 3),
                            0.1 * size[:, 2:].expand(n, 3), torch.zeros_like(fixed)], -1)  # fmt: skip
         P = (P + P.mT) / 2 + torch.diag_embed(extra)
