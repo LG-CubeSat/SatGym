@@ -271,6 +271,23 @@ def test_the_spiking_filter_shows_its_neurons(client):
         assert 0 < fired / 20 <= 0.5
 
 
+def test_sensors_fail_and_return_by_themselves(client):
+    with client.websocket_connect("/api/live") as ws:
+        ws.send_json({"cmd": "load", "yaml": text("failing_sensors"), "estimator": "robust_if"})
+        meta = until(ws, "meta")
+        kinds = [s["type"] for s in meta["sensors"]]
+        assert kinds.count("magnetometer") == 3 and "star_camera" in kinds
+        if "robust_if" not in meta["estimators"]:
+            pytest.skip("no trained weights")
+        assert meta["estimator"] == "robust_if"
+        for _ in range(3):
+            ws.send_json({"cmd": "step"})
+            sample = until(ws, "sample")
+        while "spikes" not in sample:
+            sample = until(ws, "sample")
+        assert set(sample["spikes"]) <= {"0", "1"} and 0 <= sample["firing"] <= 1
+
+
 def test_the_spiking_star_tracker_looks_at_the_camera(client):
     with client.websocket_connect("/api/live") as ws:
         ws.send_json({"cmd": "load", "yaml": text("star_camera"), "seed": 6})

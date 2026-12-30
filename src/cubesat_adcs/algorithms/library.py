@@ -26,6 +26,10 @@ TITLES = {
     "star_snn": "Star SNN, one network",
     "star_spiking": "Spiking star tracker",
     "mekf_spiking": "Kalman filter with spiking star tracker",
+    "robust_if": "Fault-tolerant, integrate-and-fire",
+    "robust_spiking": "Fault-tolerant, leaky spiking",
+    "robust_gru": "Fault-tolerant, recurrent",
+    "robust_mlp": "Fault-tolerant, no memory",
     "bdot": "B-dot",
 }
 
@@ -48,13 +52,52 @@ def has_spiking_tracker() -> bool:
     return all((models_dir() / f).exists() for f in ("star_picker.pt", "star_namer.pt"))
 
 
-def _spiking_mekf(design: Design, mission: Mission, device="cpu") -> Estimator:
-    """The Kalman filter, with spiking networks to turn star camera images into attitudes."""
+def _spiking_trackers(mission: Mission, device) -> dict:
+    """Spiking networks that turn star camera images into attitudes, for each camera."""
     from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
 
     cameras = mission.cameras.items()
-    trackers = {k: spiking_star_tracker(models_dir(), c, device) for k, c in cameras}
-    return MEKF(design, mission, device, trackers)
+    return {k: spiking_star_tracker(models_dir(), c, device) for k, c in cameras}
+
+
+def _spiking_mekf(design: Design, mission: Mission, device="cpu") -> Estimator:
+    """The Kalman filter, with spiking networks to turn star camera images into attitudes."""
+    return MEKF(design, mission, device, _spiking_trackers(mission, device))
+
+
+@functools.lru_cache
+def _made_for(path: Path, changed: float) -> tuple[list[int], float]:
+    """The kinds of direction sensors and the seconds per decision of a fault-tolerant estimator."""
+    import torch
+
+    settings = torch.load(path, map_location="cpu", weights_only=True)["settings"]
+    return settings["kinds"], settings["dt"]
+
+
+def _robust(path: Path) -> Callable[[Design, Mission], Estimator]:
+    def make(design: Design, mission: Mission, device="cpu") -> Estimator:
+        from cubesat_adcs.algorithms.neural.estimator import RobustEstimator
+        from cubesat_adcs.algorithms.neural.robust_training import load_estimator
+
+        net = load_estimator(path, device)
+        return RobustEstimator(design, mission, net, device, _spiking_trackers(mission, device))
+
+    return make
+
+
+def _robust_ones(design: Design) -> dict[str, Callable]:
+    """The fault-tolerant estimators trained for this set of sensors, spiking first."""
+    from cubesat_adcs.algorithms.neural.estimator import DECISIONS_HZ, sensor_kinds
+
+    dt = max(1, round(design.control_hz / DECISIONS_HZ)) / design.control_hz
+    out = {}
+    for cell in ("if", "spiking", "gru", "mlp"):
+        path = models_dir() / f"estimator_{cell}.pt"
+        if path.exists():
+            kinds, trained = _made_for(path, path.stat().st_mtime)
+            if kinds == list(sensor_kinds(design).values()) and abs(trained - dt) < 1e-6:
+                out[f"robust_{cell}"] = _robust(path)
+    return out
 
 
 def _learned(path: Path) -> Callable[[Design, Mission], Estimator]:
@@ -83,6 +126,7 @@ def estimators(design: Design) -> dict[str, Callable[[Design, Mission], Estimato
     out["mekf"] = MEKF
     if "star_camera" in has and has_spiking_tracker():
         out["mekf_spiking"] = _spiking_mekf
+        out |= _robust_ones(design)
     every = {"fine_sun_sensor", "coarse_sun_sensors", "horizon_sensor", "magnetometer"}
     if every | {"star_tracker"} <= has:
         found = {

@@ -111,7 +111,7 @@ class Session:
     @property
     def limit(self) -> float | None:
         """The highest speed. A filter costs more than the physics, so it cannot run faster."""
-        slow = self.estimator_name.startswith("mekf") or self.estimator_name.startswith("fusion_")
+        slow = self.estimator_name.startswith(("mekf", "fusion_", "robust_"))
         return FILTER_LIMIT if slow else None
 
     @property
@@ -276,7 +276,7 @@ class Session:
                 self.estimate = self.estimator(obs, self.command), q
             self.command = None if self.controller is None else self.controller(obs)
         if spikes := getattr(getattr(self.estimator, "net", None), "spikes", None):
-            self.firing.append(torch.stack(spikes)[:, 0])
+            self.firing.append((torch.stack(spikes)[:, 0] > 0).float())
         self.sim.step(self.command)
         self._remember()
 

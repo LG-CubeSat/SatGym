@@ -55,6 +55,12 @@ class Readings:
         return Readings(**{k.name: f(getattr(self, k.name)) for k in fields(self)})
 
 
+def sensor_kinds(design: Design) -> dict[str, int]:
+    """What each direction sensor on board points at, by name, the best Sun sensors first."""
+    kinds = {"fine_sun_sensor": SUN, "coarse_sun_sensors": SUN, "magnetometer": FIELD}
+    return {n: k for t, k in kinds.items() for n, s in design.sensors.items() if s.type == t}
+
+
 class Hub:
     """Collect observations and hand over :class:`Readings` at every decision.
 
@@ -67,12 +73,8 @@ class Hub:
             trackers = {k: CatalogTracker(c, device) for k, c in mission.cameras.items()}
         self.trackers = dict(trackers)
         self.navigate, self.look = Navigator(design, mission, device), Directions(design, device)
-        kinds = {"fine_sun_sensor": SUN, "coarse_sun_sensors": SUN, "magnetometer": FIELD}
-        self.names = [
-            n for kind in kinds for n, s in design.sensors.items() if s.type == kind
-        ]  # the best Sun sensors first
+        self.names, self.kinds = map(list, zip(*sensor_kinds(design).items(), strict=True))
         self.types = {n: design.sensors[n].type for n in self.names}
-        self.kinds = [kinds[self.types[n]] for n in self.names]
         self.gyro, self.star = design.named("gyroscope"), design.named("star_tracker")
         self.camera = next(iter(self.trackers), None)
         tensor = self.look._tensor

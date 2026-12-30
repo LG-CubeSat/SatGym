@@ -8,6 +8,7 @@ import torch
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
+from cubesat_adcs.algorithms.library import estimators
 from cubesat_adcs.algorithms.neural.cells import IntegrateFire
 from cubesat_adcs.algorithms.neural.estimator import (
     EstimatorNet,
@@ -17,6 +18,7 @@ from cubesat_adcs.algorithms.neural.estimator import (
     first_guess,
 )
 from cubesat_adcs.algorithms.neural.robust_training import break_more
+from cubesat_adcs.algorithms.neural.training import save_model
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.simulation import Simulation
 
@@ -173,3 +175,17 @@ def test_extra_faults_break_some_things_and_not_the_references():
     assert clean.float().mean() > 0.08
     lying = (new.body - ref).norm(dim=-1) > 0.05
     assert 0.02 < lying.float().mean() < 0.4
+
+
+def test_offered_only_to_spacecraft_with_the_sensors_it_learned(flight, tmp_path, monkeypatch):
+    _, design, _ = flight
+    monkeypatch.setenv("CUBESAT_ADCS_MODELS", str(tmp_path))
+    for star in ("star_picker.pt", "star_namer.pt"):
+        (tmp_path / star).touch()
+    net = EstimatorNet(KINDS, 0.1, design.inertia.tolist(), "if", 32)
+    save_model(tmp_path / "estimator_if.pt", net)
+    assert "robust_if" in estimators(design)
+    other = {"include": ["preset:train_robust"], "faults": []}
+    other["spacecraft"] = {"sensors": {"mag_c": None}}
+    fewer = Design.from_template(ScenarioTemplate(other))
+    assert "robust_if" not in estimators(fewer)
