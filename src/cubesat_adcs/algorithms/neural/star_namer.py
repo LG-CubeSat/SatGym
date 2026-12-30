@@ -53,7 +53,7 @@ class Pairs:
     """How far apart the spots of each image are, as places on a row of synapses."""
 
     def __init__(self, seen: Tensor, found: Tensor):
-        n, k, _ = seen.shape
+        k = seen.shape[1]
         gap = (seen[:, :, None] - seen[:, None]).norm(dim=-1).float()
         at = (2 * torch.asin((gap / 2).clamp(max=1)) / BIN).clamp(max=BINS - 1.001)
         self.low = at.long()  # [B, K, K]
@@ -171,7 +171,7 @@ class StarSpots:
         self.magnitude = magnitude[keep].float().to(device)
         g = torch.Generator().manual_seed(1)
         shift = (2 * torch.randn(lenses, 2, generator=g)).tolist()
-        error = (0.03 * 80 ** torch.rand(lenses, generator=g)).tolist()  # up to 2.4 pixels
+        error = (2.5 * torch.rand(lenses, generator=g) ** 1.5).tolist()  # pixels
         true = [
             camera.model_copy(update={"principal_offset_px": s, "calibration_error_px": e})
             for s, e in zip(shift, error, strict=True)
@@ -286,8 +286,12 @@ class NamedStars:
         best = flat_p.topk(min(self.TOP, 2 * k), -1)
         i, j = torch.triu_indices(best.indices.shape[1], best.indices.shape[1], 1, device=d)
         pick = lambda x, m: x.gather(1, best.indices[:, m, None].expand(-1, -1, 3))
-        a, b, c, e = (pick(x, m) for x, m in ((flat_seen, i), (flat_seen, j), (flat_ref, i), (flat_ref, j)))
-        angle, true = (2 * torch.asin(((x - y).norm(dim=-1) / 2).clamp(max=1)) for x, y in ((a, b), (c, e)))
+        a, b, c, e = (
+            pick(x, m) for x, m in ((flat_seen, i), (flat_seen, j), (flat_ref, i), (flat_ref, j))
+        )
+        angle, true = (
+            2 * torch.asin(((x - y).norm(dim=-1) / 2).clamp(max=1)) for x, y in ((a, b), (c, e))
+        )
         fits = ((angle - true).abs() < self.LOOSE) & (angle > 0.035) & (true > 0.035)
         fits &= (best.values[:, i] > 0.02) & (best.values[:, j] > 0.02)
 
@@ -313,7 +317,7 @@ class NamedStars:
         reach = torch.full((n,), self.LOOSE, device=d, dtype=torch.float64)
         for _ in range(5):
             u = F.normalize(F.rotate(F.conj(q)[:, None], seen) - beta[:, None])
-            near, at = (u.float() @ star.float().mT).max(-1)
+            at = (u.float() @ star.float().mT).argmax(-1)
             r = F.normalize(star[at] + beta[:, None])
             gap = (F.rotate(q[:, None], r) - seen).norm(dim=-1)
             match = spots.found & (gap < reach[:, None])
@@ -326,7 +330,10 @@ class NamedStars:
             reach = (3.5 * middle).clamp(4e-4, self.LOOSE)
         ok = ok & (named >= 4) & (count >= 4)
         eye = torch.eye(3, dtype=torch.float64, device=d)
-        info = (torch.where(match, 1 / error, 0.0)[..., None, None] * (eye - seen[..., None] * seen[..., None, :])).sum(1)
+        info = (
+            torch.where(match, 1 / error, 0.0)[..., None, None]
+            * (eye - seen[..., None] * seen[..., None, :])
+        ).sum(1)
         info = torch.where(ok[:, None, None], info, eye)
         spread = torch.linalg.inv(info).diagonal(dim1=-2, dim2=-1).clamp_min(0).sqrt()
         return StarFix(F.canonical(q), spread, ok, torch.where(ok, named, 0))

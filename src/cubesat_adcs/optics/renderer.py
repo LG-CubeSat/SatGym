@@ -405,9 +405,7 @@ class Renderer:
         frame, star, u = self.visible_stars(scene)
         flux, other = self.star_flux[star], self.false_stars(scene)
         star = torch.cat([star, torch.full_like(other[0], -1)])
-        frame, u, flux = (
-            torch.cat(x) for x in zip((frame, u, flux), other, strict=True)
-        )
+        frame, u, flux = (torch.cat(x) for x in zip((frame, u, flux), other, strict=True))
         camera, ray = scene.camera[frame], F.rotate(scene.middle[frame], u)
         pixel = self.lens.project(ray, camera)
         size = pixel.new_tensor([self.width, self.height])

@@ -250,7 +250,7 @@ def export(
 
 @app.command()
 def train(
-    what: Annotated[str, typer.Argument(help="filter, tracker or detumble.")],
+    what: Annotated[str, typer.Argument(help="filter, tracker, picker, namer or detumble.")],
     cell: Annotated[
         str, typer.Option(help="Filter memory: mlp, gru, transformer, spiking.")
     ] = "gru",
@@ -277,12 +277,15 @@ def train(
 ) -> None:
     """Train an attitude filter, a star tracker, or a detumble policy with PPO.
 
+    The best star tracker has two spiking networks: picker finds the stars in the image, and namer
+    recognises them. Train the picker first.
+
     Set CUBESAT_ADCS_MODELS to the --out folder to try the result.
     """
     import torch
 
-    if what not in ("filter", "tracker", "detumble"):
-        raise typer.BadParameter("train filter, tracker or detumble")
+    if what not in ("filter", "tracker", "picker", "namer", "detumble"):
+        raise typer.BadParameter("train filter, tracker, picker, namer or detumble")
     if what == "detumble":
         if gpu if gpu is not None else torch.cuda.is_available():
             from cubesat_adcs.rl import gpu_ppo
@@ -310,6 +313,11 @@ def train(
         path = training.make_filter(
             cell, minutes, flights, data, out, logs, workers, typer.echo, fly, width
         )
+    elif what in ("picker", "namer"):
+        from cubesat_adcs.algorithms.neural import star_training
+
+        make = star_training.make_picker if what == "picker" else star_training.make_namer
+        path = make(minutes, data, out, logs, workers, typer.echo)
     else:
         path = training.make_tracker(minutes, data, out, logs, workers, typer.echo, spiking)
     typer.echo(f"saved {path}")

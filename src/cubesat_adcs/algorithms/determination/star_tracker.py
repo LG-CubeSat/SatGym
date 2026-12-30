@@ -198,15 +198,18 @@ def sky_index(band, faintest: float, widest: float, year: int, device: str) -> S
     return SkyIndex(band, faintest, widest, float(year), device)
 
 
-def calibration(camera: StarCamera) -> StarCamera:
+def calibration(camera: StarCamera, g: np.ndarray | None = None) -> StarCamera:
     """What a tracker believes about the lens. ``calibration_error_px`` is how far that puts a
     star from its real place, on average over the image, from each of three causes: the lens
     moved sideways, its focal length changed with temperature, or its distortion was measured badly.
+
+    How it is wrong follows from the lens itself, or from four normal numbers ``g``.
     """
     e = camera.calibration_error_px
     if not e:
         return camera
-    g = np.random.default_rng(zlib.crc32(repr(camera.lens_key).encode())).normal(size=4)
+    if g is None:
+        g = np.random.default_rng(zlib.crc32(repr(camera.lens_key).encode())).normal(size=4)
     radius = 0.4 * min(camera.resolution)  # typical distance of a star from the middle, px
     slope = radius / camera.focal_px
     x, y = camera.principal_offset_px

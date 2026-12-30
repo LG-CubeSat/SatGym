@@ -497,17 +497,23 @@ WORN = {
 }
 
 
-def make_tracker(minutes, data, out, logs, workers=8, say=print, spiking=False) -> Path:
-    from cubesat_adcs.data import FrameDataset, TrajectoryStore, record
+def worn_cameras(data, workers: int = 8, say=print, worn: bool = True):
+    """Recorded flights with a different worn camera on each, made if they are missing."""
+    from cubesat_adcs.data import TrajectoryStore, record
 
-    folder = Path(data) / ("worn_camera" if spiking else "camera")
+    folder = Path(data) / ("worn_camera" if worn else "camera")
     if not folder.exists():
         tree = {"include": ["preset:train_3u", "preset:camera_mock"], "faults": []}
-        if spiking:
+        if worn:
             tree["spacecraft"] = {"sensors": {"camera": WORN}}
-        template = ScenarioTemplate(tree | {"duration_s": 30})
-        record(template, folder, 192, 50_000, workers=workers)
-    store = TrajectoryStore(folder)
+        record(ScenarioTemplate(tree | {"duration_s": 30}), folder, 192, 50_000, workers=workers)
+    return TrajectoryStore(folder)
+
+
+def make_tracker(minutes, data, out, logs, workers=8, say=print, spiking=False) -> Path:
+    from cubesat_adcs.data import FrameDataset
+
+    store = worn_cameras(data, workers, say, worn=spiking)
     frames = FrameDataset(store, "train", reorient=True)
     held = FrameDataset(store, "validation", reorient=True, seed=9)
     name = "star_snn" if spiking else "star_cnn"

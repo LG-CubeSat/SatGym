@@ -61,9 +61,7 @@ class StarPicker(nn.Module):
         self.settings = {"black": black, "side": side, "shape": shape, "most": most}
         self.black, self.side, layers, before = black, side, [], 1
         for k, (filters, kernel, stride) in enumerate(shape):
-            layers.append(
-                IFLayer(before, filters, kernel, stride, most=most, bits=4 if k else 8)
-            )
+            layers.append(IFLayer(before, filters, kernel, stride, most=most, bits=4 if k else 8))
             before = filters
         self.cell = math.prod(s[2] for s in shape)  # pixels
         self.layers = nn.ModuleList(layers)
@@ -147,7 +145,7 @@ class PickedSpots(SpotFinder):
         return Spots(pixel, torch.where(found, best.values, 0.0), found)
 
 
-def picker_loss(net: StarPicker, score: Tensor, noise: Tensor, spots, gain, blur) -> Tensor:
+def picker_loss(score: Tensor, noise: Tensor, spots, gain: Tensor, blur: Tensor) -> Tensor:
     """``score`` and ``noise`` [B, H, W] against the true ``spots`` of :meth:`Renderer.spots`.
 
     ``gain`` and ``blur`` [B] of the cameras tell how far each star stands out. Stars that barely
