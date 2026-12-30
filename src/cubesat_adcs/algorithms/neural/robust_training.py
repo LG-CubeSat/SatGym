@@ -15,12 +15,13 @@ from functools import partial
 from pathlib import Path
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.neural.estimator import FIELD, EstimatorNet, Hub, Readings
 from cubesat_adcs.algorithms.neural.training import _writer, fusion_loss, save_model
+from cubesat_adcs.algorithms.neural.trust import TrustNet
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.simulation import Simulation
 
@@ -205,6 +206,29 @@ def loss_of(q, rate, log_sigma, started, true_q, true_rate) -> Tensor:
     return loss + 0.2 * (torch.log(miss + 1e-4) * on).sum() / on.sum().clamp_min(1)
 
 
+class Window(nn.Module):
+    """The loss of a stretch of ``steps`` decisions, and the state after it, from tensors only."""
+
+    def __init__(self, net, steps: int):
+        super().__init__()
+        self.net, self.steps, self.names = net, steps, list(Readings.__dataclass_fields__)
+
+    def forward(self, goal: Tensor, turn: Tensor, *x: Tensor):
+        k = len(self.names)
+        e = Readings(**dict(zip(self.names, x[:k], strict=True)))
+        *out, state = run(self.net, e, x[k:], slice(0, self.steps))
+        loss = loss_of(*out, goal, turn)
+        if hasattr(self.net.cell, "habit"):
+            loss = loss + self.net.cell.habit()
+        return (loss, *(y.detach() for y in state))
+
+    def recorded(self, goal: Tensor, turn: Tensor, e: Readings, state) -> Callable:
+        """The same as one program for the graphics card, forwards and backwards. Otherwise most of
+        the time goes into launching thousands of small steps. The sizes are fixed from then on."""
+        given = tuple(x.detach().clone() for x in (goal, turn, *vars(e).values(), *state))
+        return torch.cuda.make_graphed_callables(self, given, allow_unused_input=True)
+
+
 def star_troubles(e: Readings) -> dict[str, Readings]:
     """Recorded flights whose star tracker is missing, or knocked by 1 to 15 degrees for the middle
     third. The same ones each time."""
@@ -226,22 +250,32 @@ def star_troubles(e: Readings) -> dict[str, Readings]:
 
 @torch.no_grad()
 def check(net: EstimatorNet, held) -> dict[str, float]:
-    e, true_q, _ = held
+    return checks(net, {"": held[0]}, held[1])[""]
+
+
+@torch.no_grad()
+def checks(net, exams: dict[str, Readings], true_q: Tensor) -> dict[str, dict[str, float]]:
+    """The same flights in several versions, all in one go."""
     n, length = true_q.shape[:2]
-    state = net.start(n, true_q.device)
+    fields = Readings.__dataclass_fields__
+    e = Readings(**{k: torch.cat([getattr(x, k) for x in exams.values()]) for k in fields})
+    state = net.start(n * len(exams), true_q.device)
     q, _, log_sigma, started, _ = run(net, e, state, slice(0, length))
     late = slice(length // 3, length)
-    error = F.to_rotvec(F.mul(F.conj(q), true_q))[:, late]
-    ok, sigma = started[:, late], log_sigma.exp()[:, late]
-    angle = torch.rad2deg(error.norm(dim=-1))[ok]
-    some = angle[:: max(1, len(angle) // 10**6)]
-    return {
-        "log_error": torch.log(angle + 1e-3).mean().item(),
-        "median": angle.median().item(),
-        "within_1": (angle < 1).float().mean().item(),
-        "p95": torch.quantile(some, 0.95).item(),
-        "in_3_sigma": ((error / sigma).abs() < 3)[ok].float().mean().item(),
-    }
+    parts = zip(exams, *(x[:, late].split(n) for x in (q, log_sigma.exp(), started)), strict=True)
+    marks = {}
+    for name, estimate, sigma, ok in parts:
+        error = F.to_rotvec(F.mul(F.conj(estimate), true_q[:, late]))
+        angle = torch.rad2deg(error.norm(dim=-1))[ok]
+        some = angle[:: max(1, len(angle) // 10**6)]
+        marks[name] = {
+            "log_error": torch.log(angle + 1e-3).mean().item(),
+            "median": angle.median().item(),
+            "within_1": (angle < 1).float().mean().item(),
+            "p95": torch.quantile(some, 0.95).item(),
+            "in_3_sigma": ((error / sigma).abs() < 3)[ok].float().mean().item(),
+        }
+    return marks
 
 
 def train_estimator(
@@ -264,9 +298,11 @@ def train_estimator(
     say: Callable[[str], None] = print,
     begin: EstimatorNet | None = None,
     compare: bool = False,
+    net: nn.Module | None = None,
 ) -> EstimatorNet:
     """Learn on stretches of ``flight`` decisions that begin anywhere, with new faults each time.
     ``begin`` is a trained network to go on from, and ``compare`` is for :class:`EstimatorNet`.
+    ``net`` is a network to train instead, such as a :class:`TrustNet`.
 
     If the score falls far behind the best one, training goes back to the best weights with half
     the step size. A network of neurons that do not leak does not recover on its own."""
@@ -279,10 +315,12 @@ def train_estimator(
     # The held-out flights get the extra faults too, always the same ones.
     exams = {"recorded": held[0], "broken more": break_more(held[0], kind)}
     exams |= star_troubles(held[0])
-    net = EstimatorNet(kinds, dt, inertia, cell, width, compare).to(device).train()
+    net = net or EstimatorNet(kinds, dt, inertia, cell, width, compare)
+    net = net.to(device).train()
     if begin is not None:
         net.go_on_from(begin)
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=1e-4)
+    window_loss = None
     writer, start, step, passes = _writer(logs), time.perf_counter(), 0, 0
     best, best_state, net.history, shown = math.inf, None, [], 0.0
     n, length = true_q.shape[:2]
@@ -301,23 +339,25 @@ def train_estimator(
                 ease = 0.5 + 0.5 * math.cos(math.pi * done())
                 group["lr"] = rate * min(1, (step + 1) / 200) * (ease + 0.01)
             span = slice(t, t + window)
-            *out, state = run(net, part, state, span)
-            loss = loss_of(*out, goal[:, span], turn[:, span])
-            if hasattr(net.cell, "habit"):
-                loss = loss + net.cell.habit()
+            now = part.map(lambda x, s=span: x[:, s])
+            if window_loss is None:
+                window_loss = Window(net, window)
+                if isinstance(net, TrustNet) and device == "cuda":
+                    window_loss = window_loss.recorded(goal[:, span], turn[:, span], now, state)
+            loss, *state = window_loss(goal[:, span], turn[:, span], *vars(now).values(), *state)
             optimizer.zero_grad()
             loss.backward()
             norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             if torch.isfinite(norm):
                 optimizer.step()
-            state = tuple(x.detach() for x in state)
+            state = tuple(x.detach().clone() for x in state)
             step += 1
         passes += 1
         if done() * minutes < shown and done() < 1:
             continue
         shown += max(0.5, minutes / 40)
         net.eval()
-        marks = {name: check(net, [x, *held[1:]]) for name, x in exams.items()}
+        marks = checks(net, exams, held[1])
         net.train()
         score = sum(r["log_error"] for r in marks.values()) / len(marks)
         if score < best:
@@ -348,9 +388,11 @@ def train_estimator(
     return net.eval()
 
 
-def load_estimator(path: str | Path, device="cpu") -> EstimatorNet:
+def load_estimator(path: str | Path, device="cpu") -> EstimatorNet | TrustNet:
     saved = torch.load(path, map_location=device, weights_only=True)
-    net = EstimatorNet(**saved["settings"]).to(device)
+    settings = dict(saved["settings"])
+    make = TrustNet if settings.pop("net", "") == "trust" else EstimatorNet
+    net = make(**settings).to(device)
     net.load_state_dict(saved["state"])
     return net.eval()
 

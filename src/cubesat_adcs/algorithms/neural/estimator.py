@@ -224,7 +224,7 @@ def first_guess(body: Tensor, inertial: Tensor, fresh: Tensor, kinds: Tensor):
     apart = F.cross(r1, r2).norm(dim=-1) > math.sin(math.radians(10))
     ok = sun.any(-1) & field.any(-1) & apart
     ok = ok & (F.cross(body[at, first], body[at, best]).norm(dim=-1) > 0.05)
-    safe = body.new_tensor([[1.0, 0, 0], [0, 1.0, 0]])
+    safe = torch.eye(3, dtype=body.dtype, device=body.device)[:2]
     b1, b2, r1, r2 = (
         torch.where(ok[:, None], x, safe[k])
         for x, k in ((body[at, first], 0), (body[at, best], 1), (r1, 0), (r2, 1))
