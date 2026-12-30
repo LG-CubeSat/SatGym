@@ -61,7 +61,17 @@ class StarPicker(nn.Module):
         self.settings = {"black": black, "side": side, "shape": shape, "most": most}
         self.black, self.side, layers, before = black, side, [], 1
         for k, (filters, kernel, stride) in enumerate(shape):
-            layers.append(IFLayer(before, filters, kernel, stride, most=most, bits=4 if k else 8))
+            layers.append(
+                IFLayer(
+                    before,
+                    filters,
+                    kernel,
+                    stride,
+                    most=most,
+                    bits=4 if k else 8,
+                    outside=0 if k else ZERO,
+                )
+            )
             before = filters
         self.cell = math.prod(s[2] for s in shape)  # pixels
         self.layers = nn.ModuleList(layers)
@@ -78,10 +88,11 @@ class StarPicker(nn.Module):
         return tiles, x, noise
 
     def solve(self, tiles: Tensor) -> Tensor:
-        self.fired, x = [], tiles
+        self.fired, x, self.activity = [], tiles, 0.0
         for layer in self.layers:
             x = layer(x)
             self.fired.append(x.detach())
+            self.activity = self.activity + x.float().mean() / len(self.layers)
         self.potential = self.readout(x)
         return nnf.pixel_shuffle(self.readout.read(self.potential), self.cell)[:, 0]
 
@@ -114,7 +125,12 @@ class StarPicker(nn.Module):
         spikes = [*self.fired, self.potential]
         out |= {f"spikes_{k}": v.permute(0, 2, 3, 1).to(torch.int32) for k, v in enumerate(spikes)}
         out |= {"images": tiles.permute(0, 2, 3, 1).byte(), "layers": len(parts)}
-        out |= {"side": self.side, "most": self.settings["most"], "black": self.black}
+        out |= {
+            "outside": ZERO,
+            "side": self.side,
+            "most": self.settings["most"],
+            "black": self.black,
+        }
         out |= {"scale": self.readout.scale(), "offset": self.readout.offset}
         arrays = {k: v.cpu().numpy() if isinstance(v, Tensor) else v for k, v in out.items()}
         np.savez_compressed(path, **arrays)

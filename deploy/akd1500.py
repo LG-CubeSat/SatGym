@@ -40,7 +40,12 @@ def build(net) -> akida.Model:
         if k == 0:
             size = (int(net["side"]), int(net["side"]), 1)
             layer = akida.InputConvolutional(
-                input_shape=size, filters=units, weights_bits=8, **shape, **fires
+                input_shape=size,
+                filters=units,
+                weights_bits=8,
+                padding_value=int(net["outside"]) if "outside" in net else 0,
+                **shape,
+                **fires,
             )
             weights = weights.transpose(2, 3, 1, 0)
         elif kernel:

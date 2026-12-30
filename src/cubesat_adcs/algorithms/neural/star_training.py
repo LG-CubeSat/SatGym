@@ -14,7 +14,6 @@ from torch import Tensor, nn
 from cubesat_adcs.algorithms.determination.star_tracker import calibration
 from cubesat_adcs.algorithms.neural.spiking_tracker import IFLayer, _whole
 from cubesat_adcs.algorithms.neural.star_namer import (
-    NamedStars,
     NamingTracker,
     StarNamer,
     StarSpots,
@@ -112,10 +111,14 @@ def train_picker(
     logs=None,
     keep=None,
     seed: int = 0,
+    quiet: float = 0.5,
     say: Callable[[str], None] = print,
     **settings,
 ) -> StarPicker:
-    """Learn from rendered images of worn cameras. The last fifth uses the chip's thresholds."""
+    """Learn from rendered images of worn cameras. The last fifth uses the chip's thresholds.
+
+    ``quiet`` is the price of a spike. Fewer spikes take less energy on the chip.
+    """
     torch.manual_seed(seed)
     seen, held = _Pictures(store, "train", batch, seed), _Pictures(store, "validation", batch, 9)
     device, black = seen.data.device, float(seen.data.model.configs[0].black_level_dn)
@@ -138,7 +141,7 @@ def train_picker(
         _rate(optimizer, rate, step, done)
         loss = loss_of(seen, *seen.next()[:3])
         optimizer.zero_grad()
-        loss.backward()
+        (loss + quiet * net.activity).backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
         optimizer.step()
         step += 1
@@ -154,7 +157,8 @@ def train_picker(
             if keep:
                 save_model(keep, net)
             say(f"{done * minutes:5.1f} min  {step * batch:,} images  "
-                f"train {loss.item():.3f}  held out {test:.3f}")  # fmt: skip
+                f"train {loss.item():.3f}  held out {test:.3f}  "
+                f"spikes per neuron {float(net.activity):.2f}")  # fmt: skip
     if writer:
         writer.close()
     return net.eval()
@@ -323,6 +327,3 @@ def make_namer(minutes, data, out, logs, workers=8, say=print, begin=None, polis
     save_namer(path, net, minutes=minutes, history=net.history)
     path.with_suffix(".unfinished.pt").unlink(missing_ok=True)
     return path
-
-
-__all__ = ["NamedStars", "load_namer", "load_picker", "make_namer", "make_picker"]

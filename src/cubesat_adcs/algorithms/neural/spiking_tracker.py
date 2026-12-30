@@ -153,8 +153,9 @@ class IFLayer(nn.Module):
     thresholds as the chip instead of new ones for every batch.
     """
 
-    def __init__(self, before, after, kernel, stride=1, pool=False, most=15, bits=4):
+    def __init__(self, before, after, kernel, stride=1, pool=False, most=15, bits=4, outside=0):
         super().__init__()
+        self.outside = outside  # what the input is beyond the edge of the image
         self.kernel, self.stride, self.pool, self.most = kernel, stride, pool, most
         self.top = 2 ** (bits - 1) - 1
         shape = (after, before, kernel, kernel) if kernel else (after, before)
@@ -175,7 +176,8 @@ class IFLayer(nn.Module):
         # The chip pads like TensorFlow: with an odd total, the extra row is at the end.
         total = max(self.kernel - self.stride, 0)
         a, b = total // 2, total - total // 2
-        v = nnf.conv2d(nnf.pad(spikes, (a, b, a, b)), w, stride=self.stride)
+        spikes = nnf.pad(spikes, (a, b, a, b), value=self.outside)
+        v = nnf.conv2d(spikes, w, stride=self.stride)
         return nnf.max_pool2d(v, 2) if self.pool else v
 
     def forward(self, spikes: Tensor) -> Tensor:
