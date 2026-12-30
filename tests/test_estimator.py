@@ -232,3 +232,28 @@ def test_a_recorded_flight_gives_the_same_answers_as_a_live_one(tmp_path):
             if i % 5 == 0:
                 error = torch.rad2deg(F.error_angle(e.q_BN, sim.truth.q_BN[-1]))
                 assert torch.allclose(error, data[0, i // 5, :, 0], atol=1e-6)
+
+
+def test_a_net_that_compares_goes_on_from_one_that_does_not():
+    e = perfect(4, 12)
+    e.star = torch.tensor([1.0, 0, 0, 0]).expand(4, 12, 4)  # as its directions say
+    torch.manual_seed(0)
+    old = EstimatorNet(KINDS, 0.1, INERTIA, "if", 32).eval()
+    torch.nn.init.normal_(old.head.weight, std=0.1)
+    new = EstimatorNet(KINDS, 0.1, INERTIA, "if", 32, compare=True).eval()
+    new.go_on_from(old)
+    states = [net.start(4) for net in (old, new)]
+    seen = []
+    new.cell.register_forward_pre_hook(lambda _, x: seen.append(x[0][:, -4 * len(KINDS) :]))
+    # Knock the star tracker from the sixth decision on: only the comparison may move.
+    turn = F.from_rotvec(torch.tensor([0.1, 0.0, 0.0]))
+    for t in range(12):
+        now = e.map(lambda x, t=t: x[:, t])
+        if t >= 6:
+            now.star = F.mul(now.star, turn.expand_as(now.star))
+        a, b = old(now, states[0]), new(now, states[1])
+        for x, y in zip(a[:4], b[:4], strict=True):
+            torch.testing.assert_close(x, y)
+        states = [a[4], b[4]]
+    straight, knocked = (torch.stack(x).abs().amax().item() for x in (seen[:6], seen[6:]))
+    assert straight < 0.3 and knocked > 1

@@ -97,6 +97,7 @@ def record_faulty_flights(
 
 # What does not leak needs smaller steps to stay stable, and a few constants can take larger ones.
 RATES = {"if": 7e-4, "fixed": 1e-2}
+COLLAPSED = 0.3  # in the mean log error
 
 
 def _spans(shape, steps: int, chance: float, short: float, long: float, device) -> Tensor:
@@ -262,9 +263,13 @@ def train_estimator(
     seed: int = 0,
     say: Callable[[str], None] = print,
     begin: EstimatorNet | None = None,
+    compare: bool = False,
 ) -> EstimatorNet:
     """Learn on stretches of ``flight`` decisions that begin anywhere, with new faults each time.
-    ``begin`` is a trained network to go on from."""
+    ``begin`` is a trained network to go on from, and ``compare`` is for :class:`EstimatorNet`.
+
+    If the score falls far behind the best one, training goes back to the best weights with half
+    the step size. A network of neurons that do not leak does not recover on its own."""
     torch.manual_seed(seed)
     rate = rate or RATES.get(cell, 2e-3)
     move = lambda x: x.map(lambda t: t.to(device)) if isinstance(x, Readings) else x.to(device)
@@ -274,9 +279,9 @@ def train_estimator(
     # The held-out flights get the extra faults too, always the same ones.
     exams = {"recorded": held[0], "broken more": break_more(held[0], kind)}
     exams |= star_troubles(held[0])
-    net = EstimatorNet(kinds, dt, inertia, cell, width).to(device).train()
+    net = EstimatorNet(kinds, dt, inertia, cell, width, compare).to(device).train()
     if begin is not None:
-        net.load_state_dict(begin.state_dict())
+        net.go_on_from(begin)
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=1e-4)
     writer, start, step, passes = _writer(logs), time.perf_counter(), 0, 0
     best, best_state, net.history, shown = math.inf, None, [], 0.0
@@ -319,6 +324,11 @@ def train_estimator(
             best, best_state = score, {k: v.clone() for k, v in net.state_dict().items()}
             if keep:
                 save_model(keep, net)
+        elif score > best + COLLAPSED or not math.isfinite(score):
+            net.load_state_dict(best_state)
+            optimizer.state.clear()
+            rate /= 2
+            say(f"{cell} {done() * minutes:5.1f} min  back to the best, steps of {rate:.1e}")
         if writer:
             for name, r in marks.items():
                 for k, v in r.items():
