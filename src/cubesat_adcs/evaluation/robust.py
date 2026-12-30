@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from functools import partial
 from pathlib import Path
 
 import torch
@@ -20,12 +21,15 @@ from torch import Tensor
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.determination import MEKF
+from cubesat_adcs.algorithms.determination import MEKF, CatalogTracker, FreeBodyMEKF
+from cubesat_adcs.algorithms.determination.star_tracker import StarFix
 from cubesat_adcs.algorithms.library import models_dir
 from cubesat_adcs.algorithms.neural.estimator import RobustEstimator
 from cubesat_adcs.algorithms.neural.robust_training import FLIGHTS, load_estimator
 from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
+from cubesat_adcs.algorithms.onboard import Navigator
 from cubesat_adcs.config import ScenarioTemplate
+from cubesat_adcs.sensors.bank import Observation, Reading
 from cubesat_adcs.simulation import Simulation
 
 FIRST = 30_000_000  # seeds that no training used
@@ -40,7 +44,11 @@ def _during(kind: str, *targets, severity=1.0) -> dict:
     return {"type": kind, "targets": list(targets), "severity": severity, "start_s": 20, "duration_s": 20}  # fmt: skip
 
 
-# Sensors that are not on board at all.
+def _out_of_line(severity: float) -> dict:
+    return {"type": "misalignment", "targets": ["camera"], "severity": severity}
+
+
+# Sensors that are not on board at all, or wrong from the start.
 MISSING = {
     "everything": [],
     "no star tracker": [_gone("camera")],
@@ -51,6 +59,7 @@ MISSING = {
     "gyro and star tracker only": [_gone(*SUN, "magnetometer")],
     "star tracker only": [_gone(*SUN, "magnetometer", "gyro")],
     "no gyro, no star tracker": [_gone("gyro", "camera")],
+    "star tracker 5 deg out of line": [_out_of_line(0.5)],
 }
 # Trouble from 20 to 40 s of a 60 s flight, and then all is well again.
 PASSING = {
@@ -60,6 +69,7 @@ PASSING = {
     "everything silent": [_during("failure", *SUN, "magnetometer", "camera", "gyro")],
     "gyro frozen": [_during("frozen", "gyro")],
     "gyro biased": [_during("bias", "gyro", severity=0.5)],
+    "star tracker knocked by 2 deg": [_during("misalignment", "camera", severity=0.2)],
     "star tracker knocked by 5 deg": [_during("misalignment", "camera", severity=0.5)],
     "one magnetometer lies": [_during("misalignment", "mag_a"), _during("bias", "mag_a")],
 }
@@ -68,6 +78,7 @@ CASES = {**MISSING, **PASSING, **RANDOM}
 TITLES = {
     "mekf_catalog": "Kalman filter, star catalogue",
     "mekf": "Kalman filter, spiking star tracker",
+    "free": "Kalman filter, free body",
     "fixed": "Same physics, no network",
     "if": "Learned, integrate-and-fire",
     "spiking": "Learned, leaky spiking",
@@ -76,56 +87,110 @@ TITLES = {
 }
 
 
-class Once:
-    """A star tracker shared by several estimators, which solves each batch of images once."""
+class Recorded:
+    """A star tracker that repeats the answers of a recorded flight."""
 
-    def __init__(self, tracker):
-        self.tracker, self.saved = tracker, {}
+    def __init__(self, fixes: list, craft: int):
+        self.fixes, self.at = fixes, 0
+        self.now = StarFix(
+            torch.tensor([[1.0, 0, 0, 0]], dtype=torch.float64).repeat(craft, 1),
+            torch.ones(craft, 3, dtype=torch.float64),
+            torch.zeros(craft, dtype=torch.bool),
+            torch.zeros(craft, dtype=torch.long),
+        )
 
-    def forget(self) -> None:
-        self.saved = {}
+    def step(self, i: int) -> None:
+        while self.at < len(self.fixes) and self.fixes[self.at][0] <= i:
+            _, who, *new = self.fixes[self.at]
+            for old, x in zip(vars(self.now).values(), new, strict=True):
+                old[who] = x.to(old)
+            self.at += 1
 
-    def __call__(self, images, years, motion=None, camera=None):
-        key = tuple(camera.tolist())
-        if key not in self.saved:
-            self.saved[key] = self.tracker(images, years, motion, camera)
-        return self.saved[key]
+    def __call__(self, images, years, motion=None, camera=None) -> StarFix:
+        return StarFix(*(x[camera] for x in vars(self.now).values()))
 
 
-def fly(case: str, craft: int, seconds: float, models: Path, device: str):
-    """Error, own opinion of it and validity [method, step, craft, 3], and the methods."""
+def _crew(case: str, first: int, craft: int):
     tree = dict(FLIGHTS)
     if CASES[case] is not None:
         tree["faults"] = CASES[case]
     template = ScenarioTemplate(tree)
-    crew = [template.sample(FIRST + i) for i in range(craft)]
+    return template, [template.sample(first + i) for i in range(craft)]
+
+
+@torch.no_grad()
+def record(case: str, craft: int, seconds: float, models: Path, device: str, first=FIRST) -> dict:
+    """One flight of every craft: all readings, the truth, and what both star trackers say about
+    each image. Any number of estimators can then be tried on exactly the same flights."""
+    template, crew = _crew(case, first, craft)
     design, mission = Design.from_template(template), Mission.from_scenarios(crew, device=device)
     ((name, cameras),) = mission.cameras.items()
-    shared = Once(spiking_star_tracker(models, cameras, device))
+    trackers = {
+        "spiking": spiking_star_tracker(models, cameras, device),
+        "catalog": CatalogTracker(cameras, device),
+    }
+    navigate = Navigator(design, mission, device)
+    fixes, rows, truth = {k: [] for k in trackers}, [], []
+    seen = torch.full((craft,), -math.inf, dtype=torch.float64, device=device)
+    with Simulation(crew, workers=6, device=device) as sim:
+        for i in range(round(seconds / sim.dt)):
+            obs = sim.step()
+            ref, r = navigate(obs), obs[name]
+            who = (r.valid & (r.timestamp > seen + 1e-9)).nonzero()[:, 0]
+            if len(who):
+                seen[who] = r.timestamp[who]
+                years = (navigate.days + 0.5) / 365.25 + 8.7502  # since J1991.25
+                for k, f in trackers.items():
+                    fix = f(r.value.int()[who], years[who], ref.motion[who], who)
+                    fixes[k].append([i, *(x.cpu() for x in (who, *vars(fix).values()))])
+            parts = {k: [x.cpu() for x in v] for k, v in obs.items()}
+            parts[name][0] = torch.zeros(craft, 1)  # images are large, and solved already
+            rows.append((obs.time.cpu(), parts))
+            truth.append(sim.truth.q_BN[-1].cpu())
+        dt = sim.dt
+    readings = {k: [torch.stack([p[k][j] for _, p in rows]) for j in range(4)] for k in rows[0][1]}
+    return {
+        "case": case, "first": first, "craft": craft, "dt": dt, "camera": name, "fixes": fixes,
+        "time": torch.stack([t for t, _ in rows]), "readings": readings, "truth": torch.stack(truth),
+    }  # fmt: skip
+
+
+def methods(models: Path) -> dict:
+    """What to compare: a star tracker and something that makes the estimator."""
     ways = {
-        "mekf_catalog": MEKF(design, mission, device),
-        "mekf": MEKF(design, mission, device, {name: shared}),
+        "mekf_catalog": ("catalog", MEKF),
+        "mekf": ("spiking", MEKF),
+        "free": ("spiking", FreeBodyMEKF),
     }
     for path in sorted(models.glob("estimator_*.pt")):
         if ".unfinished" not in path.name:
-            net = load_estimator(path, device)
-            cell = path.stem.removeprefix("estimator_")
-            ways[cell] = RobustEstimator(design, mission, net, device, {name: shared})
-    log: dict[str, list[Tensor]] = {k: [] for k in ways}
-    with Simulation(crew, workers=8, device=device) as sim:
-        dt = sim.dt
-        for i in range(round(seconds / dt)):
-            obs = sim.step()
-            shared.forget()
-            truth = sim.truth.q_BN[-1].to(device)
-            for k, f in ways.items():
-                e = f(obs)
-                if i % 5:
-                    continue
-                error = torch.rad2deg(F.error_angle(e.q_BN, truth))
+            net = partial(_learned, path)
+            ways[path.stem.removeprefix("estimator_")] = ("spiking", net)
+    return ways
+
+
+def _learned(path: Path, design, mission, device, trackers):
+    return RobustEstimator(design, mission, load_estimator(path, device), device, trackers)
+
+
+@torch.no_grad()
+def replay(flight: dict, ways: dict) -> tuple[dict, Tensor, list[str]]:
+    """Error, own opinion of it and validity [method, step, craft, 3], and the methods."""
+    template, crew = _crew(flight["case"], flight["first"], flight["craft"])
+    design, mission = Design.from_template(template), Mission.from_scenarios(crew)
+    name, craft, log = flight["camera"], flight["craft"], {}
+    for way, (source, make) in ways.items():
+        tracker, log[way] = Recorded(flight["fixes"][source], craft), []
+        f = make(design, mission, "cpu", {name: tracker})
+        for i, now in enumerate(flight["time"]):
+            tracker.step(i)
+            readings = {k: Reading(*(x[i] for x in v)) for k, v in flight["readings"].items()}
+            e = f(Observation(now, readings))
+            if i % 5 == 0:
+                error = torch.rad2deg(F.error_angle(e.q_BN, flight["truth"][i]))
                 spread = torch.rad2deg(e.covariance.diagonal(dim1=-2, dim2=-1).sum(-1).sqrt())
-                log[k].append(torch.stack([error, spread, e.valid.double()], -1).cpu())
-    return {"dt": 5 * dt}, torch.stack([torch.stack(log[k]) for k in ways]), list(ways)
+                log[way].append(torch.stack([error, spread, e.valid.double()], -1))
+    return {"dt": 5 * flight["dt"]}, torch.stack([torch.stack(x) for x in log.values()]), list(ways)
 
 
 def summary(case: str, about: dict, data: Tensor, names: list[str]) -> list[dict]:
@@ -201,6 +266,9 @@ def main() -> None:
     parser.add_argument("out", type=Path)
     parser.add_argument("--models", type=Path, default=None)
     parser.add_argument("--part", choices=list(CASES), action="append")
+    parser.add_argument("--flights", type=Path, default=Path("runs/robust_flights"))
+    parser.add_argument("--first", type=int, default=FIRST, help="the first seed")
+    parser.add_argument("--record", action="store_true", help="only record the flights")
     parser.add_argument("--craft", type=int, default=48)
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--join", action="store_true")
@@ -210,7 +278,15 @@ def main() -> None:
     parts.mkdir(parents=True, exist_ok=True)
     file = lambda case: parts / f"{case.replace(' ', '_').replace(',', '')}"
     for case in [] if a.join else a.part or list(CASES):
-        about, data, names = fly(case, a.craft, a.seconds, a.models or models_dir(), a.device)
+        saved = a.flights / f"{file(case).name}.pt"
+        if not saved.exists():
+            a.flights.mkdir(parents=True, exist_ok=True)
+            flight = record(case, a.craft, a.seconds, models_dir(), a.device, a.first)
+            torch.save(flight, saved)
+        if a.record:
+            continue
+        flight = torch.load(saved, weights_only=True)
+        about, data, names = replay(flight, methods(a.models or models_dir()))
         rows = summary(case, about, data, names)
         torch.save([about, data.float(), names], file(case).with_suffix(".pt"))
         file(case).with_suffix(".json").write_text(json.dumps(rows), encoding="utf-8")

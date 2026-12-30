@@ -61,6 +61,8 @@ class MEKF:
     default every camera gets a :class:`CatalogTracker`. Pass ``{}`` to ignore cameras.
     """
 
+    RATE_SIGMA = 0.0  # rad/s. This filter does not estimate the rate, :class:`FreeBodyMEKF` does
+
     def __init__(self, design: Design, mission: Mission, device="cpu", trackers=None):
         self.design, self.device = design, device
         if trackers is None:
@@ -89,6 +91,7 @@ class MEKF:
         # Columns of the state, and how large each part usually is.
         self.columns, sigma = {"bias": slice(3, 6)}, [0.0] * 3 + [max(g.bias, 1e-6)] * 3
         self._constant(sigma, "scale", math.hypot(g.scale, 1e-4))
+        self._constant(sigma, "rate", self.RATE_SIGMA)
         for name, s in self.sources.items():
             tilt = math.hypot(s.tilt, s.bias)
             if s.type == "magnetometer":

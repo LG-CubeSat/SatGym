@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import torch
@@ -78,7 +80,7 @@ def record_faulty_flights(
             if parts and (time.perf_counter() - start) / 60 + longest > limit:
                 break
             began, first = time.perf_counter(), FIRST + size * k
-            law = BDot if k % 4 == 3 else None
+            law = partial(BDot, magnetometer="mag_a") if k % 4 == 3 else None
             e, q, w = fly(template, range(first, first + size), seconds, models, law, device)
             half = path.with_suffix(".part")
             torch.save([vars(e.map(lambda t: t.cpu())), q.cpu(), w.cpu()], half)
@@ -159,6 +161,15 @@ def break_more(e: Readings, kinds: Tensor) -> Readings:
     at = torch.where(stuck, torch.where(first, at, 0).cummax(1).values, at)
     body = body.gather(1, at[..., None].expand(-1, -1, -1, 3))
     same[..., :k] |= stuck & ~first
+    # The star tracker is so exact that a network soon believes nothing else. So on many flights it
+    # is missing, or out of line: from the start or from some moment on, for a while or for good.
+    fate = torch.rand(b, 1, device=d)
+    gone[:, k + 1] |= fate < 0.2
+    moment = torch.arange(t, device=d) >= t * (1.4 * torch.rand(b, 1, device=d) - 0.4)
+    knocked = (fate > 0.65) & torch.where(
+        torch.rand(b, 1, device=d) < 0.5, moment, _spans((b,), t, 1.0, 20, 400, d)
+    )
+    star = F.mul(star, turned(_sizes((b, 1), 5e-3, 0.5, d) * knocked))
     heard = ~gone.mT  # [B, T, K + 2]
     return Readings(
         rate=rate * heard[..., k, None],
@@ -193,6 +204,25 @@ def loss_of(q, rate, log_sigma, started, true_q, true_rate) -> Tensor:
     return loss + 0.2 * (torch.log(miss + 1e-4) * on).sum() / on.sum().clamp_min(1)
 
 
+def star_troubles(e: Readings) -> dict[str, Readings]:
+    """Recorded flights whose star tracker is missing, or knocked by 1 to 15 degrees for the middle
+    third. The same ones each time."""
+    b, t = e.star_ok.shape
+    g = torch.Generator().manual_seed(0)
+    size = math.radians(1) * 15 ** torch.rand(b, 1, generator=g)
+    turn = F.from_rotvec(F.normalize(torch.randn(b, 3, generator=g)) * size).to(e.star)
+    during = torch.zeros(t, dtype=torch.bool, device=e.star.device)
+    during[t // 3 : 2 * t // 3] = True
+    star = torch.where(during[None, :, None], F.mul(e.star, turn[:, None]), e.star)
+    none = torch.zeros_like(e.star_ok)
+    repeats = e.repeats.clone()
+    repeats[..., -1] = False
+    return {
+        "knocked": replace(e, star=star),
+        "no star tracker": replace(e, star_ok=none, repeats=repeats),
+    }
+
+
 @torch.no_grad()
 def check(net: EstimatorNet, held) -> dict[str, float]:
     e, true_q, _ = held
@@ -207,6 +237,7 @@ def check(net: EstimatorNet, held) -> dict[str, float]:
     return {
         "log_error": torch.log(angle + 1e-3).mean().item(),
         "median": angle.median().item(),
+        "within_1": (angle < 1).float().mean().item(),
         "p95": torch.quantile(some, 0.95).item(),
         "in_3_sigma": ((error / sigma).abs() < 3)[ok].float().mean().item(),
     }
@@ -230,8 +261,10 @@ def train_estimator(
     device: str = "cuda",
     seed: int = 0,
     say: Callable[[str], None] = print,
+    begin: EstimatorNet | None = None,
 ) -> EstimatorNet:
-    """Learn on stretches of ``flight`` decisions that begin anywhere, with new faults each time."""
+    """Learn on stretches of ``flight`` decisions that begin anywhere, with new faults each time.
+    ``begin`` is a trained network to go on from."""
     torch.manual_seed(seed)
     rate = rate or RATES.get(cell, 2e-3)
     move = lambda x: x.map(lambda t: t.to(device)) if isinstance(x, Readings) else x.to(device)
@@ -239,8 +272,11 @@ def train_estimator(
     held = [move(x) for x in held]
     kind = torch.tensor(kinds, device=device)
     # The held-out flights get the extra faults too, always the same ones.
-    worse = [break_more(held[0], kind), *held[1:]]
+    exams = {"recorded": held[0], "broken more": break_more(held[0], kind)}
+    exams |= star_troubles(held[0])
     net = EstimatorNet(kinds, dt, inertia, cell, width).to(device).train()
+    if begin is not None:
+        net.load_state_dict(begin.state_dict())
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=1e-4)
     writer, start, step, passes = _writer(logs), time.perf_counter(), 0, 0
     best, best_state, net.history, shown = math.inf, None, [], 0.0
@@ -276,21 +312,22 @@ def train_estimator(
             continue
         shown += max(0.5, minutes / 40)
         net.eval()
-        plain, hard = check(net, held), check(net, worse)
+        marks = {name: check(net, [x, *held[1:]]) for name, x in exams.items()}
         net.train()
-        score = (plain["log_error"] + hard["log_error"]) / 2
+        score = sum(r["log_error"] for r in marks.values()) / len(marks)
         if score < best:
             best, best_state = score, {k: v.clone() for k, v in net.state_dict().items()}
             if keep:
                 save_model(keep, net)
         if writer:
-            for name, r in (("recorded", plain), ("broken more", hard)):
+            for name, r in marks.items():
                 for k, v in r.items():
                     writer.add_scalar(f"{name}/{k}", v, step)
-        net.history.append([round(done() * minutes, 2), plain["median"], hard["median"]])
+        net.history.append([round(done() * minutes, 2), *(r["median"] for r in marks.values())])
         text = "   ".join(
-            f"{name}: median {r['median']:.3f} p95 {r['p95']:.1f} in 3 sigma {r['in_3_sigma']:.3f}"
-            for name, r in (("recorded", plain), ("broken more", hard))
+            f"{name}: {r['median']:.3f} p95 {r['p95']:.1f} within 1 {r['within_1']:.0%}"
+            f" in 3 sigma {r['in_3_sigma']:.2f}"
+            for name, r in marks.items()
         )
         busy = getattr(net.cell, "activity", None)
         text += "" if busy is None else f"   spikes per neuron {float(busy):.2f}"
