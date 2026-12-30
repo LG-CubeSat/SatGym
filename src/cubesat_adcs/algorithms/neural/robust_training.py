@@ -97,7 +97,13 @@ def record_faulty_flights(
 
 
 # What does not leak needs smaller steps to stay stable, and a few constants can take larger ones.
-RATES = {"if": 7e-4, "fixed": 1e-2}
+RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 4e-4, "two_chips": 4e-4}
+# Estimators for AKD1500 chips, as settings of :class:`TrustNet`: one that shares its chip with the
+# star tracker, and one with a chip of its own.
+CHIPS = {
+    "one_chip": {"hidden": 1200, "means": (0.0, 1.0, 8.0)},
+    "two_chips": {"hidden": 1400, "means": (0.0, 0.3, 1.0, 3.0, 10.0, 30.0)},
+}
 COLLAPSED = 0.3  # in the mean log error
 
 
@@ -399,8 +405,9 @@ def load_estimator(path: str | Path, device="cpu") -> EstimatorNet | TrustNet:
 
 def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256) -> Path:
     """Train on the flights recorded in ``data``. If there are none, make ``shards`` parts with the
-    star networks in ``out`` or those that ship with the package."""
-    from cubesat_adcs.algorithms.library import models_dir
+    star networks in ``out`` or those that ship with the package. ``cell`` can also be one of
+    ``CHIPS``, whose files go into a folder of its own."""
+    from cubesat_adcs.algorithms.library import ESTIMATOR, models_dir
     from cubesat_adcs.algorithms.neural.star_training import NAMER, PICKER
 
     out = Path(out)
@@ -412,7 +419,13 @@ def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256)
     pick = lambda x, m: x.map(lambda t: t[m]) if isinstance(x, Readings) else x[m]
     design = Design.from_template(ScenarioTemplate(FLIGHTS))
     names = Hub(design, Mission.from_scenarios([ScenarioTemplate(FLIGHTS).sample(0)]), "cpu", {})
-    path = out / f"estimator_{cell}.pt"
+    path, more = out / f"estimator_{cell}.pt", {}
+    if cell in CHIPS:
+        path = out / cell / ESTIMATOR
+        torch.manual_seed(0)
+        net = TrustNet(names.kinds, names.dt, design.inertia.tolist(), **CHIPS[cell])
+        more = {"net": net, "flight": 500}
+    path.parent.mkdir(parents=True, exist_ok=True)
     net = train_estimator(
         [pick(x, ~keep) for x in every],
         [pick(x, keep) for x in every],
@@ -425,6 +438,7 @@ def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256)
         logs=Path(logs) / f"estimator_{cell}",
         keep=path.with_suffix(".unfinished.pt"),
         say=say,
+        **more,
     )
     save_model(path, net, minutes=minutes, flights=n, history=net.history)
     path.with_suffix(".unfinished.pt").unlink(missing_ok=True)

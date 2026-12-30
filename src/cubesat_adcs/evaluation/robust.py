@@ -24,7 +24,7 @@ from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.determination import MEKF, CatalogTracker, FreeBodyMEKF
 from cubesat_adcs.algorithms.determination.star_tracker import StarFix
-from cubesat_adcs.algorithms.library import models_dir
+from cubesat_adcs.algorithms.library import ESTIMATOR, SYSTEMS, models_dir
 from cubesat_adcs.algorithms.neural.estimator import RobustEstimator
 from cubesat_adcs.algorithms.neural.robust_training import FLIGHTS, load_estimator
 from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
@@ -76,11 +76,12 @@ PASSING = {
 }
 RANDOM = {"random faults": None}  # those of preset:train_robust, on new spacecraft
 CASES = {**MISSING, **PASSING, **RANDOM}
-SYSTEMS = {"one_chip": "One AKD1500", "two_chips": "Two AKD1500s"}
-ESTIMATOR = "estimator.pt"  # of a system
 TITLES = {
     "free_catalog": "Fair Kalman filter, star catalogue",
-    **{f"free_{k}": f"Fair Kalman filter, star tracker of {v}" for k, v in SYSTEMS.items()},
+    **{
+        f"free_{k}": f"Fair Kalman filter, star tracker of {v.split(', ')[1]}"
+        for k, v in SYSTEMS.items()
+    },
     **SYSTEMS,
     "mekf_catalog": "Kalman filter, star catalogue",
     "mekf": "Kalman filter, spiking star tracker",

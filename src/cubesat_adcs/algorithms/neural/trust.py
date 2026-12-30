@@ -177,7 +177,8 @@ class TrustNet(nn.Module):
 
     @property
     def spikes(self):
-        return None if self.cell is None else self.cell.spikes
+        """Of the last decision, for every layer that fires, like the other spiking networks."""
+        return None if self.cell is None else (self.cell.spikes,)
 
     @property
     def weights(self) -> int:

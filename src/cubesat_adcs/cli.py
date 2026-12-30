@@ -252,7 +252,9 @@ def export(
 def train(
     what: Annotated[
         str,
-        typer.Argument(help="filter, tracker, picker, namer, estimator, everything or detumble."),
+        typer.Argument(
+            help="filter, tracker, picker, namer, estimator, everything, chips or detumble."
+        ),
     ],
     cell: Annotated[
         str,
@@ -289,19 +291,26 @@ def train(
 
     "estimator" is the full spiking estimator that survives failing sensors, on flights recorded
     with the star networks in --out. "everything" trains all three, one after the other, in about
-    four hours. It goes on where it stopped.
+    four hours. It goes on where it stopped. "chips" trains the small star namers and estimators
+    for one or two BrainChip AKD1500s, on the same flights.
 
     Set CUBESAT_ADCS_MODELS to the --out folder to try the result.
     """
     import torch
 
-    known = ("filter", "tracker", "picker", "namer", "estimator", "everything", "detumble")
+    known = ("filter", "tracker", "picker", "namer", "estimator", "everything", "chips", "detumble")
     if what not in known:
         raise typer.BadParameter(f"train one of {', '.join(known)}")
     if what == "everything":
         from cubesat_adcs.algorithms.neural.pipeline import train_everything
 
         train_everything(out, data, logs, begin, say=typer.echo)
+        return
+    if what == "chips":
+        from cubesat_adcs.algorithms.neural.pipeline import train_chips
+
+        torch.cuda.set_per_process_memory_fraction(max(memory, 0.6))
+        train_chips(out, data, logs, say=typer.echo)
         return
     if what == "detumble":
         if gpu if gpu is not None else torch.cuda.is_available():
@@ -465,6 +474,32 @@ def cubesat_new(
     typer.echo(f"saved {path}")
 
 
+def _chip_systems(out: Path) -> list[Path]:
+    """Save the star namer and the estimator of each system for AKD1500 chips, with some inputs."""
+    import torch
+
+    from cubesat_adcs.algorithms.library import ESTIMATOR, SYSTEMS, models_dir
+    from cubesat_adcs.algorithms.neural.robust_training import load_estimator
+    from cubesat_adcs.algorithms.neural.star_namer import StarSpots
+    from cubesat_adcs.algorithms.neural.star_training import NAMER, load_namer
+    from cubesat_adcs.config import ScenarioTemplate
+
+    torch.manual_seed(0)
+    crew = ScenarioTemplate({"include": ["preset:train_3u", "preset:camera_mock"]}).sample(0)
+    made = []
+    for system in SYSTEMS:
+        folder = models_dir() / system
+        if not (folder / ESTIMATOR).exists():
+            continue
+        namer, estimator = load_namer(folder / NAMER), load_estimator(folder / ESTIMATOR)
+        skies = StarSpots(crew.spacecraft.sensors["camera"], namer.names, lenses=16, device="cpu")
+        made += [out / f"{system}_star_namer.npz", out / f"{system}_estimator.npz"]
+        namer.save_for_chip(made[-2], namer.events(*skies.batch(12)[:3])[:400])
+        size = estimator.gain.detach()
+        estimator.save_for_chip(made[-1], 5 * torch.randn(400, len(size)) / size)
+    return made
+
+
 @app.command("akida")
 def akida_command(
     out: Annotated[Path, typer.Argument(help="Folder for the files.")] = Path("runs/akida"),
@@ -494,6 +529,8 @@ def akida_command(
         with torch.no_grad():
             x = net.prepare(image[::4])[0] if picker else net.prepare(image)
             net.save_for_chip(made[-1], x)
+    if not weights:
+        made += _chip_systems(out)
     # Its own process, because Akida and PyTorch cannot share one on Windows.
     script = Path(__file__).parents[2] / "deploy" / "akd1500.py"
     if not script.exists():

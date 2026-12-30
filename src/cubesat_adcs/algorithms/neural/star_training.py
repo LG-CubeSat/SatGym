@@ -26,6 +26,8 @@ from cubesat_adcs.optics.catalog import StarCatalog
 from cubesat_adcs.optics.geometry import Lens
 
 PICKER, NAMER = "star_picker.pt", "star_namer.pt"
+# Namers for AKD1500 chips. The first leaves room for a small estimator on the same chip.
+SMALL = {"one_chip": {"names": 2048, "width": 1550}, "two_chips": {"names": 3072, "width": 3090}}
 
 
 def pack(net: StarNamer) -> dict[str, Tensor]:
@@ -330,18 +332,17 @@ def make_namer(
     begin=None,
     polish=0.4,
     cameras="defective",
-    width: int = 0,
+    small: dict | None = None,
 ) -> Path:
-    """Needs a trained picker in ``out``, or takes the one that ships with the package. ``width``
-    trains one that fits a chip instead of the large network."""
+    """Needs a trained picker in ``out``, or takes the one that ships with the package. ``small``,
+    one of ``SMALL``, trains a network for a chip instead of the large one."""
     from cubesat_adcs.algorithms.library import models_dir
 
     store, path = worn_cameras(data, workers, say, cameras), Path(out) / NAMER
     first = path.with_name(PICKER)
     picker = load_picker(first if first.exists() else models_dir() / PICKER, "cuda")
     old = load_namer(begin) if begin else None
-    small = {"names": 2048, "width": width} if width else {}
-    names = old.names if old else small.get("names", 8192)
+    names = old.names if old else (small or {}).get("names", 8192)
     pictures = PictureSpots(_Pictures(store, "train", 96), picker, names)
     held = PictureSpots(_Pictures(store, "validation", 96, seed=9), picker, names)
     net = train_namer(
@@ -351,11 +352,11 @@ def make_namer(
         held,
         begin=old,
         polish=polish,
-        rate=4e-3 if width else 1.5e-3,
+        rate=4e-3 if small else 1.5e-3,
         logs=Path(logs) / "star_namer",
         keep=path.with_suffix(".unfinished.pt"),
         say=say,
-        **small,
+        **(small or {}),
     )
     save_namer(path, net, minutes=minutes, history=net.history)
     path.with_suffix(".unfinished.pt").unlink(missing_ok=True)

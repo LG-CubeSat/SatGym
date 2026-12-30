@@ -48,7 +48,7 @@ cubesat-adcs = "cubesat_adcs.cli:app"
 where = ["src"]
 
 [tool.setuptools.package-data]
-cubesat_adcs = ["presets/*.yaml", "cubesats/*.yaml", "physics/*.tpc", "app/*.yaml", "app/static/**/*", "models/*.pt", "flight_software/c/**/*"]
+cubesat_adcs = ["presets/*.yaml", "cubesats/*.yaml", "physics/*.tpc", "app/*.yaml", "app/static/**/*", "models/**/*.pt", "flight_software/c/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

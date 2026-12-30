@@ -22,6 +22,7 @@ from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.control import Autopilot, BDot, Pointing, Target
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.library import (
+    SYSTEMS,
     TITLES,
     estimators,
     has_spiking_tracker,
@@ -111,7 +112,7 @@ class Session:
     @property
     def limit(self) -> float | None:
         """The highest speed. A filter costs more than the physics, so it cannot run faster."""
-        slow = self.estimator_name.startswith(("mekf", "fusion_", "robust_"))
+        slow = self.estimator_name.startswith(("mekf", "fusion_", "robust_", *SYSTEMS))
         return FILTER_LIMIT if slow else None
 
     @property
