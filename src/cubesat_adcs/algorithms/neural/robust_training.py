@@ -97,7 +97,7 @@ def record_faulty_flights(
 
 
 # What does not leak needs smaller steps to stay stable, and a few constants can take larger ones.
-RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 3e-4, "two_chips": 3e-4}
+RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 1.5e-4, "two_chips": 1.5e-4}
 # Estimators for AKD1500 chips, as settings of :class:`TrustNet`: one that shares its chip with the
 # star tracker, and one with a chip of its own.
 CHIPS = {
@@ -310,10 +310,12 @@ def train_estimator(
     begin: EstimatorNet | TrustNet | None = None,
     compare: bool = False,
     net: nn.Module | None = None,
+    average: float = 0.0,
 ) -> EstimatorNet:
     """Learn on stretches of ``flight`` decisions that begin anywhere, with new faults each time.
     ``begin`` is a trained network to go on from, and ``compare`` is for :class:`EstimatorNet`.
-    ``net`` is a network to train instead, such as a :class:`TrustNet`.
+    ``net`` is a network to train instead, such as a :class:`TrustNet`. With an ``average`` near one,
+    what is tested and kept is the running mean of the weights, which hover around the best ones.
 
     If the score falls far behind the best one, training goes back to the best weights with half
     the step size. A network of neurons that do not leak does not recover on its own."""
@@ -332,6 +334,7 @@ def train_estimator(
         net.go_on_from(begin)
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=1e-4)
     window_loss = None
+    latest, mean = list(net.parameters()), [p.detach().clone() for p in net.parameters()]
     writer, start, step, passes = _writer(logs), time.perf_counter(), 0, 0
     best, best_state, net.history, shown = math.inf, None, [], 0.0
     n, length = true_q.shape[:2]
@@ -361,6 +364,8 @@ def train_estimator(
             norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             if torch.isfinite(norm):
                 optimizer.step()
+            with torch.no_grad():
+                torch._foreach_lerp_(mean, latest, 1 - min(average, step / (step + 10)))
             state = tuple(x.detach().clone() for x in state)
             step += 1
         passes += 1
@@ -368,6 +373,9 @@ def train_estimator(
             continue
         shown += max(0.5, minutes / 40)
         net.eval()
+        with torch.no_grad():
+            now = [p.clone() for p in latest]
+            torch._foreach_copy_(latest, mean)
         marks = checks(net, exams, held[1])
         net.train()
         score = sum(r["log_error"] for r in marks.values()) / len(marks)
@@ -377,9 +385,13 @@ def train_estimator(
                 save_model(keep, net)
         elif score > best + COLLAPSED or not math.isfinite(score):
             net.load_state_dict(best_state)
+            now = [p.detach().clone() for p in latest]
+            torch._foreach_copy_(mean, now)
             optimizer.state.clear()
             rate /= 2
             say(f"{cell} {done() * minutes:5.1f} min  back to the best, steps of {rate:.1e}")
+        with torch.no_grad():
+            torch._foreach_copy_(latest, now)
         if writer:
             for name, r in marks.items():
                 for k, v in r.items():
@@ -432,7 +444,7 @@ def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256)
         smaller = out / "one_chip" / ESTIMATOR
         if cell != "one_chip" and smaller.exists():  # grow out of it, which is more stable
             net.go_on_from(load_estimator(smaller))
-        more = {"net": net, "flight": 500}
+        more = {"net": net, "flight": 500, "average": 0.99}
     path.parent.mkdir(parents=True, exist_ok=True)
     net = train_estimator(
         [pick(x, ~keep) for x in every],
