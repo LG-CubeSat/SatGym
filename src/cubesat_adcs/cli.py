@@ -495,8 +495,8 @@ def _chip_systems(out: Path) -> list[Path]:
         skies = StarSpots(crew.spacecraft.sensors["camera"], namer.names, lenses=16, device="cpu")
         made += [out / f"{system}_star_namer.npz", out / f"{system}_estimator.npz"]
         namer.save_for_chip(made[-2], namer.events(*skies.batch(12)[:3])[:400])
-        size = estimator.gain.detach()
-        estimator.save_for_chip(made[-1], 5 * torch.randn(400, len(size)) / size)
+        seen = len(estimator.gain) // len(estimator.grains)
+        estimator.save_for_chip(made[-1], torch.randn(400, seen))
     return made
 
 

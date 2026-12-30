@@ -95,10 +95,15 @@ class SpikingDense(nn.Module):
         return potential * self.scale() + self.offset
 
     def habit(self) -> Tensor:
-        """The training cost of neurons that never fire, and a small one for every spike."""
+        """The training cost of neurons that never fire, a small one for every spike, and a larger one
+        beyond two spikes for each decision. Without that one the wide network became unstable."""
         rate = torch.stack(self.fired).mean(0)
         self.fired = []
-        return 0.05 * (0.02 - rate).relu().mean() / 0.02 + 0.02 * rate.mean()
+        return (
+            0.05 * (0.02 - rate).relu().mean() / 0.02
+            + 0.02 * rate.mean()
+            + 0.1 * (rate - 2).relu().mean()
+        )
 
 
 class _Pass(torch.autograd.Function):
@@ -121,18 +126,20 @@ class TrustNet(nn.Module):
     the inputs themselves. With ``hidden=0`` there is no network, and the filter trusts every sensor
     as designed. ``gate`` is the largest squared surprise, in sigmas, for the three numbers of a
     sensor. Beyond it a reading soon counts for nothing, as in the ordinary Kalman filter.
+    ``grains`` are the steps of the inputs in one unit. With a coarse and a fine one, 4 bits can show
+    both large and small numbers.
     """
 
     SUMS_MOST = 8.0
     QUIET = -1.0, 9.0  # logarithm of how much noisier than designed a sensor can be
 
     def __init__(self, kinds, dt: float, inertia, hidden: int = 1400, sums: int = 24,
-                 means=(0.0, 0.3, 1.0, 3.0, 10.0, 30.0), gate: float = 0.0):  # fmt: skip
+                 means=(0.0, 0.3, 1.0, 3.0, 10.0, 30.0), gate: float = 0.0, grains=(5.0,)):  # fmt: skip
         super().__init__()
         self.settings = {"kinds": list(kinds), "dt": dt, "inertia": [list(r) for r in inertia]}
         self.settings |= {"hidden": hidden, "sums": sums, "means": list(means), "net": "trust"}
-        self.settings |= {"gate": gate}
-        self.gate = gate
+        self.settings |= {"gate": gate, "grains": list(grains)}
+        self.gate, self.grains = gate, tuple(grains)
         self.k, self.dt, self.sums, self.means = len(kinds), dt, sums, tuple(means)
         k, self.n_sensors = self.k, self.k + 2  # directions, gyro, star tracker
         self.size = 9 + 3 * k + 6  # attitude, bias, rate, errors of the sensors and of the map
@@ -167,9 +174,9 @@ class TrustNet(nn.Module):
         self.features = self._count()
         self.cell = None
         if hidden:
-            wide = 2 * (self.features * len(means) + sums)
-            self.gain = nn.Parameter(torch.full((wide // 2,), 5.0))
-            self.cell = SpikingDense(wide, hidden, self.n_sensors + 6 + sums)
+            wide = self.features * len(means) + sums
+            self.gain = nn.Parameter(torch.tensor(grains).repeat_interleave(wide))
+            self.cell = SpikingDense(2 * len(self.gain), hidden, self.n_sensors + 6 + sums)
             with torch.no_grad():  # begin as the plain filter
                 self.cell.readout[: self.n_sensors + 6] *= 0.05
         blend = [1.0 if m == 0 else 1 - math.exp(-dt / m) for m in means]
@@ -404,8 +411,8 @@ class TrustNet(nn.Module):
         return torch.cat(parts, -1).float()
 
     def encode(self, seen: Tensor) -> Tensor:
-        """Whole numbers from 0 to 15, with a synapse for each sign."""
-        code = _Whole.apply(seen * self.gain)
+        """Whole numbers from 0 to 15, with a synapse for each sign and each of the ``grains``."""
+        code = _Whole.apply(seen.repeat(1, len(self.grains)) * self.gain)
         return torch.cat([_clip(code), _clip(-code)], -1)
 
     @torch.no_grad()

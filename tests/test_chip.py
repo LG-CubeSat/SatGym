@@ -57,7 +57,9 @@ def readings(n: int, silent) -> tuple[Readings, torch.Tensor]:
 
 def small(hidden: int = 40, gate: float = 16.0) -> TrustNet:
     torch.manual_seed(2)
-    return TrustNet(KINDS, 0.1, INERTIA, hidden=hidden, sums=4, means=(0.0, 1.0), gate=gate)
+    return TrustNet(
+        KINDS, 0.1, INERTIA, hidden=hidden, sums=4, means=(0.0, 1.0), gate=gate, grains=(5.0, 20.0)
+    )
 
 
 def on_chip(path) -> dict:
@@ -153,7 +155,7 @@ def test_an_impossible_star_attitude_is_refused(gate, moves):
 
 def test_only_whole_numbers_go_in_and_out_of_the_chip():
     net = small().eval()
-    x = net.encode(3 * torch.randn(50, len(net.gain)))
+    x = net.encode(3 * torch.randn(50, len(net.gain) // 2))
     net.cell(x)
     for whole, most in ((x, 15), (net.cell.spikes, 15), (net.cell.potential, 1e9)):
         assert torch.equal(whole, whole.round()) and whole.abs().max() <= most
@@ -164,7 +166,7 @@ def test_only_whole_numbers_go_in_and_out_of_the_chip():
 @akida
 def test_every_number_is_the_same_on_the_chip(tmp_path, skies, coder):
     net = small()
-    net.save_for_chip(tmp_path / "e.npz", 3 * torch.randn(50, len(net.gain)))
+    net.save_for_chip(tmp_path / "e.npz", 3 * torch.randn(50, len(net.gain) // 2))
     got = on_chip(tmp_path / "e.npz")
     outputs = net.cell.readout.shape[0]
     assert got["passes"] == 1 and got["numbers_equal"] == 50 * (40 + outputs)

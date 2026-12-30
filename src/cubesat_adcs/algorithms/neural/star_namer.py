@@ -312,7 +312,11 @@ class NamedStars:
             return torch.stack([mid, across, F.cross(mid, across)], -1)
 
         C = axes(a, b) @ axes(c, e).mT  # [B, P, 3, 3]
-        gap = (flat_ref[:, None] @ C.mT - flat_seen[:, None]).norm(dim=-1)  # [B, P, MK]
+        kind = (
+            torch.float32 if self.tries > 1 else torch.float64
+        )  # there are many, and it is enough
+        turned = flat_ref.to(kind)[:, None] @ C.to(kind).mT
+        gap = (turned - flat_seen.to(kind)[:, None]).norm(dim=-1)  # [B, P, MK]
         votes = (flat_p[:, None] * (gap < self.LOOSE)).unflatten(-1, (k, m)).amax(-1).sum(-1)
         votes = torch.where(fits, votes, -1.0)
         score, top = votes.topk(min(self.tries, votes.shape[1]), -1)  # [B, T]
@@ -392,7 +396,7 @@ class NamingTracker:
     @torch.no_grad()
     def __call__(self, images, years, motion=None, camera=None, chunk: int = 0) -> StarFix:
         b, d = len(images), self.device
-        chunk = chunk or (32 if str(d) == "cpu" or self.net.TRIES > 1 else 128)
+        chunk = chunk or (8 if self.net.TRIES > 1 else 32 if str(d) == "cpu" else 128)
         camera = torch.arange(b, device=d) % self.lens.n if camera is None else camera.to(d)
         motion = torch.zeros(b, 3).double().to(d) if motion is None else motion.to(d)
         parts = []
