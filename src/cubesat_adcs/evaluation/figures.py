@@ -18,6 +18,11 @@ FLIGHTS = {
     "mekf": ("Kalman filter, same star tracker", ORANGE),
     "fixed": ("Same physics, no network", AQUA),
 }
+CHIPS = {
+    "two_chips": ("Spiking, two AKD1500s (< 3.0M weights)", BLUE),
+    "free_catalog": ("Fair Kalman filter, star catalogue", ORANGE),
+    "one_chip": ("Spiking, one AKD1500 (< 1.5M weights)", AQUA),
+}
 STARS = {
     "after": ("Spiking, trained with these defects", BLUE),
     "catalog": ("Star catalogue", ORANGE),
@@ -138,6 +143,50 @@ def outages(parts: Path, path: Path) -> None:
     fig.savefig(path, dpi=160)
 
 
+def chips(source: Path, path: Path) -> None:
+    """The systems for one and two chips beside the fair Kalman filter, in every case."""
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import FuncFormatter, NullFormatter, PercentFormatter
+
+    from cubesat_adcs.evaluation.robust import CASES, PASSING
+
+    rows = json.loads(source.read_text("utf-8"))["rows"]
+    of = {(r["case"], r["method"]): r for r in rows if r["span"] != "after"
+          and (r["span"] == "trouble") == (r["case"] in PASSING)}  # fmt: skip
+    cases = list(CASES)
+    fig = Figure(figsize=(11, 8), layout="constrained")
+    left, right = fig.subplots(1, 2, sharey=True)
+    for i, (method, (title, color)) in reversed(list(enumerate(CHIPS.items()))):
+        y = [k + 0.17 * (i - 1) for k in range(len(cases))]  # apart, so that none hides another
+        for ax, key in ((left, "within_1"), (right, "p95_deg")):
+            x = [of[c, method][key] for c in cases]
+            ax.plot(x, y, "o", ms=9, mew=1.5, mec="white", color=color, label=title, clip_on=False)
+    for ax in (left, right):
+        _bare(ax)
+        ax.spines["left"].set_visible(False)
+        ax.grid(axis="y", color=GRID, lw=0.8)
+        for edge in (len(cases) - len(PASSING) - 1.5, len(cases) - 1.5):
+            ax.axhline(edge, color=LINE, lw=0.8)
+    left.set_yticks(range(len(cases)), [c[0].upper() + c[1:] for c in cases])
+    left.tick_params(axis="y", labelcolor=INK)
+    left.set_ylim(len(cases) - 0.4, -0.6)
+    left.set_xlim(0, 1)
+    left.xaxis.set_major_formatter(PercentFormatter(1, 0))
+    left.set_xlabel("Time with an answer within 1° (more is better)", color=MUTED, fontsize=9)
+    right.set_xscale("log")
+    right.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}°"))
+    right.xaxis.set_minor_formatter(NullFormatter())
+    right.set_xlabel(
+        "95% of answers are closer than this (less is better)", color=MUTED, fontsize=9
+    )
+    handles, labels = left.get_legend_handles_labels()
+    fig.legend(
+        handles[::-1], labels[::-1], loc="outside upper left", ncols=3, frameon=False,
+        labelcolor=INK,
+    )  # fmt: skip
+    fig.savefig(path, dpi=160)
+
+
 def defects(source: Path, path: Path) -> None:
     """The share of images solved, for each defect and star tracker."""
     from matplotlib.figure import Figure
@@ -177,6 +226,9 @@ def main() -> None:
     a = parser.parse_args()
     if (a.folder / "robust" / "parts").exists():
         outages(a.folder / "robust" / "parts", a.folder / "robust" / "outages.png")
+    results = a.folder / "robust" / "robust.json"
+    if results.exists() and '"two_chips"' in results.read_text("utf-8"):
+        chips(results, a.folder / "robust" / "chips.png")
     if (a.folder / "defects" / "defects.json").exists():
         defects(a.folder / "defects" / "defects.json", a.folder / "defects" / "defects.png")
         gallery(a.folder / "defects" / "gallery.png", a.device)

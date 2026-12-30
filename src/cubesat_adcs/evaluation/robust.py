@@ -290,6 +290,58 @@ def report(rows: list[dict]) -> str:
     return "\n\n".join(text) + "\n"
 
 
+MEASURES = {
+    "Within 1°": lambda e, s, v: v & (e < 1),
+    "Within 5°": lambda e, s, v: v & (e < 5),
+    "Sure but wrong": lambda e, s, v: v & (e > 1) & (e > 3 * s),
+}
+
+
+def versus(parts: Path, pairs: list[tuple[str, str]], draws: int = 4000) -> list[dict]:
+    """How much better the first method of each pair is than the second, as a mean over all cases,
+    with the range that holds 95% of repeats with other spacecraft.
+
+    The same spacecraft fly in every case and with every method, so whole spacecraft are drawn."""
+    share = {}
+    for case in CASES:
+        about, data, names = torch.load(parts / f"{_file(case)}.pt", weights_only=True)
+        time = torch.arange(1, data.shape[1] + 1) * about["dt"]
+        error, spread, valid = data[:, time > (20 if case in PASSING else 10)].unbind(-1)
+        for what, f in MEASURES.items():
+            each = f(error, spread, valid > 0).double().mean(1)  # method, craft
+            for name, x in zip(names, each, strict=True):
+                share.setdefault((name, what), []).append(x)
+    share = {k: torch.stack(x).mean(0) for k, x in share.items()}
+    craft = len(next(iter(share.values())))
+    draw = torch.randint(craft, (draws, craft), generator=torch.Generator().manual_seed(0))
+    rows = []
+    for one, other in pairs:
+        for what in MEASURES:
+            a, b = share[one, what], share[other, what]
+            low, high = (a - b)[draw].mean(1).quantile(torch.tensor([0.025, 0.975]).double())
+            rows.append(
+                {"method": one, "against": other, "measure": what, "share": a.mean().item(),
+                 "other": b.mean().item(), "low": low.item(), "high": high.item()}
+            )  # fmt: skip
+    return rows
+
+
+def _versus_table(rows: list[dict]) -> str:
+    lines = ["| Method | Against | Measure | Method | Against | Difference, 95% range |"]
+    lines.append("|---" * 6 + "|")
+    for r in rows:
+        gap = f"{100 * (r['share'] - r['other']):+.1f} ({100 * r['low']:+.1f} to {100 * r['high']:+.1f})"
+        lines.append(
+            f"| {TITLES[r['method']]} | {TITLES[r['against']]} | {r['measure']} | "
+            f"{r['share']:.1%} | {r['other']:.1%} | {gap} |"
+        )
+    return "\n".join(lines)
+
+
+def _file(case: str) -> str:
+    return case.replace(" ", "_").replace(",", "")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("out", type=Path)
@@ -298,24 +350,34 @@ def main() -> None:
     parser.add_argument("--flights", type=Path, default=Path("runs/robust_flights"))
     parser.add_argument("--first", type=int, default=FIRST, help="the first seed")
     parser.add_argument("--record", action="store_true", help="only record the flights")
-    parser.add_argument("--craft", type=int, default=48)
+    parser.add_argument("--craft", type=int, default=48, help="spacecraft in each batch")
+    parser.add_argument("--batches", type=int, default=1)
+    parser.add_argument("--batch", type=int, help="only this batch, counted from 0")
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--join", action="store_true")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = parser.parse_args()
     parts = a.out / "parts"
     parts.mkdir(parents=True, exist_ok=True)
-    file = lambda case: parts / f"{case.replace(' ', '_').replace(',', '')}"
+    file = lambda case: parts / _file(case)
     for case in [] if a.join else a.part or list(CASES):
-        saved = a.flights / f"{file(case).name}.pt"
-        if not saved.exists():
-            a.flights.mkdir(parents=True, exist_ok=True)
-            flight = record(case, a.craft, a.seconds, a.models or models_dir(), a.device, a.first)
-            torch.save(flight, saved)
+        flown = []
+        for k in range(a.batches) if a.batch is None else [a.batch]:
+            saved = a.flights / f"{file(case).name}{f'_{k}' if k else ''}.pt"
+            if not saved.exists():
+                a.flights.mkdir(parents=True, exist_ok=True)
+                first = a.first + k * a.craft
+                flight = record(case, a.craft, a.seconds, a.models or models_dir(), a.device, first)
+                torch.save(flight, saved)
+            flown.append(saved)
         if a.record:
             continue
-        flight = torch.load(saved, weights_only=True)
-        about, data, names = replay(flight, methods(a.models or models_dir()))
+        replays = []
+        for saved in flown:
+            flight = torch.load(saved, weights_only=True)
+            replays.append(replay(flight, methods(a.models or models_dir())))
+        about, _, names = replays[0]
+        data = torch.cat([r[1] for r in replays], 2)
         rows = summary(case, about, data, names)
         torch.save([about, data.float(), names], file(case).with_suffix(".pt"))
         file(case).with_suffix(".json").write_text(json.dumps(rows), encoding="utf-8")
@@ -324,10 +386,24 @@ def main() -> None:
     if a.part and not a.join:
         return
     rows = [r for c in CASES for r in json.loads(file(c).with_suffix(".json").read_text("utf-8"))]
-    data = {"craft": a.craft, "seconds": a.seconds, "rows": rows}
+    data = {"craft": a.craft * a.batches, "seconds": a.seconds, "first": a.first, "rows": rows}
+    have = {r["method"] for r in rows}
+    pairs = [(k, o) for k in SYSTEMS for o in ("free_catalog", f"free_{k}", f"plain_{k}")]
+    pairs = [p for p in pairs if have.issuperset(p)]
+    if pairs:
+        data["versus"] = versus(parts, pairs)
     text = json.dumps(data, indent=1) + "\n"
     (a.out / "robust.json").write_text(text, encoding="utf-8", newline="\n")
-    (a.out / "table.md").write_text(report(rows), encoding="utf-8", newline="\n")
+    text = report(rows)
+    if pairs:
+        text = (
+            "## All cases together\n\nMean over the cases, in points of a percent. From 20 s where "
+            "trouble starts then, else from 10 s.\n\n"
+            + _versus_table(data["versus"])
+            + "\n\n"
+            + text
+        )
+    (a.out / "table.md").write_text(text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":
