@@ -16,6 +16,7 @@ from cubesat_adcs.algorithms.neural.estimator import (
     Readings,
     RobustEstimator,
     first_guess,
+    shut,
 )
 from cubesat_adcs.algorithms.neural.robust_training import break_more, star_troubles
 from cubesat_adcs.algorithms.neural.training import save_model
@@ -247,6 +248,11 @@ def test_a_net_that_compares_goes_on_from_one_that_does_not():
     new.cell.register_forward_pre_hook(lambda _, x: seen.append(x[0][:, -4 * len(KINDS) :]))
     # Knock the star tracker from the sixth decision on: only the comparison may move.
     turn = F.from_rotvec(torch.tensor([0.1, 0.0, 0.0]))
+    turn_off = torch.nn.Parameter(torch.tensor([0.05, 0.5, 0.95]))
+    shut(turn_off).sum().backward()
+    assert shut(turn_off).tolist() == [0.0, 0.5, 1.0] and (turn_off.grad > 1).all()
+    for net in (old, new):  # full trust, which is the same for both
+        net.head.bias.data[len(KINDS)] = 100.0
     for t in range(12):
         now = e.map(lambda x, t=t: x[:, t])
         if t >= 6:
@@ -255,5 +261,13 @@ def test_a_net_that_compares_goes_on_from_one_that_does_not():
         for x, y in zip(a[:4], b[:4], strict=True):
             torch.testing.assert_close(x, y)
         states = [a[4], b[4]]
+    new.head.weight.data[len(KINDS)] = 0
+    new.head.bias.data[len(KINDS)] = -5.0  # almost no trust is none at all
+    now.star = F.mul(now.star, turn.expand_as(now.star))
+    quiet = dataclasses.replace(now, star_ok=torch.zeros_like(now.star_ok))
+    rested = [x.clone() for x in states[1]]
+    new.head.weight.data.zero_()
+    torch.testing.assert_close(new(now, rested)[0], new(quiet, rested)[0])
+    seen = seen[:12]
     straight, knocked = (torch.stack(x).abs().amax().item() for x in (seen[:6], seen[6:]))
     assert straight < 0.3 and knocked > 1

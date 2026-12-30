@@ -232,13 +232,22 @@ def first_guess(body: Tensor, inertial: Tensor, fresh: Tensor, kinds: Tensor):
     return triad(b1, b2, r1, r2).to(body.dtype), ok
 
 
+def shut(gain: Tensor) -> Tensor:
+    """Stretch a gain between 0 and 1 so that it reaches both ends. Backwards it never flattens,
+    so what is shut can open again."""
+    wide = 1.25 * gain - 0.125
+    return wide + (wide.clamp(0, 1) - wide).detach()
+
+
 class EstimatorNet(nn.Module):
     """One decision. ``kinds`` says what each direction sensor points at, and ``inertia`` is the
     designed one [3, 3], for turning without a gyro.
 
     With ``compare`` the network also sees how far each direction sensor is from where the star
     tracker's own attitude, carried on since its last image, says it should point. Otherwise it can
-    judge the star tracker only through an estimate that has already followed it."""
+    judge the star tracker only through an estimate that has already followed it. It can then also
+    shut the star tracker out: even a tenth of the trust, once a second, soon drags the estimate
+    along."""
 
     def __init__(
         self, kinds, dt: float, inertia, cell: str = "if", width: int = 256, compare: bool = False
@@ -376,6 +385,11 @@ class EstimatorNet(nn.Module):
         y, memory = self.cell(x, tuple(memory))
         s = self.k + 1
         gain, drift, push, trust, adopt, spread = self.head(y).split([s, s, s, 1, 1, 3], -1)
+        gain, drift, push = gain.sigmoid(), drift.sigmoid(), push.sigmoid()
+        if self.compare:  # a star tracker that is shut out changes neither the rate nor the bias
+            trusted = shut(gain[:, -1:])
+            gain = torch.cat([gain[:, :-1], trusted], -1)
+            drift, push = (torch.cat([y[:, :-1], y[:, -1:] * trusted], -1) for y in (drift, push))
         errors = torch.cat([turn, star[:, None]], 1)
         there = torch.cat([fresh, star_on[:, None]], 1)
         size = errors.norm(dim=-1, keepdim=True)
@@ -385,11 +399,11 @@ class EstimatorNet(nn.Module):
         unled = 1 - rate_on * (1 - doubt)  # how much the rate has to come from other sensors
         undo = doubt * surprise
         rate = turning - undo + unled * adopt.sigmoid() * faster
-        rate = rate + unled * 4 * (push.sigmoid()[..., None] * bounded * there).sum(1) * on
-        fix = (gain.sigmoid()[..., None] * errors * there).sum(1) * on
+        rate = rate + unled * 4 * (push[..., None] * bounded * there).sum(1) * on
+        fix = (gain[..., None] * errors * there).sum(1) * on
         q = F.normalize(F.mul(q, F.from_rotvec(fix - undo * self.dt)))
         # A sensor that keeps asking for more turn means that the gyro reads low.
-        low = (0.3 * drift.sigmoid()[..., None] * bounded * there).sum(1) * on * rate_on
+        low = (0.3 * drift[..., None] * bounded * there).sum(1) * on * rate_on
         bias, rate = (bias - low).clamp(-0.2, 0.2), rate.clamp(-3, 3)
         count = torch.where(started, count + 1, count)
         after = (q, bias, rate, count, silent, star_last, since, *extra, *memory)
