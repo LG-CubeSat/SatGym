@@ -399,6 +399,25 @@ class Renderer:
         keep = ~self._blocked(scene, frame, u)
         return frame[keep], u[keep], flux[keep]
 
+    def spots(self, scene: Scene) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        """Everything that looks like a star, in the middle of the exposure: frame index, pixel
+        [N, 2], photoelectrons, and the row in the catalogue, or -1 for a false star."""
+        frame, star, u = self.visible_stars(scene)
+        flux, other = self.star_flux[star], self.false_stars(scene)
+        star = torch.cat([star, torch.full_like(other[0], -1)])
+        frame, u, flux = (
+            torch.cat(x) for x in zip((frame, u, flux), other, strict=True)
+        )
+        camera, ray = scene.camera[frame], F.rotate(scene.middle[frame], u)
+        pixel = self.lens.project(ray, camera)
+        size = pixel.new_tensor([self.width, self.height])
+        inside = (ray[:, 2] > 0.05) & ((pixel > -0.5) & (pixel < size - 0.5)).all(-1)
+        frame, pixel, star, camera = frame[inside], pixel[inside], star[inside], camera[inside]
+        at = pixel.round().long()
+        light = flux[inside] * self.collect[camera]
+        shade = self.map("shade", scene.camera).expand(len(scene), -1, -1)
+        return frame, pixel, light * shade[frame, at[:, 1], at[:, 0]], star
+
     def _star_images(self, scene: Scene):
         """Every star as a row of images along its trail."""
         frame, star, u = self.visible_stars(scene)

@@ -38,18 +38,12 @@ def _median(x: Tensor, dim: int) -> Tensor:
     return x.sort(dim).values.narrow(dim, x.shape[dim] // 2, 1)
 
 
-def starlight(image: Tensor, black: float) -> Tensor:
-    """Raw images [B, H, W] with only the light of stars left, in counts [B, H, W].
+def flatten(image: Tensor, black: float) -> tuple[Tensor, Tensor, Tensor]:
+    """Raw images [B, H, W] in counts without glow and stripes, and for each tile of 16 x 16 pixels
+    its median and one sigma of its noise.
 
-    The flight computer does this before the chip. It is a handful of passes over the image, and
-    needs neither a star catalogue nor a list of bad pixels:
-
-    1. Take away the background: the median of every 16 x 16 tile, blended smoothly between tiles,
-       then that of every column and row, which removes the stripes of the electronics.
-    2. Allow a pixel at most twice the light of the fourth brightest of the nine around it. The
-       lens spreads a star over at least that many, and hot pixels have dark neighbours.
-    3. Keep only places that stand out from the noise of their own tile.
-    4. Drop tiles filled by the Earth, Moon or Sun, and those around them, which hold its edge.
+    The median of every tile goes, blended smoothly between tiles, then that of every column and
+    row. Stars cover too few pixels to change any of them.
     """
     b, h, w = image.shape
     x = image.float() - black
@@ -59,15 +53,36 @@ def starlight(image: Tensor, black: float) -> Tensor:
     x = x - _between(h // TILE, x) @ middle @ _between(w // TILE, x).mT
     x = x - _median(x, 1)
     x = x - _median(x, 2)
-    # One sigma of the noise in each tile. Stars cover too few pixels to change it.
-    noise = (middle - ordered[..., TILE**2 * 16 // 100]).clamp_min(FAINT)
-    noise = noise.repeat_interleave(TILE, 1).repeat_interleave(TILE, 2)
+    return x, middle, middle - ordered[..., TILE**2 * 16 // 100]
+
+
+def per_pixel(tiles: Tensor) -> Tensor:
+    return tiles.repeat_interleave(TILE, 1).repeat_interleave(TILE, 2)
+
+
+def bodies(middle: Tensor) -> Tensor:
+    """1 where the Earth, Moon or Sun fills a tile or one beside it, which holds its edge."""
+    return per_pixel(nnf.max_pool2d((middle > BODY).float()[:, None], 3, 1, 1)[:, 0])
+
+
+def starlight(image: Tensor, black: float) -> Tensor:
+    """Raw images [B, H, W] with only the light of stars left, in counts [B, H, W].
+
+    The flight computer does this before the chip. It is a handful of passes over the image, and
+    needs neither a star catalogue nor a list of bad pixels:
+
+    1. Take away the background and the stripes of the electronics, see :func:`flatten`.
+    2. Allow a pixel at most twice the light of the fourth brightest of the nine around it. The
+       lens spreads a star over at least that many, and hot pixels have dark neighbours.
+    3. Keep only places that stand out from the noise of their own tile.
+    4. Drop tiles filled by the Earth, Moon or Sun, and those around them, which hold its edge.
+    """
+    x, middle, noise = flatten(image, black)
+    noise = per_pixel(noise.clamp_min(FAINT))
     x = torch.minimum(x, 2 * _fourth(x))
     lit = _mean3(x) > 1.5 * noise  # 4.5 sigma of a mean of nine pixels
     lit = nnf.max_pool2d(lit.float()[:, None], 3, 1, 1)[:, 0]
-    body = nnf.max_pool2d((middle > BODY).float()[:, None], 3, 1, 1)[:, 0]
-    body = body.repeat_interleave(TILE, 1).repeat_interleave(TILE, 2)
-    return x.clamp_min(0) * lit * (1 - body)
+    return x.clamp_min(0) * lit * (1 - bodies(middle))
 
 
 def _fourth(x: Tensor) -> Tensor:
