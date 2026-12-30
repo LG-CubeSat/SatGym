@@ -41,7 +41,7 @@ class StarCoder(nn.Module):
     ``width`` neurons with 4-bit weights, whose spikes leave the chip.
     """
 
-    GUESSES, TOP = 8, 64  # more names for every spot than the large network needs
+    GUESSES, TOP, TRIES = 8, 96, 8  # more than the large network needs
 
     def __init__(self, names: int = 2048, width: int = 3090):
         super().__init__()

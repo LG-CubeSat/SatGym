@@ -88,7 +88,8 @@ class StarNamer(nn.Module):
     ``width`` neurons per spot and layer, ``lanes`` that carry spikes between spots.
     """
 
-    GUESSES, TOP = 2, 24  # names for every spot, and names that form pairs, in :class:`NamedStars`
+    # Names for every spot, names that form pairs, and attitudes to try, in :class:`NamedStars`.
+    GUESSES, TOP, TRIES = 2, 24, 1
 
     def __init__(self, names: int = 8192, width: int = 1024, lanes: int = 192, depth: int = 4):
         super().__init__()
@@ -252,13 +253,22 @@ class StarSpots:
 
 
 class NamedStars:
-    """Attitude from the names that a :class:`StarNamer` gives to spots."""
+    """Attitude from the names that a :class:`StarNamer` gives to spots.
+
+    With more than one ``tries``, the attitudes with the most votes are all compared with the
+    catalogue, and the one where the most spots lie on stars wins. It needs fewer right names: it
+    also counts when chance would hardly ever put that many spots on stars.
+    """
 
     LOOSE = 5e-3  # rad; a badly known lens moves stars by several pixels
+    CHANCE = 18.0  # minus the logarithm of the chance that a wrong attitude fits as well
     LENS = (1.5, 1.5, 1.0)  # error of the attitude for each radian that stars typically miss by
 
-    def __init__(self, names: int, band_nm, device="cpu", guesses: int = 2, top: int = 24):
+    def __init__(
+        self, names: int, band_nm, device="cpu", guesses: int = 2, top: int = 24, tries: int = 1
+    ):
         self.device, self.names, self.guesses, self.top = device, names, guesses, top
+        self.tries = tries
         self.order, magnitude = star_table(band_nm)
         self.order = self.order[magnitude < 6.8]
         self.catalog, self.years = StarCatalog.load(9.0), None
@@ -305,31 +315,47 @@ class NamedStars:
         gap = (flat_ref[:, None] @ C.mT - flat_seen[:, None]).norm(dim=-1)  # [B, P, MK]
         votes = (flat_p[:, None] * (gap < self.LOOSE)).unflatten(-1, (k, m)).amax(-1).sum(-1)
         votes = torch.where(fits, votes, -1.0)
-        score, top = votes.max(-1)
-        q = F.from_dcm(C[torch.arange(n, device=d), top])
-        ok = score > 0
+        score, top = votes.topk(min(self.tries, votes.shape[1]), -1)  # [B, T]
+        t = score.shape[1]
+        q = F.from_dcm(C.gather(1, top[..., None, None].expand(-1, -1, 3, 3)).flatten(0, 1))
+        ok = score.flatten() > 0
 
-        # Names that agree with it.
+        # Names that agree with it. From here on every attitude to try is a row of its own.
+        each = lambda x: x.repeat_interleave(t, 0)
+        flat_seen, flat_ref, flat_p, seen, beta = map(
+            each, (flat_seen, flat_ref, flat_p, seen, beta)
+        )
+        found, snr = each(spots.found), each(spots.snr)
         moved = F.rotate(F.conj(q)[:, None], flat_seen)
         agree = ((moved - flat_ref).norm(dim=-1) < self.LOOSE) & (flat_p > 0.02)
         named = agree.unflatten(1, (k, m)).any(-1).sum(-1)
-        noise = (1.3 / spots.snr.clamp_min(1)).square() + 0.05**2
-        noise = noise / focal[:, None] ** 2
+        noise = (1.3 / snr.clamp_min(1)).square() + 0.05**2
+        noise = noise / each(focal)[:, None] ** 2
         # Then every spot that lies on a bright star, with a limit that follows the lens error.
-        reach = torch.full((n,), self.LOOSE, device=d, dtype=torch.float64)
+        reach = torch.full((n * t,), self.LOOSE, device=d, dtype=torch.float64)
         for _ in range(5):
             u = F.normalize(F.rotate(F.conj(q)[:, None], seen) - beta[:, None])
             at = (u.float() @ star.float().mT).argmax(-1)
             r = F.normalize(star[at] + beta[:, None])
             gap = (F.rotate(q[:, None], r) - seen).norm(dim=-1)
-            match = spots.found & (gap < reach[:, None])
+            match = found & (gap < reach[:, None])
             count = match.sum(-1)
             middle = torch.where(match, gap, torch.nan).nanmedian(-1).values.nan_to_num(self.LOOSE)
             error = noise + (0.6 * middle[:, None]).square()
             weight = torch.where(match, 1 / (error + gap.square()), 0.0)
             new = davenport(seen, r, weight / weight.sum(-1, keepdim=True).clamp_min(1e-30))
             q = torch.where((ok & (count >= 3))[:, None], new, q)
-            reach = (3.5 * middle).clamp(4e-4, self.LOOSE)
+            used, reach = reach, (3.5 * middle).clamp(4e-4, self.LOOSE)
+        if t > 1:
+            # Poisson: so many spots on stars, where chance puts ``usual``.
+            usual = found.sum(-1) * len(star) * used.square() / 4
+            luck = count * torch.log(count / usual).clamp_min(0) - (count - usual)
+            luck = torch.where(ok, torch.nan_to_num(luck), -1.0)
+            best = luck.unflatten(0, (n, t)).argmax(-1) + t * torch.arange(n, device=d)
+            q, seen, match, error, middle = (x[best] for x in (q, seen, match, error, middle))
+            ok, named, count, luck = (x[best] for x in (ok, named, count, luck))
+            self.luck = luck
+            named = torch.where((luck > self.CHANCE) & (named >= 2), named.clamp_min(4), named)
         ok = ok & (named >= 4) & (count >= 4)
         eye = torch.eye(3, dtype=torch.float64, device=d)
         info = (
@@ -353,7 +379,9 @@ class NamingTracker:
         self.cameras = [calibration(c) for c in cameras]
         self.lens = Lens(self.cameras, device)
         self.finder = finder or SpotFinder(cameras[0], keep=spots, device=device)
-        self.stars = NamedStars(net.names, cameras[0].band_nm, device, net.GUESSES, net.TOP)
+        self.stars = NamedStars(
+            net.names, cameras[0].band_nm, device, net.GUESSES, net.TOP, net.TRIES
+        )
 
     def reset(self, index: Tensor, cameras=None) -> None:
         if cameras is not None:
@@ -364,7 +392,7 @@ class NamingTracker:
     @torch.no_grad()
     def __call__(self, images, years, motion=None, camera=None, chunk: int = 0) -> StarFix:
         b, d = len(images), self.device
-        chunk = chunk or (32 if str(d) == "cpu" else 128)
+        chunk = chunk or (32 if str(d) == "cpu" or self.net.TRIES > 1 else 128)
         camera = torch.arange(b, device=d) % self.lens.n if camera is None else camera.to(d)
         motion = torch.zeros(b, 3).double().to(d) if motion is None else motion.to(d)
         parts = []
