@@ -5,8 +5,8 @@ last rate, and if the gyro lies it follows. This one also estimates the rate. Be
 spacecraft turns as a free body would, and the gyro is one more sensor, which can be refused like
 any other. Two star attitudes in a row then give the rate by themselves.
 
-It has the same physics as :class:`~cubesat_adcs.algorithms.neural.estimator.EstimatorNet`, which
-makes it the fair opponent of that network.
+It has the same physics as :class:`~cubesat_adcs.algorithms.neural.estimator.EstimatorNet` and
+:class:`~cubesat_adcs.algorithms.neural.trust.TrustNet`, which makes it their fair opponent.
 """
 
 from __future__ import annotations
@@ -22,7 +22,11 @@ class FreeBodyMEKF(MEKF):
     """See the module's description. The rate error is a part of the state, in body axes."""
 
     RATE_SIGMA = 0.15  # rad/s on each axis, before anything is known
-    PUSH = 2e-5  # rad/s per sqrt(s), from torques that nobody models
+    # Tuned on 640 development flights with missing and failing sensors. Noise that adapts, which
+    # helps :class:`MEKF`, did harm here: the filter came to doubt good sensors after a lying one.
+    PUSH = 2e-4  # rad/s per sqrt(s), from torques that nobody models
+    GATE = 16.0
+    LEARN = 0.0
     MISFIT = 0.05  # how far the inertia is off, as a share: it matters more in a fast tumble
     DOUBT_S = 1.0  # after refusing the gyro for this long, its bias becomes uncertain again
 

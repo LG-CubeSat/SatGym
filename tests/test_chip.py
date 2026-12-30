@@ -55,9 +55,9 @@ def readings(n: int, silent) -> tuple[Readings, torch.Tensor]:
     ), q  # fmt: skip
 
 
-def small(hidden: int = 40) -> TrustNet:
+def small(hidden: int = 40, gate: float = 16.0) -> TrustNet:
     torch.manual_seed(2)
-    return TrustNet(KINDS, 0.1, INERTIA, hidden=hidden, sums=4, means=(0.0, 1.0))
+    return TrustNet(KINDS, 0.1, INERTIA, hidden=hidden, sums=4, means=(0.0, 1.0), gate=gate)
 
 
 def on_chip(path) -> dict:
@@ -133,6 +133,22 @@ def test_any_set_of_sensors_can_be_missing(hidden, tmp_path):
     assert all(torch.isfinite(x).all() for x in (got, rate, log_sigma))
     assert torch.allclose(got.norm(dim=-1), torch.ones(n, dtype=got.dtype))
     assert (log_sigma[started] > before).all()  # it knows that it knows less
+
+
+@pytest.mark.parametrize("gate, moves", [(0.0, True), (16.0, False)])
+def test_an_impossible_star_attitude_is_refused(gate, moves):
+    """The filter without a network, after a star tracker that is suddenly 5 degrees off."""
+    net, n = small(0, gate).eval(), 32
+    e, q = readings(n, torch.zeros(n, 8, dtype=torch.bool))
+    state = net.start(n)
+    for _ in range(100):
+        got, *_, state = net(e, state)
+    off = F.from_rotvec(F.normalize(torch.randn(n, 3)) * 0.087)
+    knocked = dataclasses.replace(e, star=F.mul(e.star, off))
+    for _ in range(20):
+        got, *_, state = net(knocked, state)
+    error = torch.rad2deg(F.error_angle(got, q.to(got)))
+    assert (error > 1).all() if moves else (error < 0.5).all()
 
 
 def test_only_whole_numbers_go_in_and_out_of_the_chip():

@@ -118,17 +118,21 @@ class TrustNet(nn.Module):
     :class:`~cubesat_adcs.algorithms.neural.estimator.EstimatorNet`.
 
     ``means`` are the times in seconds over which the flight computer averages the inputs, zero for
-    the inputs themselves. With ``hidden=0`` there is no network, and the filter believes every sensor.
+    the inputs themselves. With ``hidden=0`` there is no network, and the filter trusts every sensor
+    as designed. ``gate`` is the largest squared surprise, in sigmas, for the three numbers of a
+    sensor. Beyond it a reading soon counts for nothing, as in the ordinary Kalman filter.
     """
 
     SUMS_MOST = 8.0
     QUIET = -1.0, 9.0  # logarithm of how much noisier than designed a sensor can be
 
     def __init__(self, kinds, dt: float, inertia, hidden: int = 1400, sums: int = 24,
-                 means=(0.0, 0.3, 1.0, 3.0, 10.0, 30.0)):  # fmt: skip
+                 means=(0.0, 0.3, 1.0, 3.0, 10.0, 30.0), gate: float = 0.0):  # fmt: skip
         super().__init__()
         self.settings = {"kinds": list(kinds), "dt": dt, "inertia": [list(r) for r in inertia]}
         self.settings |= {"hidden": hidden, "sums": sums, "means": list(means), "net": "trust"}
+        self.settings |= {"gate": gate}
+        self.gate = gate
         self.k, self.dt, self.sums, self.means = len(kinds), dt, sums, tuple(means)
         k, self.n_sensors = self.k, self.k + 2  # directions, gyro, star tracker
         self.size = 9 + 3 * k + 6  # attitude, bias, rate, errors of the sensors and of the map
@@ -329,6 +333,14 @@ class TrustNet(nn.Module):
         jump, spread = louder[:, self.n_sensors :].split([3, 3], -1)
 
         R = variance * torch.exp(2 * doubt)
+        if self.gate:
+            with torch.no_grad():
+                at = torch.arange(self.n_sensors, device=q.device)
+                each = S.unflatten(-1, (-1, 3)).unflatten(-3, (-1, 3))[:, at, :, at].transpose(0, 1)
+                each = each + R[..., None, None] * self.eye
+                far = halve(each, y[..., None])[..., 0].square().sum(-1)  # in sigmas, squared
+                refuse = 1 + (far / self.gate).clamp(max=1e3) ** 4
+            R = R * refuse
         R = torch.where(there, R, 1e6)
         both = torch.cat([PH.mT, y.flatten(1)[..., None]], -1)
         both = halve(S + torch.diag_embed(R.repeat_interleave(3, -1)), both)

@@ -101,8 +101,8 @@ RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 4e-4, "two_chips": 4e-4}
 # Estimators for AKD1500 chips, as settings of :class:`TrustNet`: one that shares its chip with the
 # star tracker, and one with a chip of its own.
 CHIPS = {
-    "one_chip": {"hidden": 1200, "means": (0.0, 1.0, 8.0)},
-    "two_chips": {"hidden": 1400, "means": (0.0, 0.3, 1.0, 3.0, 10.0, 30.0)},
+    "one_chip": {"hidden": 1200, "means": (0.0, 1.0, 8.0), "gate": 16.0},
+    "two_chips": {"hidden": 1400, "means": (0.0, 0.3, 1.0, 3.0, 10.0, 30.0), "gate": 16.0},
 }
 COLLAPSED = 0.3  # in the mean log error
 

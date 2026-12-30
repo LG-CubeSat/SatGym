@@ -28,6 +28,7 @@ from cubesat_adcs.algorithms.library import ESTIMATOR, SYSTEMS, models_dir
 from cubesat_adcs.algorithms.neural.estimator import RobustEstimator
 from cubesat_adcs.algorithms.neural.robust_training import FLIGHTS, load_estimator
 from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
+from cubesat_adcs.algorithms.neural.trust import TrustNet
 from cubesat_adcs.algorithms.onboard import Navigator
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.sensors.bank import Observation, Reading
@@ -83,6 +84,7 @@ TITLES = {
         for k, v in SYSTEMS.items()
     },
     **SYSTEMS,
+    **{f"plain_{k}": f"{v}, without the estimator's network" for k, v in SYSTEMS.items()},
     "mekf_catalog": "Kalman filter, star catalogue",
     "mekf": "Kalman filter, spiking star tracker",
     "free": "Kalman filter, free body",
@@ -177,6 +179,7 @@ def methods(models: Path) -> dict:
     for k in systems(models):
         ways[f"free_{k}"] = (k, FreeBodyMEKF)
         ways[k] = (k, partial(_learned, models / k / ESTIMATOR))
+        ways[f"plain_{k}"] = (k, partial(_without_network, models / k / ESTIMATOR))
     for path in sorted(models.glob("estimator_*.pt")):
         if ".unfinished" not in path.name:
             net = partial(_learned, path)
@@ -186,6 +189,17 @@ def methods(models: Path) -> dict:
 
 def _learned(path: Path, design, mission, device, trackers):
     return RobustEstimator(design, mission, load_estimator(path, device), device, trackers)
+
+
+def _chosen(path: Path) -> dict:
+    settings = load_estimator(path).settings
+    return {k: v for k, v in settings.items() if k != "net"}
+
+
+def _without_network(path: Path, design, mission, device, trackers):
+    """The same filter as in the estimator, which believes every sensor as designed."""
+    net = TrustNet(**{**_chosen(path), "hidden": 0}).to(device).eval()
+    return RobustEstimator(design, mission, net, device, trackers)
 
 
 @torch.no_grad()
