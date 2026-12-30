@@ -42,7 +42,6 @@ class StarCoder(nn.Module):
         self.readout = nn.Parameter(torch.randn(code, width) / math.sqrt(width))
         self.offset = nn.Parameter(torch.zeros(code))
         self.sharp = nn.Parameter(torch.tensor(1.0))
-        self.nothing = nn.Parameter(torch.tensor(0.0))  # the score of "no star"
         g = torch.Generator().manual_seed(8192)
         codes = torch.randint(0, 2, (names, code), generator=g).float() * 2 - 1
         self.register_buffer("codes", codes, persistent=False)
@@ -65,7 +64,8 @@ class StarCoder(nn.Module):
         self.potential = nnf.linear(s, whole.to(s.dtype))
         y = self.potential.float() * unit * 0.18 + self.offset
         fit = y @ self.codes.mT * (self.sharp.exp() / math.sqrt(self.codes.shape[1]))
-        return torch.cat([fit, self.nothing.expand(len(y), 1) * 10], -1)
+        # It never says "no star". What is none agrees with no other name.
+        return nnf.pad(fit, (0, 1), value=-100.0)
 
     def fix_thresholds(self) -> None:
         self.first.fixed = True

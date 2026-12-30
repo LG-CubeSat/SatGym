@@ -24,8 +24,28 @@ import numpy as np
 BITS = {1: 1, 3: 2, 15: 4}  # spikes of a neuron for one image, and the size of the event
 
 
+def build_dense(net) -> akida.Model:
+    """The estimator, or the network that names stars: a large dense layer and a small one."""
+    model = akida.Model()
+    model.add(akida.InputData(input_shape=(1, 1, net["inputs"].shape[1]), input_bits=4))
+    for k in range(int(net["layers"])):
+        weights = net[f"weights_{k}"].astype(np.int8)
+        last = k == int(net["layers"]) - 1
+        fires = {"activation": False} if last else {"act_bits": BITS[int(net["most"])]}
+        layer = akida.FullyConnected(units=len(weights), weights_bits=4, **fires)
+        model.add(layer)
+        wanted = layer.get_variable("weights").shape
+        layer.set_variable("weights", np.ascontiguousarray(weights.T).reshape(wanted))
+        if not last:
+            layer.set_variable("threshold", net[f"threshold_{k}"].astype(np.int32))
+            layer.set_variable("act_step", net[f"act_step_{k}"].astype(np.float32))
+    return model
+
+
 def build(net) -> akida.Model:
     """The network from whole numbers. Nothing is converted or rounded again."""
+    if "dense" in net:
+        return build_dense(net)
     bits, model, last = BITS[int(net["most"])], akida.Model(), int(net["layers"]) - 1
     for k in range(last + 1):
         weights = net[f"weights_{k}"].astype(np.int8)
@@ -71,11 +91,13 @@ def check(net) -> int:
 
     The layers are added one at a time, because a model only shows its last output.
     """
-    images, compared = net["images"], 0
+    images, compared = net["inputs"][:, None, None] if "dense" in net else net["images"], 0
     whole = build(net)
+    ahead = len(whole.layers) - int(net["layers"])  # an input layer has nothing to compare
     for k in range(int(net["layers"])):
-        part = akida.Model(layers=whole.layers[: k + 1])
+        part = akida.Model(layers=whole.layers[: k + 1 + ahead])
         got, want = part.forward(images), net[f"spikes_{k}"]
+        want = want.reshape(got.shape)
         if not np.array_equal(got, want):
             share = (got != want).mean()
             raise SystemExit(f"layer {k}: {share:.2%} of the numbers differ from PyTorch")

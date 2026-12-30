@@ -256,8 +256,8 @@ class NamedStars:
     TOP = 24  # names that form pairs
     LENS = (1.5, 1.5, 1.0)  # error of the attitude for each radian that stars typically miss by
 
-    def __init__(self, names: int, band_nm, device="cpu"):
-        self.device, self.names = device, names
+    def __init__(self, names: int, band_nm, device="cpu", guesses: int = 2, top: int = TOP):
+        self.device, self.names, self.guesses, self.top = device, names, guesses, top
         self.order, magnitude = star_table(band_nm)
         self.order = self.order[magnitude < 6.8]
         self.catalog, self.years = StarCatalog.load(9.0), None
@@ -274,21 +274,21 @@ class NamedStars:
         """``scores`` [spots found, names + 1], ``motion`` for aberration, ``focal`` in pixels."""
         star, d = self._stars(years), self.device
         n, k = spots.found.shape
-        beta = motion / LIGHT_SPEED
-        likely, name = scores.float().softmax(-1)[:, : self.names].topk(2, -1)
-        p = torch.zeros(n, k, 2, device=d)
-        who = torch.zeros(n, k, 2, dtype=torch.long, device=d)
+        beta, m = motion / LIGHT_SPEED, self.guesses  # names for every spot
+        likely, name = scores.float().softmax(-1)[:, : self.names].topk(m, -1)
+        p = torch.zeros(n, k, m, device=d)
+        who = torch.zeros(n, k, m, dtype=torch.long, device=d)
         p[spots.found], who[spots.found] = likely, name
-        ref = F.normalize(star[who] + beta[:, None, None])  # [B, K, 2, 3]
+        ref = F.normalize(star[who] + beta[:, None, None])  # [B, K, M, 3]
         flat_p, flat_ref = p.flatten(1), ref.flatten(1, 2)
-        flat_seen = seen[:, :, None].expand(n, k, 2, 3).flatten(1, 2)
+        flat_seen = seen[:, :, None].expand(n, k, m, 3).flatten(1, 2)
 
         # Every two names suggest an attitude, if their stars are as far apart as the spots.
-        best = flat_p.topk(min(self.TOP, 2 * k), -1)
+        best = flat_p.topk(min(self.top, m * k), -1)
         i, j = torch.triu_indices(best.indices.shape[1], best.indices.shape[1], 1, device=d)
-        pick = lambda x, m: x.gather(1, best.indices[:, m, None].expand(-1, -1, 3))
+        pick = lambda x, at: x.gather(1, best.indices[:, at, None].expand(-1, -1, 3))
         a, b, c, e = (
-            pick(x, m) for x, m in ((flat_seen, i), (flat_seen, j), (flat_ref, i), (flat_ref, j))
+            pick(x, at) for x, at in ((flat_seen, i), (flat_seen, j), (flat_ref, i), (flat_ref, j))
         )
         angle, true = (
             2 * torch.asin(((x - y).norm(dim=-1) / 2).clamp(max=1)) for x, y in ((a, b), (c, e))
@@ -301,8 +301,8 @@ class NamedStars:
             return torch.stack([mid, across, F.cross(mid, across)], -1)
 
         C = axes(a, b) @ axes(c, e).mT  # [B, P, 3, 3]
-        gap = (flat_ref[:, None] @ C.mT - flat_seen[:, None]).norm(dim=-1)  # [B, P, 2K]
-        votes = (flat_p[:, None] * (gap < self.LOOSE)).unflatten(-1, (k, 2)).amax(-1).sum(-1)
+        gap = (flat_ref[:, None] @ C.mT - flat_seen[:, None]).norm(dim=-1)  # [B, P, MK]
+        votes = (flat_p[:, None] * (gap < self.LOOSE)).unflatten(-1, (k, m)).amax(-1).sum(-1)
         votes = torch.where(fits, votes, -1.0)
         score, top = votes.max(-1)
         q = F.from_dcm(C[torch.arange(n, device=d), top])
@@ -311,7 +311,7 @@ class NamedStars:
         # Names that agree with it.
         moved = F.rotate(F.conj(q)[:, None], flat_seen)
         agree = ((moved - flat_ref).norm(dim=-1) < self.LOOSE) & (flat_p > 0.02)
-        named = agree.unflatten(1, (k, 2)).any(-1).sum(-1)
+        named = agree.unflatten(1, (k, m)).any(-1).sum(-1)
         noise = (1.3 / spots.snr.clamp_min(1)).square() + 0.05**2
         noise = noise / focal[:, None] ** 2
         # Then every spot that lies on a bright star, with a limit that follows the lens error.
