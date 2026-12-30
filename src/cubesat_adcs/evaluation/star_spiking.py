@@ -123,7 +123,7 @@ def flight(level: str, craft: int, seconds: float, device: str) -> list[dict]:
     }
     filters = {k: MEKF(design, mission, device, {name: t}) for k, t in ways.items()}
     log: dict[str, list[Tensor]] = {k: [] for k in filters}
-    with Simulation(crew, device=device) as sim:
+    with Simulation(crew, workers=8, device=device) as sim:
         for _ in range(round(seconds / sim.dt)):
             obs = sim.step()
             truth = sim.truth.q_BN[-1].to(device)

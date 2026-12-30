@@ -111,7 +111,7 @@ def fly(case: str, craft: int, seconds: float, models: Path, device: str):
             cell = path.stem.removeprefix("estimator_")
             ways[cell] = RobustEstimator(design, mission, net, device, {name: shared})
     log: dict[str, list[Tensor]] = {k: [] for k in ways}
-    with Simulation(crew, device=device) as sim:
+    with Simulation(crew, workers=8, device=device) as sim:
         dt = sim.dt
         for i in range(round(seconds / dt)):
             obs = sim.step()
