@@ -97,7 +97,7 @@ def record_faulty_flights(
 
 
 # What does not leak needs smaller steps to stay stable, and a few constants can take larger ones.
-RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 1e-4, "two_chips": 1e-4}
+RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 5e-5, "two_chips": 1e-4}
 # Estimators for AKD1500 chips, as settings of :class:`TrustNet`: one that shares its chip with the
 # star tracker, and one with a chip of its own.
 CHIPS = {
@@ -105,7 +105,7 @@ CHIPS = {
     "two_chips": {"hidden": 1340, "grains": (5.0, 20.0)},
 }
 for _shape in CHIPS.values():
-    _shape |= {"means": (0.0, 1.0, 8.0), "gate": 16.0, "calm": 0.3, "slow": 2.0}
+    _shape |= {"means": (0.0, 1.0, 8.0), "gate": 16.0, "calm": 0.3}
 COLLAPSED = 0.3  # in the mean log error
 
 

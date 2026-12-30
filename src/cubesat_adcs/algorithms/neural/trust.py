@@ -36,7 +36,7 @@ SECOND = 55_000  # weights that fit in the smaller dense core
 COARSE, FINE = "coarse", "fine"
 SIZES = {FINE: (1.7e-3, 1.8e-3), COARSE: (0.14, 0.03), FIELD: (0.015, 4e-3)}
 MAP = 4e-3  # error of the map of the magnetic field, the same for all magnetometers
-STAR = (1.0e-4, 1.0e-4)
+STAR = (3.6e-4, 1.0e-4)
 GYRO = (1.0e-3, 4.0e-4)  # rad/s
 
 
