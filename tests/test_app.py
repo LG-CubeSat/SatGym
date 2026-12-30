@@ -279,5 +279,7 @@ def test_the_spiking_star_tracker_looks_at_the_camera(client):
         ws.send_json({"cmd": "play"})
         guess = until(ws, "frame")["guess"]
         assert 0 <= guess["error_deg"] <= 180 and guess["sigma_deg"] > 0
-        assert [len(m) for m in guess["spikes"]] == [64, 32, 16, 8, 8, 8, 8]
+        assert not guess["sure"] or guess["error_deg"] < 0.1
+        assert all(len(p) == 3 for p in guess["picked"])
+        assert [len(m) for m in guess["spikes"]] == [64] * 5
         assert max(map(max, guess["spikes"][0])) == 255

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import functools
 import io
 import queue
 import threading
@@ -22,7 +21,12 @@ from pydantic import ValidationError
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.control import Autopilot, BDot, Pointing, Target
 from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.library import TITLES, estimators, models_dir
+from cubesat_adcs.algorithms.library import (
+    TITLES,
+    estimators,
+    has_spiking_tracker,
+    models_dir,
+)
 from cubesat_adcs.app import camera_settings, fault_panel
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.config.faults import Fault
@@ -76,16 +80,6 @@ def explain(e: dict) -> str:
     return f"{where}: {message}" if where else message
 
 
-@functools.lru_cache(1)
-def spiking_tracker():
-    """The small spiking star tracker, or None if its weights are missing."""
-    from cubesat_adcs.algorithms.neural.tracker import NeuralTracker
-    from cubesat_adcs.algorithms.neural.training import load_tracker
-
-    path = models_dir() / "star_snn.pt"
-    return NeuralTracker(load_tracker(path)) if path.exists() else None
-
-
 class Session:
     """Runs one spacecraft at a chosen speed. ``publish`` is called with dictionaries."""
 
@@ -117,7 +111,7 @@ class Session:
     @property
     def limit(self) -> float | None:
         """The highest speed. A filter costs more than the physics, so it cannot run faster."""
-        slow = self.estimator_name == "mekf" or self.estimator_name.startswith("fusion_")
+        slow = self.estimator_name.startswith("mekf") or self.estimator_name.startswith("fusion_")
         return FILTER_LIMIT if slow else None
 
     @property
@@ -224,6 +218,7 @@ class Session:
         # For one spacecraft the CPU is faster than a GPU, which has a high cost per operation.
         sim = Simulation([scenario], workers=0)  # raises before the old one is discarded
         self.camera, self.frame = cameras[0] if cameras else None, None
+        self.spiking = None  # the star tracker for this camera, made when first needed
         if self.sim:
             self.sim.close()
         self.sim, self.scenario, self.end = sim, scenario, scenario.duration_s
@@ -431,22 +426,36 @@ class Session:
 
     def _guess(self, image, cfg, scene) -> dict | None:
         """What the spiking star tracker makes of this one image, and how far off that is."""
-        tracker = spiking_tracker()
-        # It learned one camera: 512 x 512 pixels and a field of 20 degrees.
+        # Its networks learned one lens: 512 x 512 pixels and a field of 20 degrees.
         view = cfg.resolution[0] / cfg.focal_px
-        if tracker is None or tuple(cfg.resolution) != (512, 512) or abs(view - 0.352) > 0.01:
+        if tuple(cfg.resolution) != (512, 512) or abs(view - 0.352) > 0.01:
             return None
-        fix = tracker(image)
-        fired = [f for f in tracker.net.fired if f.shape[-1] > 1]
+        if self.spiking is None:
+            if not has_spiking_tracker():
+                return None
+            from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
+
+            self.spiking = spiking_star_tracker(models_dir(), [cfg])
+        fix = self.spiking(image, scene.years, scene.velocity)
+        spots, net = self.spiking.spots, self.spiking.finder.net
+        found = spots.found[0]
+        star = self.spiking.scores.argmax(-1) < self.spiking.net.names
+        picked = [
+            [*(round(v, 1) for v in place), int(s)]
+            for place, s in zip(spots.pixel[0][found].tolist(), star.tolist(), strict=True)
+        ]
+        # Spikes of each layer at each place, summed over its neurons, with the four tiles joined.
+        maps = [
+            net.join(f.sum(1), 2 * f.shape[-1], 2 * f.shape[-1], f.shape[-1]) for f in net.fired
+        ]
+        maps = [torch.nn.functional.adaptive_max_pool2d(m, 64)[0] for m in maps]
         return {
-            "error_deg": round(float(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle))), 2),
-            "sigma_deg": round(float(torch.rad2deg(fix.sigma.amax())), 2),
+            "error_deg": float(torch.rad2deg(F.error_angle(fix.q_SN, scene.middle))),
+            "sigma_deg": float(torch.rad2deg(fix.sigma.amax())),
             "sure": bool(fix.valid[0]),
-            # Spikes of each layer at each place, summed over its neurons, brightest is 255.
-            "spikes": [
-                (255 * m / m.max().clamp_min(1)).byte().tolist()
-                for m in (f[0].sum(0) for f in fired)
-            ],
+            "matched": int(fix.matched[0]),
+            "picked": picked,  # column, row, and whether the namer believes that it is a star
+            "spikes": [(255 * m / m.max().clamp_min(1)).byte().tolist() for m in maps],
         }
 
     def _expected_stars(self, scene, faintest: float = 5.5) -> list[list[float]]:

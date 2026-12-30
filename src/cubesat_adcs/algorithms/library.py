@@ -22,7 +22,10 @@ TITLES = {
     "fusion_spiking": "Learned, spiking",
     "catalog": "Star catalogue",
     "cnn": "Star CNN",
-    "star_snn": "Star SNN",
+    "catalog_loose": "Star catalogue, loosened",
+    "star_snn": "Star SNN, one network",
+    "star_spiking": "Spiking star tracker",
+    "mekf_spiking": "Kalman filter with spiking star tracker",
     "bdot": "B-dot",
 }
 
@@ -39,6 +42,19 @@ def _trained_rate(path: Path, changed: float) -> float:
     import torch
 
     return 1 / torch.load(path, map_location="cpu", weights_only=True)["settings"]["dt"]
+
+
+def has_spiking_tracker() -> bool:
+    return all((models_dir() / f).exists() for f in ("star_picker.pt", "star_namer.pt"))
+
+
+def _spiking_mekf(design: Design, mission: Mission, device="cpu") -> Estimator:
+    """The Kalman filter, with spiking networks to turn star camera images into attitudes."""
+    from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
+
+    cameras = mission.cameras.items()
+    trackers = {k: spiking_star_tracker(models_dir(), c, device) for k, c in cameras}
+    return MEKF(design, mission, device, trackers)
 
 
 def _learned(path: Path) -> Callable[[Design, Mission], Estimator]:
@@ -65,6 +81,8 @@ def estimators(design: Design) -> dict[str, Callable[[Design, Mission], Estimato
         out["triad"] = lambda d, m: SingleFrame(d, m, "triad")
         out["quest"] = lambda d, m: SingleFrame(d, m, "quest")
     out["mekf"] = MEKF
+    if "star_camera" in has and has_spiking_tracker():
+        out["mekf_spiking"] = _spiking_mekf
     every = {"fine_sun_sensor", "coarse_sun_sensors", "horizon_sensor", "magnetometer"}
     if every | {"star_tracker"} <= has:
         found = {

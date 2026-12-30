@@ -353,6 +353,18 @@ function drawPhoto() {
       g.stroke();
     }
   }
+  if ($("mark-picked").checked && frame.guess) {
+    // A square around stars that it recognised, a cross on spots that it turned down.
+    for (const [x, y, star] of frame.guess.picked) {
+      const cx = (x + 0.5) * scale, cy = (y + 0.5) * scale, r = star ? 9 : 5;
+      g.strokeStyle = star ? "#5aa9ff" : "#ff7a7a";
+      g.lineWidth = 2;
+      g.beginPath();
+      if (star) g.rect(cx - r, cy - r, 2 * r, 2 * r);
+      else { g.moveTo(cx - r, cy - r); g.lineTo(cx + r, cy + r); g.moveTo(cx + r, cy - r); g.lineTo(cx - r, cy + r); }
+      g.stroke();
+    }
+  }
   const full = frame.saturated > 0.001 ? `, ${(100 * frame.saturated).toFixed(frame.saturated < 0.1 ? 1 : 0)}% of pixels saturated` : "";
   $("image-note").textContent = `Taken at ${frame.t.toFixed(2)} s. Background ${frame.background.toFixed(0)} counts${full}. Brightened to show faint stars.`;
   drawGuess(frame.guess);
@@ -362,10 +374,12 @@ function drawPhoto() {
 function drawGuess(guess) {
   $("guess").hidden = !guess;
   if (!guess) return;
-  const deg = (x) => `${x.toFixed(x < 10 ? 1 : 0)}°`;
+  const deg = (x) => x < 0.1 ? `${x.toFixed(3)}°` : `${x.toFixed(x < 10 ? 1 : 0)}°`;
+  const stars = guess.picked.filter((p) => p[2]).length, other = guess.picked.length - stars;
+  const seen = `It sees ${stars} stars${other ? ` and turned down ${other} other spots` : ""}.`;
   $("guess-note").textContent = guess.sure
-    ? `Spiking star tracker: off by ${deg(guess.error_deg)}, and it expects ${deg(guess.sigma_deg)}. Its spikes, layer by layer:`
-    : `Spiking star tracker: not sure enough to answer (its guess is off by ${deg(guess.error_deg)}). Its spikes, layer by layer:`;
+    ? `Spiking star tracker: off by ${deg(guess.error_deg)}, and it expects about ${deg(guess.sigma_deg)}. ${seen} Spikes of the star picker, layer by layer:`
+    : `Spiking star tracker: too few stars that it is sure of, so no answer. ${seen} Spikes of the star picker, layer by layer:`;
   const box = $("guess-maps");
   while (box.children.length < guess.spikes.length) box.append(document.createElement("canvas"));
   while (box.children.length > guess.spikes.length) box.lastChild.remove();
@@ -553,7 +567,7 @@ $("speed").onchange = () => send({ cmd: "speed", value: Number($("speed").value)
 $("controller").onchange = () => send({ cmd: "controller", name: $("controller").value });
 $("estimator").onchange = () => send({ cmd: "estimator", name: $("estimator").value });
 $("frame").onchange = () => { attitude.frame = $("frame").value; fresh = true; };
-$("mark").onchange = drawPhoto;
+$("mark").onchange = $("mark-picked").onchange = drawPhoto;
 $("tune").onclick = () => {
   $("camera-form").hidden = !$("camera-form").hidden;
   $("tune").setAttribute("aria-expanded", !$("camera-form").hidden);

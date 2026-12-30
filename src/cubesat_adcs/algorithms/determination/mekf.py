@@ -379,7 +379,8 @@ class MEKF:
         if ok.any():
             i = ok.nonzero()[:, 0]
             years = (self.navigate.days[i] + 0.5) / 365.25 + 8.7502  # since J1991.25
-            found = self.trackers[name](reading.value[i], years, self.ref.motion[i], i)
+            image = reading.value.int()[i]  # a GPU cannot pick from 16-bit numbers
+            found = self.trackers[name](image, years, self.ref.motion[i], i)
             q[i], sigma[i] = found.q_SN.to(q), found.sigma.to(sigma)
             ok[i] = found.valid.to(self.device)
         return q, ok, sigma

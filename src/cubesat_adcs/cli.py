@@ -448,30 +448,40 @@ def cubesat_new(
 def akida_command(
     out: Annotated[Path, typer.Argument(help="Folder for the files.")] = Path("runs/akida"),
     weights: Annotated[
-        Path | None, typer.Option(help="Made by train tracker --spiking. Default: the shipped one.")
+        Path | None, typer.Option(help="Made by train picker, or train tracker --spiking.")
     ] = None,
 ) -> None:
-    """Prepare the spiking star tracker for a BrainChip AKD1500 and compare every spike.
+    """Prepare the spiking star networks for a BrainChip AKD1500 and compare every spike.
 
     Needs pip install -e .[akida], but no chip.
     """
     import torch
 
     from cubesat_adcs.algorithms.library import models_dir
+    from cubesat_adcs.algorithms.neural.star_training import load_picker
     from cubesat_adcs.algorithms.neural.training import load_tracker
     from cubesat_adcs.evaluation.star_snn import test_images
 
-    net = load_tracker(weights or models_dir() / "star_snn.pt")
     out.mkdir(parents=True, exist_ok=True)
     image = test_images(32)[0]
-    with torch.no_grad():
-        net.save_for_chip(out / "star_snn.npz", net.prepare(image))
+    files = [weights] if weights else [models_dir() / f for f in ("star_picker.pt", "star_snn.pt")]
+    made = []
+    for file in files:
+        picker = "guesses" not in torch.load(file, weights_only=True)["settings"]
+        net = load_picker(file) if picker else load_tracker(file)
+        made.append(out / ("star_picker.npz" if picker else "star_snn.npz"))
+        with torch.no_grad():
+            x = net.prepare(image[::4])[0] if picker else net.prepare(image)
+            net.save_for_chip(made[-1], x)
     # Its own process, because Akida and PyTorch cannot share one on Windows.
     script = Path(__file__).parents[2] / "deploy" / "akd1500.py"
     if not script.exists():
         raise typer.BadParameter("deploy/akd1500.py is missing; run this from a copy of the repo")
-    done = subprocess.run([sys.executable, script, "build", out / "star_snn.npz"], check=False)
-    raise typer.Exit(done.returncode)
+    for path in made:
+        typer.echo(path.stem)
+        done = subprocess.run([sys.executable, script, "build", path], check=False)
+        if done.returncode:
+            raise typer.Exit(done.returncode)
 
 
 @app.command("flight-software")

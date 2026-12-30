@@ -93,9 +93,11 @@ class Directions:
             size, expected = b.norm(dim=-1), ref.field.norm(dim=-1)
             ok = ok & ((size / expected - 1).abs() < 0.3)
             add(b, F.normalize(ref.field), self.sigma[self.mag], ok)
-        if not body:
-            empty = torch.zeros(n, 0, 3, dtype=torch.float64, device=self.device)
-            return empty, empty, empty[..., 0]
+        while len(body) < 2:  # an attitude takes two, so add directions that nobody trusts
+            nothing = torch.zeros(n, 3, dtype=torch.float64, device=self.device)
+            body.insert(0, nothing)
+            inertial.insert(0, nothing)
+            weight.insert(0, nothing[:, 0])
         return torch.stack(body, 1), torch.stack(inertial, 1), torch.stack(weight, 1)
 
     def coarse(self, light: Tensor) -> Tensor:

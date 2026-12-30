@@ -85,9 +85,9 @@ class StarPicker(nn.Module):
         self.potential = self.readout(x)
         return nnf.pixel_shuffle(self.readout.read(self.potential), self.cell)[:, 0]
 
-    def join(self, tiles: Tensor, height: int, width: int) -> Tensor:
-        """Scores of the tiles as whole images again."""
-        n = self.side
+    def join(self, tiles: Tensor, height: int, width: int, side: int = 0) -> Tensor:
+        """Tiles [N, side, side] as whole images again."""
+        n = side or self.side
         x = tiles.view(-1, height // n, width // n, n, n).transpose(2, 3)
         return x.reshape(-1, height, width)
 

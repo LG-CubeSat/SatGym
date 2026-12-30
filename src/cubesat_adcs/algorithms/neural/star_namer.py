@@ -254,6 +254,7 @@ class NamedStars:
 
     LOOSE = 5e-3  # rad; a badly known lens moves stars by several pixels
     TOP = 24  # names that form pairs
+    LENS = (1.5, 1.5, 1.0)  # error of the attitude for each radian that stars typically miss by
 
     def __init__(self, names: int, band_nm, device="cpu"):
         self.device, self.names = device, names
@@ -335,7 +336,11 @@ class NamedStars:
             * (eye - seen[..., None] * seen[..., None, :])
         ).sum(1)
         info = torch.where(ok[:, None, None], info, eye)
-        spread = torch.linalg.inv(info).diagonal(dim1=-2, dim2=-1).clamp_min(0).sqrt()
+        spread = torch.linalg.inv(info).diagonal(dim1=-2, dim2=-1).clamp_min(0)
+        # A lens that sits a little aside moves all stars alike, which no star can show. But the
+        # same wear also changes the scale, and then the stars fit badly.
+        lens = middle[:, None] * middle.new_tensor(self.LENS)
+        spread = (spread + lens.square()).sqrt()
         return StarFix(F.canonical(q), spread, ok, torch.where(ok, named, 0))
 
 
@@ -344,9 +349,16 @@ class NamingTracker:
 
     def __init__(self, net: StarNamer, cameras, device="cpu", spots: int = 48, finder=None):
         self.net, self.device = net.to(device).eval(), device
-        self.lens = Lens([calibration(c) for c in cameras], device)
+        self.cameras = [calibration(c) for c in cameras]
+        self.lens = Lens(self.cameras, device)
         self.finder = finder or SpotFinder(cameras[0], keep=spots, device=device)
         self.stars = NamedStars(net.names, cameras[0].band_nm, device)
+
+    def reset(self, index: Tensor, cameras=None) -> None:
+        if cameras is not None:
+            for i, c in zip(index.tolist(), cameras, strict=True):
+                self.cameras[i] = calibration(c)
+            self.lens = Lens(self.cameras, self.device)
 
     @torch.no_grad()
     def __call__(self, images, years, motion=None, camera=None, chunk: int = 32) -> StarFix:
@@ -360,6 +372,7 @@ class NamingTracker:
             lens = camera[s]
             seen = self.lens.unproject(spots.pixel, lens[:, None].expand(spots.found.shape))
             scores = self.net(seen, spots.snr, spots.found)
+            self.spots, self.scores = spots, scores
             fix = self.stars.solve(spots, seen, scores, years[s], motion[s], self.lens.focal[lens])
             parts.append(fix)
         return StarFix(

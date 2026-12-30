@@ -228,6 +228,9 @@ class CatalogTracker:
 
     Call it with images [B, H, W], years since J1991.25 [B], the velocity relative to the solar
     system [B, 3] in m/s for aberration, and which camera took each image.
+
+    ``tolerance`` loosens all limits on where stars may be, up to 3 times. That helps when the lens
+    has moved since its calibration, and makes wrong answers possible in very noisy images.
     """
 
     PAIRS_FROM = 8  # brightest stars that form pairs
@@ -235,7 +238,14 @@ class CatalogTracker:
     PAIR_ERROR = 2.2e-4  # rad, how far a measured angle may be off
     STAR_ERROR = 5.0e-4  # rad, how far a star may be from its place while testing
 
-    def __init__(self, cameras: Sequence[StarCamera], device="cpu", faintest: float = 6.5):
+    def __init__(
+        self,
+        cameras: Sequence[StarCamera],
+        device="cpu",
+        faintest: float = 6.5,
+        tolerance: float = 1.0,
+    ):
+        self.tolerance = tolerance
         self.device, self.cameras = device, [calibration(c) for c in cameras]
         self.finder = SpotFinder(cameras[0], device=device)
         self.lens = Lens(self.cameras, device)
@@ -290,7 +300,7 @@ class CatalogTracker:
         sigma2 = error / focal[:, None] ** 2
         beta = motion / LIGHT_SPEED
         ok, match = support >= 4, None
-        for reach in (6e-4, 3e-4, 2.5e-4):
+        for reach in (self.tolerance * r for r in (6e-4, 3e-4, 2.5e-4)):
             # Undo aberration before looking a direction up, and apply it to the stars found.
             u = F.normalize(F.rotate(F.conj(q)[:, None], seen) - beta[:, None])
             star, gap = sky.nearest(u)
@@ -319,8 +329,9 @@ class CatalogTracker:
         a, b = seen[:, i], seen[:, j]  # [B, P, 3]
         angle = 2 * torch.asin(((a - b).norm(dim=-1) / 2).clamp(max=1))
         use = found[:, i] & found[:, j] & (angle > math.radians(2))
-        low = torch.searchsorted(sky.angle, angle - self.PAIR_ERROR)
-        high = torch.searchsorted(sky.angle, angle + self.PAIR_ERROR)
+        slack = self.tolerance * self.PAIR_ERROR
+        low = torch.searchsorted(sky.angle, angle - slack)
+        high = torch.searchsorted(sky.angle, angle + slack)
         size = torch.where(use, high - low, 0).flatten()
         total = int(size.sum())
         best_q = torch.zeros(n, 4, dtype=torch.float64, device=self.device)
@@ -350,7 +361,7 @@ class CatalogTracker:
             for part in torch.arange(total, device=self.device).split(200_000):
                 u = local[pair[part]] @ A[part].mT
                 _, gap = sky.nearest(u)
-                hit = (gap < self.STAR_ERROR**2) & there[frame[part]]
+                hit = (gap < (self.tolerance * self.STAR_ERROR) ** 2) & there[frame[part]]
                 votes[turn, part] = hit.sum(-1).int()
         score, turn = votes.max(0)
         top = torch.zeros(n, dtype=torch.int32, device=self.device)
