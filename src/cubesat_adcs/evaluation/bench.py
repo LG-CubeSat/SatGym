@@ -22,7 +22,7 @@ from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.control import Autopilot, BDot, Pointing, Target
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.determination import CatalogTracker
-from cubesat_adcs.algorithms.library import estimators, models_dir
+from cubesat_adcs.algorithms.library import estimators, has_spiking_tracker, models_dir
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.config.schema import Scenario
 from cubesat_adcs.simulation import Simulation
@@ -291,11 +291,11 @@ CAMERA = {
 }
 
 
-def sky_images(level: str | dict, count: int, device: str = "cpu"):
+def sky_images(level: str | dict, count: int, device: str = "cpu", first: int = FIRST_SEED):
     """The camera model, then ``count`` images and their scenes, 16 at a time, facing anywhere.
 
     ``level`` is a benchmark level, or camera settings to change. With them, ``rate_deg_s`` sets
-    how fast the spacecraft turns.
+    how fast the spacecraft turns. ``first`` is the seed of the first of 16 cameras.
     """
     from cubesat_adcs.sensors.models import StarCamera
 
@@ -309,11 +309,11 @@ def sky_images(level: str | dict, count: int, device: str = "cpu"):
         | turning
         | {"spacecraft": {"sensors": {"camera": camera}}}
     )
-    scenarios = [template.sample(FIRST_SEED + i) for i in range(16)]
+    scenarios = [template.sample(first + i) for i in range(16)]
     model = StarCamera("camera", scenarios, device)
     yield model
-    g = torch.Generator().manual_seed(FIRST_SEED)
-    noise = torch.Generator(device).manual_seed(FIRST_SEED)
+    g = torch.Generator().manual_seed(first)
+    noise = torch.Generator(device).manual_seed(first)
     with Simulation(scenarios, workers=0, draw=False) as sim:
         for _ in range(math.ceil(count / 16)):
             for _ in range(4):
@@ -329,10 +329,16 @@ def sky_images(level: str | dict, count: int, device: str = "cpu"):
 
 
 def star_trackers(cameras, device: str = "cpu") -> dict[str, Callable]:
+    from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
     from cubesat_adcs.algorithms.neural.tracker import NeuralTracker
     from cubesat_adcs.algorithms.neural.training import load_tracker
 
-    trackers: dict[str, Callable] = {"catalog": CatalogTracker(cameras, device)}
+    trackers: dict[str, Callable] = {
+        "catalog": CatalogTracker(cameras, device),
+        "catalog_loose": CatalogTracker(cameras, device, tolerance=2),
+    }
+    if has_spiking_tracker():
+        trackers["star_spiking"] = spiking_star_tracker(models_dir(), cameras, device)
     for name, file in (("cnn", "star_cnn.pt"), ("star_snn", "star_snn.pt")):
         if (models_dir() / file).exists():
             trackers[name] = NeuralTracker(load_tracker(models_dir() / file), device)
@@ -555,6 +561,7 @@ def _batch_cost(net, design: Design, gpu: GpuMeter, batch: int = 1024) -> dict:
 
 
 def _image_cost(gpu: GpuMeter | None) -> list[dict]:
+    from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
     from cubesat_adcs.algorithms.neural.training import load_tracker
 
     template = ScenarioTemplate({"include": ["preset:train_3u", "preset:camera_mock"]})
@@ -576,18 +583,25 @@ def _image_cost(gpu: GpuMeter | None) -> list[dict]:
         makers["cnn"] = lambda d: load_tracker(path, d)
     if (models_dir() / "star_snn.pt").exists():
         makers["star_snn"] = lambda d: load_tracker(models_dir() / "star_snn.pt", d)
+    if has_spiking_tracker():
+        makers["star_spiking"] = lambda d: spiking_star_tracker(models_dir(), [camera], d)
+    timed = ("catalog", "star_spiking")  # those that need to know the date
     years = torch.full((16,), 36.0, dtype=torch.float64)
     for name, make in makers.items():
 
         def call(f, x, name=name):
             with torch.no_grad():
-                return f(x, years[: len(x)]) if name == "catalog" else f(x)
+                return f(x, years[: len(x)]) if name in timed else f(x)
 
         f = make("cpu")
         seconds, _ = _time(lambda f=f: call(f, image[:1]), 2.0)
         row = {"method": name, "runs_on": "one CPU core", "latency_ms": seconds * 1e3}
         row |= {"update_hz": 1 / seconds, "parameters": 0}
-        if name != "catalog":
+        if name == "star_spiking":
+            files = [models_dir() / n for n in ("star_picker.pt", "star_namer.pt")]
+            row["parameters"] = _size(f.net)[0] + _size(f.finder.net)[0]
+            row["storage_kb"] = sum(p.stat().st_size for p in files) / 1e3
+        elif name != "catalog":
             row["parameters"], row["storage_kb"] = _size(f)
         else:
             from cubesat_adcs.algorithms.determination.star_tracker import sky_index

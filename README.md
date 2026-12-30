@@ -20,7 +20,7 @@ cubesat-adcs app
 
 The app opens at http://127.0.0.1:8050. On Windows you can also double-click `start_app.bat`.
 
-**New here? Press Guide at the top of the app.** It explains the screen and has five short walkthroughs that set
+**New here? Press Guide at the top of the app.** It explains the screen and has six short walkthroughs that set
 themselves up with one click.
 
 For an NVIDIA GPU, install PyTorch for CUDA first:
@@ -39,8 +39,11 @@ sensor. "Edit CubeSat" changes the satellite itself.
 - **CubeSats:** describe one with a few numbers, and the rest is [estimated](docs/cubesats.md).
 - **Attitude:** TRIAD, QUEST, a Kalman filter, a catalogue star tracker, and learned filters, one of them
   [spiking](docs/spiking.md).
-- **Spiking star tracker:** integrate-and-fire neurons only, small enough for a BrainChip
-  [AKD1500](docs/star_snn.md). Copes with a noisy camera, but is still coarse: 16° median error.
+- **Spiking star tracker:** [integrate-and-fire neurons only](docs/star_spiking.md). As exact as the catalogue on a
+  good camera (19 arcsec), and solves 99.7% of very noisy images, where the catalogue solves 14%. The part that finds stars
+  fits on a BrainChip AKD1500.
+- **Fault tolerance:** a [spiking estimator](docs/robust_estimator.md) that keeps going when the gyro or other sensors are
+  missing, fail or lie.
 - **Control:** B-dot, pointing with wheels or coils, and a policy trained with PPO.
 - **Learning:** Gymnasium environments, datasets, and training on the GPU.
 - **Flight software:** LG's real ADCS code can [fly the simulated satellite](docs/flight_software.md).
@@ -76,7 +79,7 @@ obs, info = env.reset(seed=0)
 | Algorithms and how to add yours | [Phase 4](docs/phase4.md), [benchmark](docs/benchmarks/algorithms/report.md) |
 | PPO, Docker, flight software | [Phase 5](docs/phase5.md) |
 | GPU physics | [GPU](docs/gpu.md) |
-| Spiking networks | [Attitude filter](docs/spiking.md), [star tracker for the AKD1500](docs/star_snn.md) |
+| Spiking networks | [Attitude filter](docs/spiking.md), [star tracker](docs/star_spiking.md), [missing and failing sensors](docs/robust_estimator.md), [first star tracker, all on one chip](docs/star_snn.md) |
 
 [RESEARCH_PLAN.md](RESEARCH_PLAN.md) is the earlier plan for a spiking star tracker, kept for reference.
 

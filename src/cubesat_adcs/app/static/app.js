@@ -70,7 +70,7 @@ function visit() {
   history.replaceState(null, "", location.pathname + location.search);
   $("scenario").value = pick("scenario");
   choose();
-  const about = { yaml: $("yaml").value, cubesat: pick("cubesat", "demo"), seed: Number(pick("seed", 0)), controller: pick("controller", "none"), estimator: pick("estimator", "mekf"), camera: {} };
+  const about = { yaml: $("yaml").value, cubesat: pick("cubesat", $("cubesat").value && "demo"), seed: Number(pick("seed", 0)), controller: pick("controller", "none"), estimator: pick("estimator", "mekf"), camera: {} };
   if (about.yaml) {
     send({ cmd: "load", ...about });
     send({ cmd: "speed", value: Number(pick("speed", 3)) });
@@ -87,7 +87,11 @@ function load(controller) {
 let tuned = {};  // camera settings changed since the scenario was chosen
 function choose() {
   tuned = {};
-  $("yaml").value = scenarios.find((s) => s.name === $("scenario").value)?.yaml ?? "";
+  const chosen = scenarios.find((s) => s.name === $("scenario").value);
+  $("yaml").value = chosen?.yaml ?? "";
+  // Naming a CubeSat would replace the spacecraft that the scenario brings with it.
+  if (chosen?.own) $("cubesat").value = "";
+  else if (!$("cubesat").value) $("cubesat").value = "demo";
 }
 
 function fail(text) {
@@ -143,7 +147,7 @@ function show(m) {
 function software(m) {
   $("controller").value = m.controller;
   $("estimator").value = m.estimator;
-  if (spikes) spikes.box.hidden = m.estimator !== "fusion_spiking";
+  if (spikes) spikes.box.hidden = !["fusion_spiking", "robust_spiking", "robust_if"].includes(m.estimator);
 }
 
 // One box or tick per camera setting. Settings that were changed stand out.
@@ -353,6 +357,18 @@ function drawPhoto() {
       g.stroke();
     }
   }
+  if ($("mark-picked").checked && frame.guess) {
+    // A square around stars that it recognised, a cross on spots that it turned down.
+    for (const [x, y, star] of frame.guess.picked) {
+      const cx = (x + 0.5) * scale, cy = (y + 0.5) * scale, r = star ? 9 : 5;
+      g.strokeStyle = star ? "#5aa9ff" : "#ff7a7a";
+      g.lineWidth = 2;
+      g.beginPath();
+      if (star) g.rect(cx - r, cy - r, 2 * r, 2 * r);
+      else { g.moveTo(cx - r, cy - r); g.lineTo(cx + r, cy + r); g.moveTo(cx + r, cy - r); g.lineTo(cx - r, cy + r); }
+      g.stroke();
+    }
+  }
   const full = frame.saturated > 0.001 ? `, ${(100 * frame.saturated).toFixed(frame.saturated < 0.1 ? 1 : 0)}% of pixels saturated` : "";
   $("image-note").textContent = `Taken at ${frame.t.toFixed(2)} s. Background ${frame.background.toFixed(0)} counts${full}. Brightened to show faint stars.`;
   drawGuess(frame.guess);
@@ -362,10 +378,12 @@ function drawPhoto() {
 function drawGuess(guess) {
   $("guess").hidden = !guess;
   if (!guess) return;
-  const deg = (x) => `${x.toFixed(x < 10 ? 1 : 0)}°`;
+  const deg = (x) => x < 0.1 ? `${x.toFixed(3)}°` : `${x.toFixed(x < 10 ? 1 : 0)}°`;
+  const stars = guess.picked.filter((p) => p[2]).length, other = guess.picked.length - stars;
+  const seen = `It sees ${stars} stars${other ? ` and turned down ${other} other spots` : ""}.`;
   $("guess-note").textContent = guess.sure
-    ? `Spiking star tracker: off by ${deg(guess.error_deg)}, and it expects ${deg(guess.sigma_deg)}. Its spikes, layer by layer:`
-    : `Spiking star tracker: not sure enough to answer (its guess is off by ${deg(guess.error_deg)}). Its spikes, layer by layer:`;
+    ? `Spiking star tracker: off by ${deg(guess.error_deg)}, and it expects about ${deg(guess.sigma_deg)}. ${seen} Spikes of the star picker, layer by layer:`
+    : `Spiking star tracker: too few stars that it is sure of, so no answer. ${seen} Spikes of the star picker, layer by layer:`;
   const box = $("guess-maps");
   while (box.children.length < guess.spikes.length) box.append(document.createElement("canvas"));
   while (box.children.length > guess.spikes.length) box.lastChild.remove();
@@ -479,24 +497,21 @@ function showSpiking(s) {
   $("spiking-plot").src = "/api/plots/spiking.png";
 }
 
-function showStarSnn(s) {
-  $("star-snn").hidden = !s;
-  if (!s) return;
-  const deg = (x) => `${Number(x.toPrecision(2))}°`, share = (x) => `${(100 * x).toFixed(0)}%`;
-  const noisy = s.results.find((r) => r.level === "degraded" && r.method === "Star SNN");
-  $("star-snn-state").textContent = `One star camera image in, attitude out, with ${s.neurons.toLocaleString()} integrate-and-fire neurons and ${(s.weights / 1e6).toFixed(1)} million weights. ${share(s.firing)} of the neurons fire for an image. Tested on images from spacecraft it never saw, leaving out the ${share(s.flooded)} where the Earth, Moon or Sun takes more than a fifth of the view. To watch it live, run the star_camera scenario.${noisy ? ` With a noisier camera its median error is ${deg(noisy.median_deg)}. Guessing gives about 130°.` : ""}`;
-  $("star-snn-table").tBodies[0].replaceChildren(...s.results.filter((r) => r.level === "nominal").map((r) => {
+// Rows of [share, error] under a first column of names.
+function showShares(id, rows, first, columns, error) {
+  $(id).hidden = !rows;
+  $(`${id}-table`).tBodies[0].replaceChildren(...(rows ?? []).map((r) => {
     const row = document.createElement("tr");
-    const cells = [r.method, deg(r.median_deg), r.p95_deg >= 179 ? "No answer" : deg(r.p95_deg), share(r.within_5_deg), share(r.within_20_deg), share(r.answers)];
+    const cell = (c) => (r[c] ? `${(100 * r[c][0]).toFixed(0)}%${r[c][1] == null ? "" : `, ${error(r[c][1])}`}` : "");
+    const cells = [r[first].replace(/^./, (c) => c.toUpperCase()), ...columns.map(cell)];
     row.append(...cells.map((t) => Object.assign(document.createElement("td"), { textContent: t })));
     return row;
   }));
-  $("star-snn-plot").src = "/api/plots/star_snn.png";
 }
 
 let timer;
 async function progress() {
-  const { phases, validation: v, benchmark, spiking: snn, star_snn: star } = await (await fetch("/api/progress")).json();
+  const { phases, validation: v, benchmark, spiking: snn, star_tracker: star, fault_tolerance: faults } = await (await fetch("/api/progress")).json();
   const words = { done: "✓ Done", active: "● In progress", next: "○ Not started" };
   $("phases").replaceChildren(...phases.map((p) => {
     const li = document.createElement("li"), h = document.createElement("h3"), state = document.createElement("div"), ul = document.createElement("ul");
@@ -523,7 +538,8 @@ async function progress() {
   if (!v.running) $("plots").replaceChildren(...v.images.map((name) =>
     Object.assign(document.createElement("img"), { src: `/api/plots/${name}?${v.finished}`, alt: name.replace(/_|\.png/g, " ") })));
   showSpiking(snn);
-  showStarSnn(star);
+  showShares("star-tracker", star, "method", ["nominal", "degraded", "severe", "held_out"], (x) => `${x.toFixed(0)}″`);
+  showShares("fault-tolerance", faults, "case", ["mekf", "if", "spiking", "gru"], (x) => `${Number(x.toPrecision(2))}°`);
   showBenchmark(benchmark);
   clearTimeout(timer);
   if (v.running) timer = setTimeout(progress, 1500);
@@ -553,7 +569,7 @@ $("speed").onchange = () => send({ cmd: "speed", value: Number($("speed").value)
 $("controller").onchange = () => send({ cmd: "controller", name: $("controller").value });
 $("estimator").onchange = () => send({ cmd: "estimator", name: $("estimator").value });
 $("frame").onchange = () => { attitude.frame = $("frame").value; fresh = true; };
-$("mark").onchange = drawPhoto;
+$("mark").onchange = $("mark-picked").onchange = drawPhoto;
 $("tune").onclick = () => {
   $("camera-form").hidden = !$("camera-form").hidden;
   $("tune").setAttribute("aria-expanded", !$("camera-form").hidden);

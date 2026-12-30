@@ -1,0 +1,66 @@
+# The sensors of the fault-tolerant estimator: three magnetometers in different places, two fine Sun
+# sensors on opposite sides, coarse Sun sensors on every face, an IMU, GNSS and a star camera.
+# Typical CubeSat-class parts, not any particular product.
+spacecraft:
+  sensors:
+    gyro:
+      type: gyroscope
+      rate_hz: 100
+      power_w: 0.01
+      errors:
+        bias: {dist: normal, std: 1.0e-3, size: 3}
+        bias_walk: 1.0e-6
+        noise_density: 1.0e-4
+        scale_error: {dist: normal, std: 1.0e-3, size: 3}
+        range: 8.7
+        resolution: 2.7e-4
+    accel:                        # an IMU has one, but in orbit it feels almost nothing
+      type: accelerometer
+      rate_hz: 100
+      power_w: 0.01
+      errors:
+        bias: {dist: normal, std: 0.03, size: 3}
+        noise_density: 1.0e-3
+        scale_error: {dist: normal, std: 2.0e-3, size: 3}
+        range: 19.6
+        resolution: 6.0e-4
+    mag_a: &mag
+      type: magnetometer
+      rate_hz: 20
+      power_w: 0.02
+      mounting: {position_m: [0.03, 0.03, 0.04]}
+      errors:
+        bias: {dist: normal, std: 5.0e-7, size: 3}
+        noise_std: 5.0e-8
+        scale_error: {dist: normal, std: 5.0e-3, size: 3}
+        cross_axis: {dist: normal, std: 5.0e-3, size: 3}
+        range: 1.0e-4
+        resolution: 1.3e-8
+    mag_b:
+      <<: *mag
+      mounting: {position_m: [-0.03, 0.03, 0.12]}
+    mag_c:
+      <<: *mag
+      mounting: {position_m: [0.03, -0.03, -0.12]}
+    css:
+      type: coarse_sun_sensors
+      rate_hz: 20
+      power_w: 0.005
+      normals: [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+      gain_error: {dist: normal, std: 0.03, size: 6}
+      noise_std: 0.01
+      resolution: 1.0e-3
+    fss_a: &fss
+      type: fine_sun_sensor
+      rate_hz: 20
+      power_w: 0.03
+      mounting: {boresight: [0, 0, 1]}
+      noise_deg: 0.1
+      bias_deg: {dist: normal, std: 0.1, size: 2}
+    fss_b:
+      <<: *fss
+      mounting: {boresight: [0, 0, -1]}
+    gnss:
+      type: gnss
+      rate_hz: 1
+      power_w: 0.3

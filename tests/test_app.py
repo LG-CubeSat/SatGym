@@ -49,7 +49,10 @@ def test_pages_and_listings(client):
     assert {p["status"] for p in progress["phases"]} <= {"done", "active", "next"}
     assert all(c["passed"] for c in progress["validation"]["checks"])
     assert {r["method"] for r in progress["spiking"]["results"]} >= {"Learned, spiking", "TRIAD"}
-    assert client.get("/api/plots/spiking.png").status_code == 200
+    assert {"nominal", "degraded", "severe", "held_out"} < set(progress["star_tracker"][0])
+    assert any(r["case"] == "gyro silent" for r in progress["fault_tolerance"])
+    for plot in ("spiking", "defects", "outages"):
+        assert client.get(f"/api/plots/{plot}.png").status_code == 200
     assert client.get("/api/plots/..%2f..%2fpyproject.toml").status_code == 404
 
 
@@ -62,12 +65,12 @@ def test_the_guide_matches_the_app(client):
     assert parts == set(re.findall(r'<a href="#([^"]+)"', page))
     known = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"]}
     runs = [dict(parse_qsl(unescape(r))) for r in re.findall(r'class="run" href="#([^"]+)"', page)]
-    assert len(runs) == 4
+    assert len(runs) == 5
     for run in runs:
         scenario = ScenarioTemplate.load(f"configs/scenarios/{run['scenario']}.yaml").sample(0)
         assert run["scenario"] in known
         assert run["controller"] in controllers_for(scenario)
-        assert run["estimator"] in ("none", "mekf")
+        assert run["estimator"] in ("none", "mekf", "robust_if")
 
 
 def test_run_a_scenario_live(client):
@@ -271,6 +274,28 @@ def test_the_spiking_filter_shows_its_neurons(client):
         assert 0 < fired / 20 <= 0.5
 
 
+def test_the_app_knows_which_scenarios_bring_their_own_spacecraft(client):
+    own = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"] if s["own"]}
+    assert "failing_sensors" in own and not own & {"star_camera", "demo_detumble"}
+
+
+def test_sensors_fail_and_return_by_themselves(client):
+    with client.websocket_connect("/api/live") as ws:
+        ws.send_json({"cmd": "load", "yaml": text("failing_sensors"), "estimator": "robust_if"})
+        meta = until(ws, "meta")
+        kinds = [s["type"] for s in meta["sensors"]]
+        assert kinds.count("magnetometer") == 3 and "star_camera" in kinds
+        if "robust_if" not in meta["estimators"]:
+            pytest.skip("no trained weights")
+        assert meta["estimator"] == "robust_if"
+        for _ in range(3):
+            ws.send_json({"cmd": "step"})
+            sample = until(ws, "sample")
+        while "spikes" not in sample:
+            sample = until(ws, "sample")
+        assert set(sample["spikes"]) <= {"0", "1"} and 0 <= sample["firing"] <= 1
+
+
 def test_the_spiking_star_tracker_looks_at_the_camera(client):
     with client.websocket_connect("/api/live") as ws:
         ws.send_json({"cmd": "load", "yaml": text("star_camera"), "seed": 6})
@@ -279,5 +304,7 @@ def test_the_spiking_star_tracker_looks_at_the_camera(client):
         ws.send_json({"cmd": "play"})
         guess = until(ws, "frame")["guess"]
         assert 0 <= guess["error_deg"] <= 180 and guess["sigma_deg"] > 0
-        assert [len(m) for m in guess["spikes"]] == [64, 32, 16, 8, 8, 8, 8]
+        assert not guess["sure"] or guess["error_deg"] < 0.1
+        assert all(len(p) == 3 for p in guess["picked"])
+        assert [len(m) for m in guess["spikes"]] == [64] * 5
         assert max(map(max, guess["spikes"][0])) == 255

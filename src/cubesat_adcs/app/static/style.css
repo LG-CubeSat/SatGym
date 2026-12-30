@@ -98,9 +98,9 @@ th, td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); font-vari
 #guess-note { margin: 0; padding: 0 12px 8px; color: var(--muted); font-size: 13px; }
 #guess-maps { display: flex; gap: 6px; padding: 0 12px 12px; }
 #guess-maps canvas { flex: 1; min-width: 0; height: auto; aspect-ratio: 1; image-rendering: pixelated; border-radius: 4px; }
-#spiking, #star-snn { margin: 20px 0; }
-#spiking-state, #star-snn-state { color: var(--muted); }
-#spiking-plot, #star-snn-plot { width: min(100%, 1100px); border-radius: 8px; display: block; margin-top: 16px; }
+#spiking, #star-tracker, #fault-tolerance { margin: 20px 0; }
+#spiking-state, #star-tracker p, #fault-tolerance p { color: var(--muted); }
+#spiking-plot, #star-tracker img, #fault-tolerance img { width: min(100%, 1100px); border-radius: 8px; display: block; margin-top: 16px; }
 #plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-top: 16px; }
 #plots img { width: 100%; border-radius: 8px; display: block; }
 .with-camera { grid-template-columns: repeat(3, 1fr); }

@@ -250,9 +250,13 @@ def export(
 
 @app.command()
 def train(
-    what: Annotated[str, typer.Argument(help="filter, tracker or detumble.")],
+    what: Annotated[
+        str,
+        typer.Argument(help="filter, tracker, picker, namer, estimator, everything or detumble."),
+    ],
     cell: Annotated[
-        str, typer.Option(help="Filter memory: mlp, gru, transformer, spiking.")
+        str,
+        typer.Option(help="Memory of the filter or estimator: mlp, gru, transformer, spiking, if."),
     ] = "gru",
     minutes: Annotated[float, typer.Option(help="Training time.")] = 10,
     flights: Annotated[int, typer.Option(help="Flights to record for training.")] = 2048,
@@ -274,15 +278,31 @@ def train(
         bool, typer.Option("--spiking", help="tracker: the small spiking one for an AKD1500.")
     ] = False,
     seed: Annotated[int, typer.Option(help="detumble on the GPU: random seed.")] = 0,
+    begin: Annotated[
+        Path | None, typer.Option(help="everything: folder of star networks to go on from.")
+    ] = None,
 ) -> None:
     """Train an attitude filter, a star tracker, or a detumble policy with PPO.
+
+    The best star tracker has two spiking networks: picker finds the stars in the image, and namer
+    recognises them. Train the picker first.
+
+    "estimator" is the full spiking estimator that survives failing sensors, on flights recorded
+    with the star networks in --out. "everything" trains all three, one after the other, in about
+    four hours. It goes on where it stopped.
 
     Set CUBESAT_ADCS_MODELS to the --out folder to try the result.
     """
     import torch
 
-    if what not in ("filter", "tracker", "detumble"):
-        raise typer.BadParameter("train filter, tracker or detumble")
+    known = ("filter", "tracker", "picker", "namer", "estimator", "everything", "detumble")
+    if what not in known:
+        raise typer.BadParameter(f"train one of {', '.join(known)}")
+    if what == "everything":
+        from cubesat_adcs.algorithms.neural.pipeline import train_everything
+
+        train_everything(out, data, logs, begin, say=typer.echo)
+        return
     if what == "detumble":
         if gpu if gpu is not None else torch.cuda.is_available():
             from cubesat_adcs.rl import gpu_ppo
@@ -310,6 +330,15 @@ def train(
         path = training.make_filter(
             cell, minutes, flights, data, out, logs, workers, typer.echo, fly, width
         )
+    elif what in ("picker", "namer"):
+        from cubesat_adcs.algorithms.neural import star_training
+
+        make = star_training.make_picker if what == "picker" else star_training.make_namer
+        path = make(minutes, data, out, logs, workers, typer.echo)
+    elif what == "estimator":
+        from cubesat_adcs.algorithms.neural.robust_training import make_estimator
+
+        path = make_estimator(cell, minutes, 6, data, out, logs, typer.echo, width)
     else:
         path = training.make_tracker(minutes, data, out, logs, workers, typer.echo, spiking)
     typer.echo(f"saved {path}")
@@ -440,30 +469,40 @@ def cubesat_new(
 def akida_command(
     out: Annotated[Path, typer.Argument(help="Folder for the files.")] = Path("runs/akida"),
     weights: Annotated[
-        Path | None, typer.Option(help="Made by train tracker --spiking. Default: the shipped one.")
+        Path | None, typer.Option(help="Made by train picker, or train tracker --spiking.")
     ] = None,
 ) -> None:
-    """Prepare the spiking star tracker for a BrainChip AKD1500 and compare every spike.
+    """Prepare the spiking star networks for a BrainChip AKD1500 and compare every spike.
 
     Needs pip install -e .[akida], but no chip.
     """
     import torch
 
     from cubesat_adcs.algorithms.library import models_dir
+    from cubesat_adcs.algorithms.neural.star_training import load_picker
     from cubesat_adcs.algorithms.neural.training import load_tracker
     from cubesat_adcs.evaluation.star_snn import test_images
 
-    net = load_tracker(weights or models_dir() / "star_snn.pt")
     out.mkdir(parents=True, exist_ok=True)
     image = test_images(32)[0]
-    with torch.no_grad():
-        net.save_for_chip(out / "star_snn.npz", net.prepare(image))
+    files = [weights] if weights else [models_dir() / f for f in ("star_picker.pt", "star_snn.pt")]
+    made = []
+    for file in files:
+        picker = "guesses" not in torch.load(file, weights_only=True)["settings"]
+        net = load_picker(file) if picker else load_tracker(file)
+        made.append(out / ("star_picker.npz" if picker else "star_snn.npz"))
+        with torch.no_grad():
+            x = net.prepare(image[::4])[0] if picker else net.prepare(image)
+            net.save_for_chip(made[-1], x)
     # Its own process, because Akida and PyTorch cannot share one on Windows.
     script = Path(__file__).parents[2] / "deploy" / "akd1500.py"
     if not script.exists():
         raise typer.BadParameter("deploy/akd1500.py is missing; run this from a copy of the repo")
-    done = subprocess.run([sys.executable, script, "build", out / "star_snn.npz"], check=False)
-    raise typer.Exit(done.returncode)
+    for path in made:
+        typer.echo(path.stem)
+        done = subprocess.run([sys.executable, script, "build", path], check=False)
+        if done.returncode:
+            raise typer.Exit(done.returncode)
 
 
 @app.command("flight-software")

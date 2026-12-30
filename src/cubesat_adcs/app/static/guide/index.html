@@ -19,7 +19,8 @@
   <a href="#point">2. Point at the Earth</a>
   <a href="#detumble">3. Stop a tumble</a>
   <a href="#stars">4. Look at the stars</a>
-  <a href="#yours">5. Fly your own CubeSat</a>
+  <a href="#failing">5. Lose the sensors</a>
+  <a href="#yours">6. Fly your own CubeSat</a>
   <p>Look it up</p>
   <a href="#controls">Every control</a>
   <a href="#attitude">Attitude methods</a>
@@ -142,16 +143,31 @@ cubesat-adcs app</pre>
   <ol>
     <li>A third picture appears: what the star camera sees, with real stars from the Hipparcos catalogue.</li>
     <li>Tick <b>Mark known stars</b>. Rings show where bright stars should be.</li>
-    <li>Below the image, the spiking star tracker says where it thinks the camera points and how sure it is. The small maps show where its neurons fire, from the first layer to the last. It is typically 16° off, and nearly always says that it is not sure enough to answer.</li>
-    <li>Open <b>Camera settings</b>, raise the read noise, and press <b>Apply</b>. The spiking tracker trained with noisy cameras, so it copes until faint stars drown in the noise.</li>
+    <li>Below the image, the spiking star tracker says where the camera points, how far off that is, and how many stars it matched. The small maps show where its neurons fire, from the first layer to the last. It is typically off by a hundredth of a degree or less.</li>
+    <li>Open <b>Camera settings</b>, raise the read noise or add a defect such as satellite trails, and press <b>Apply</b>. The spiking tracker trained with these, so it keeps working long after the image looks bad.</li>
     <li>Try other seeds. Sometimes the Earth fills the view, and then no star tracker can work.</li>
   </ol>
   <figure><img src="stars.jpg" width="923" height="767" loading="lazy" alt="A star camera image with rings around the known stars"></figure>
   <p>The camera is a stand-in with typical values, not a real product. The app runs slower with it switched on.</p>
 </section>
 
+<section id="failing" class="try">
+  <h2>5. Lose the sensors</h2>
+  <p class="meta">About 3 minutes.</p>
+  <a class="run" href="#scenario=failing_sensors&amp;seed=2&amp;estimator=robust_if&amp;controller=none&amp;speed=3">Set this up in the app</a>
+  <p class="by-hand">By hand: scenario <code>failing_sensors</code>, seed <code>2</code>, Load, "Attitude from" <code>Fault-tolerant, integrate-and-fire</code>, then Play.</p>
+  <ol>
+    <li>This satellite has three magnetometers, Sun sensors, a gyro and a star camera. They fail by themselves, one after another.</li>
+    <li>From 80 s the gyro is dead for 30 s. The error stays at a few hundredths of a degree.</li>
+    <li>From 130 s the gyro and the star tracker are both dead for 20 s. The error grows to about 0.2°.</li>
+    <li>From 220 s the star tracker is knocked 5° out of line. <strong>This fools the network</strong>, which follows it to about 3.5° until the star tracker is well again.</li>
+    <li>Press <b>Load</b> and fly it again with <code>Kalman filter with spiking star tracker</code>. It reaches 1.7° where the network had 0.2°, but the star tracker at 220 s does not fool it.</li>
+  </ol>
+  <p>Neither is best at everything. You can also break sensors yourself in the <b>Faults</b> panel.</p>
+</section>
+
 <section id="yours" class="try">
-  <h2>5. Fly your own CubeSat</h2>
+  <h2>6. Fly your own CubeSat</h2>
   <p class="meta">About 3 minutes.</p>
   <ol>
     <li>Press <b>Edit CubeSat</b>, then <b>Start from blank</b>.</li>
@@ -197,6 +213,8 @@ cubesat-adcs app</pre>
       <tr><td>Kalman filter</td><td>Follows the gyro and corrects it with every other sensor</td><td>The most accurate in normal flight.</td></tr>
       <tr><td>Learned, no memory / recurrent / transformer</td><td>Neural networks that decide how far to trust each sensor</td><td>About twice the Kalman filter's error in normal flight. Fewer large errors with the kinds of fault they trained on, but unfamiliar faults can throw them off completely.</td></tr>
       <tr><td>Learned, spiking</td><td>The same with spiking neurons</td><td>An extra chart shows its neurons fire.</td></tr>
+      <tr><td>Kalman filter with spiking star tracker</td><td>The Kalman filter, with spiking networks that read the star camera</td><td>Only for CubeSats with a star camera. Best with a noisy one.</td></tr>
+      <tr><td>Fault-tolerant</td><td>Networks that trained with sensors that are missing, fail, lie and return</td><td>Best when the gyro fails. Only in <code>failing_sensors</code>. A star tracker that is knocked out of line fools them.</td></tr>
     </tbody>
   </table></div>
   <p>The learned filters appear only for CubeSats with the sensors and the control rate they were trained with, such as <code>demo</code>.</p>
@@ -269,6 +287,7 @@ cubesat-adcs app</pre>
       <tr><td>demo_training</td><td>One random flight of the kind the networks train on</td></tr>
       <tr><td>leo_all_sensors</td><td>Turning slowly with every sensor, for 10 minutes. The best one for trying methods.</td></tr>
       <tr><td>star_camera</td><td>The same, with a star camera</td></tr>
+      <tr><td>failing_sensors</td><td>The star tracker, gyro and magnetometers fail, lie and return, one after another, for 5 minutes</td></tr>
     </tbody>
   </table></div>
   <p>To change one, press <b>Edit scenario</b>, change the text, and press <b>Load</b>. For example, a faster tumble in <code>demo_detumble</code>, in radians per second:</p>
@@ -327,8 +346,8 @@ if __name__ == "__main__":  # worker processes import this file
   <p>The spiking star tracker is built for BrainChip's AKD1500. One command packs it and compares every spike with BrainChip's own software. You don't need the chip for this.</p>
   <pre>pip install -e .[akida]
 cubesat-adcs akida runs/akida</pre>
-  <p>On a computer with the chip, <code>deploy/akd1500.py</code> turns raw images into attitudes. It needs only Akida, NumPy and Pillow:</p>
-  <pre>python deploy/akd1500.py run runs/akida/star_snn.npz image.png</pre>
+  <p>On a computer with the chip, <code>deploy/akd1500.py</code> finds the stars in raw images. The network that names them is too large for this chip and runs on an ordinary processor. The script needs only Akida, NumPy and Pillow:</p>
+  <pre>python deploy/akd1500.py run runs/akida/star_picker.npz image.png</pre>
   <p>Add <code>--simulate</code> to try it without the chip. It has not run on a real chip yet, so its speed and power there are unknown.</p>
 </section>
 

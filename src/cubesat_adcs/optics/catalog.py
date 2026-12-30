@@ -21,7 +21,13 @@ import numpy as np
 import torch
 from torch import Tensor
 
-MIRRORS = ("https://vizier.cfa.harvard.edu", "https://vizier.cds.unistra.fr")
+# VizieR and its copies in other countries. A checksum makes sure that all give the same stars.
+MIRRORS = (
+    "https://vizier.cfa.harvard.edu",
+    "https://vizier.cds.unistra.fr",
+    "https://vizier.idia.ac.za",
+    "https://vizier.china-vo.org",
+)
 TABLES = {
     "I/311/hip2": ("HIP", "RArad", "DErad", "pmRA", "pmDE", "B-V"),
     "I/239/hip_main": ("HIP", "Vmag"),

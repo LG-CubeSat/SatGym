@@ -20,6 +20,9 @@
 - name: Everything on the GPU
   status: done
   parts: [Physics as GPU kernels, "Checked against Basilisk", Sensor noise on the GPU, PPO training on the GPU, Spiking network for attitude]
-- name: Spiking star tracker for the AKD1500
+- name: Spiking star tracker
   status: active
-  parts: [Integrate-and-fire neurons only, "Same spikes in BrainChip's software", Live in this app, Trained for noisy cameras, "To do: higher accuracy", "To do: a real chip"]
+  parts: [Integrate-and-fire neurons only, As exact as the star catalogue, Trained with 14 more camera defects, "Star finder checked in BrainChip's software", Live in this app, "To do: real star images", "To do: a real chip"]
+- name: Attitude with failing sensors
+  status: done
+  parts: ["Three magnetometers, Sun sensors, gyro and star tracker", "Missing, failing, lying and returning sensors", Integrate-and-fire network, Compared with a Kalman filter in 18 cases, Live in this app]

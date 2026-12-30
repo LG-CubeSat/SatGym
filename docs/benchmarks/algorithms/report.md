@@ -11,15 +11,23 @@ One image, no prior knowledge.
 | Level | Method | Mean ° | Median ° | 95% ° | Max ° | Available | Within 1° | Failed | Sure but wrong |
 |---|---|---|---|---|---|---|---|---|---|
 | nominal | catalog | 0.00643 | 0.00616 | 0.0107 | 0.0155 | 72% | 72% | 28% | 0% |
+| nominal | catalog_loose | 0.00652 | 0.00605 | 0.0102 | 0.0228 | 73% | 73% | 27% | 0% |
+| nominal | star_spiking | 0.00659 | 0.00625 | 0.0117 | 0.0272 | 72% | 72% | 28% | 0% |
 | nominal | cnn | 59.9 | 20.9 | 138 | 151 | 1% | 0% | 100% | 1% |
 | nominal | star_snn | 17.1 | 12.2 | 21.5 | 22 | 1% | 0% | 100% | 1% |
 | degraded | catalog | 0.021 | 0.019 | 0.0379 | 0.174 | 59% | 59% | 41% | 0% |
+| degraded | catalog_loose | 0.0211 | 0.0189 | 0.0385 | 0.193 | 70% | 70% | 30% | 0% |
+| degraded | star_spiking | 0.0193 | 0.0184 | 0.0307 | 0.125 | 72% | 72% | 28% | 0% |
 | degraded | cnn | 130 | 130 | 130 | 130 | 0% | 0% | 100% | 0% |
 | degraded | star_snn | – | – | – | – | 0% | 0% | 100% | 0% |
 | severe | catalog | 5.51 | 0.0563 | 5.68 | 109 | 8% | 7% | 93% | 0% |
+| severe | catalog_loose | 12.8 | 0.0642 | 109 | 118 | 15% | 13% | 87% | 2% |
+| severe | star_spiking | 0.0645 | 0.0648 | 0.102 | 0.136 | 67% | 67% | 33% | 0% |
 | severe | cnn | – | – | – | – | 0% | 0% | 100% | 0% |
 | severe | star_snn | – | – | – | – | 0% | 0% | 100% | 0% |
 | held_out | catalog | 0.0187 | 0.0179 | 0.0346 | 0.0645 | 48% | 48% | 52% | 0% |
+| held_out | catalog_loose | 1.32 | 0.0179 | 0.0316 | 114 | 61% | 60% | 40% | 1% |
+| held_out | star_spiking | 0.0178 | 0.0174 | 0.0288 | 0.069 | 69% | 69% | 31% | 0% |
 | held_out | cnn | 95.1 | 42.9 | 142 | 147 | 1% | 0% | 100% | 1% |
 | held_out | star_snn | – | – | – | – | 0% | 0% | 100% | 0% |
 
@@ -276,6 +284,8 @@ How many times larger the 95% error is than at the nominal level. Held-out condi
 | Task | Method | degraded | severe | held out |
 |---|---|---|---|---|
 | lost in space | catalog | 3.54 | 531 | 3.24 |
+| lost in space | catalog_loose | 3.76 | 10,646 | 3.08 |
+| lost in space | star_spiking | 2.62 | 8.68 | 2.45 |
 | lost in space | cnn | 0.947 | – | 1.03 |
 | lost in space | star_snn | – | – | – |
 | tracking | triad | 1.44 | 2.27 | 4.48 |
@@ -336,6 +346,7 @@ One spacecraft or image at a time on one CPU core, and batches on the GPU. GPU e
 | fusion_gru | 1.31 | 765 | 62,317 | 249 | 0.428 | 1,024 | 2.06 | 97.3 | – |
 | fusion_transformer | 1.55 | 647 | 159,085 | 636 | 24.7 | 1,024 | 3 | 267 | – |
 | fusion_spiking | 1.42 | 702 | 152,845 | 611 | 6.19 | 1,024 | 2.86 | 70.1 | 17% |
-| catalog | 34.8 | 28.7 | 0 | 28,623 | – | 16 | 14.8 | 86,055 | – |
-| cnn | 13.4 | 74.8 | 14,083,820 | 56,335 | – | 16 | 2.33 | 28,720 | – |
-| star_snn | 17.3 | 57.9 | 1,749,763 | 6,999 | – | 16 | 5.42 | 62,757 | – |
+| catalog | 48.1 | 20.8 | 0 | 28,623 | – | 16 | 14.6 | 98,479 | – |
+| cnn | 22 | 45.4 | 14,083,820 | 56,335 | – | 16 | 1.87 | 31,409 | – |
+| star_snn | 49.1 | 20.4 | 1,749,763 | 6,999 | – | 16 | 4.97 | 65,189 | – |
+| star_spiking | 127 | 7.9 | 26,790,705 | 29,155 | – | 16 | 27.5 | 278,966 | – |

@@ -497,17 +497,69 @@ WORN = {
 }
 
 
-def make_tracker(minutes, data, out, logs, workers=8, say=print, spiking=False) -> Path:
-    from cubesat_adcs.data import FrameDataset, TrajectoryStore, record
+def _sometimes(low: float, high: float, share: int = 3) -> dict:
+    """Nothing on two cameras of three, and otherwise anything from ``low`` to ``high``."""
+    return {"dist": "choice", "values": [0] * (share - 1) + [_between(low, high)]}
 
-    folder = Path(data) / ("worn_camera" if spiking else "camera")
+
+# The same wear and every other defect that star cameras are known for, see optics/defects.py.
+DEFECTIVE = WORN | {
+    "vignetting": _between(0, 0.7),
+    "prnu": _between(0.003, 0.06),
+    "missing_star_fraction": _between(0, 0.3),
+    "radiation_hits_cm2_s": _between(1, 2000),
+    "dead_pixel_fraction": _between(1e-5, 3e-3),
+    "calibration_error_px": _between(0.05, 1.5),
+    "stray_light": {
+        "at_30_deg": _between(1e-8, 1e-5),
+        "decades_per_10_deg": _between(0.6, 1.2),
+        "floor": _between(1e-11, 1e-9),
+    },
+    "ghosts": [
+        {"scale": {"dist": "uniform", "low": -1, "high": -0.3}, "radius_px": _between(5, 30), "fraction": _between(1e-6, 1e-4)},
+        {"scale": _between(0.2, 0.8), "radius_px": _between(5, 50), "fraction": _between(1e-6, 1e-4)},
+    ],
+    "limb_glow": _between(0.5, 3),
+    "corner_blur_px": _sometimes(0.5, 5),
+    "halo_fraction": _sometimes(0.03, 0.5),
+    "halo_px": _between(8, 25),
+    "dust": _sometimes(0.5, 8),
+    "sun_streaks": _sometimes(0.1, 4),
+    "readout_s": _sometimes(0.005, 0.1),
+    "blooming": _sometimes(0.1, 1),
+    "smear": _sometimes(3e-4, 2e-2),
+    "charge_trail": _sometimes(0.02, 0.4),
+    "afterimage": _sometimes(0.005, 0.2),
+    "bad_columns": _sometimes(0.5, 10),
+    "band_noise_e": _sometimes(3, 60),
+    "corner_glow_e_s": _sometimes(200, 8000),
+    "satellite_trails": _sometimes(0.1, 3),
+    "flakes": _sometimes(0.1, 3),
+}  # fmt: skip
+
+
+def worn_cameras(data, workers: int = 8, say=print, kind: str = "worn"):
+    """Recorded flights with a different camera on each, made if they are missing. ``kind`` is new,
+    worn, or defective."""
+    from cubesat_adcs.data import TrajectoryStore, record
+
+    settings, count, seed, name = {
+        "new": ({}, 192, 50_000, "camera"),
+        "worn": (WORN, 192, 50_000, "worn_camera"),
+        "defective": (DEFECTIVE, 512, 60_000, "defective_camera"),
+    }[kind]
+    folder = Path(data) / name
     if not folder.exists():
         tree = {"include": ["preset:train_3u", "preset:camera_mock"], "faults": []}
-        if spiking:
-            tree["spacecraft"] = {"sensors": {"camera": WORN}}
-        template = ScenarioTemplate(tree | {"duration_s": 30})
-        record(template, folder, 192, 50_000, workers=workers)
-    store = TrajectoryStore(folder)
+        tree["spacecraft"] = {"sensors": {"camera": settings}}
+        record(ScenarioTemplate(tree | {"duration_s": 30}), folder, count, seed, workers=workers)
+    return TrajectoryStore(folder)
+
+
+def make_tracker(minutes, data, out, logs, workers=8, say=print, spiking=False) -> Path:
+    from cubesat_adcs.data import FrameDataset
+
+    store = worn_cameras(data, workers, say, "worn" if spiking else "new")
     frames = FrameDataset(store, "train", reorient=True)
     held = FrameDataset(store, "validation", reorient=True, seed=9)
     name = "star_snn" if spiking else "star_cnn"

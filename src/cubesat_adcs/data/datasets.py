@@ -91,7 +91,8 @@ class FrameDataset(_Batched):
     all at the middle of the exposure, and ``severity`` of each fault type if there are faults.
 
     ``reorient`` turns the spacecraft to a new random attitude for every image, keeping its
-    orbit and turn rate. A few trajectories then give endless different views.
+    orbit and turn rate. A few trajectories then give endless different views. ``spots`` adds
+    where everything that looks like a star is, see :meth:`Renderer.spots`.
     """
 
     def __init__(
@@ -103,13 +104,14 @@ class FrameDataset(_Batched):
         seed: int = 0,
         reorient: bool = False,
         noise: bool = True,
+        spots: bool = False,
     ):
         cameras = [n for n, kind in store.about["sensors"].items() if kind == "star_camera"]
         if camera is None and len(cameras) != 1:
             raise ValueError(f"name one of the cameras: {cameras}")
         self.store, self.split, self.name = store, split, camera or cameras[0]
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        self.seed, self.reorient, self.noise = seed, reorient, noise
+        self.seed, self.reorient, self.noise, self.spots = seed, reorient, noise, spots
         self.trajectories = np.array(store.split(split), np.int64)
         self.data = store.sensors[self.name]
         if not len(self.trajectories):
@@ -165,6 +167,8 @@ class FrameDataset(_Batched):
         targets = {"q_SN": F.canonical(scene.middle).float()} | truth_targets(state)
         targets["time"] = torch.from_numpy(self.data["time"][where, sample]).to(self.device).float()
         targets["hidden_share"] = model.renderer.hidden_share(scene)
+        if self.spots:
+            targets["spots"] = model.renderer.spots(scene)
         if "severity" in self.data:
             severity = torch.from_numpy(np.asarray(self.data["severity"][where, sample]))
             targets["severity"] = severity.to(self.device)

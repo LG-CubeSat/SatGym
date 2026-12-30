@@ -1,0 +1,27 @@
+# Sensors go silent, lie and come back, one after another. For the fault-tolerant estimator.
+include: [preset:cubesat_3u, preset:suite_robust, preset:camera_mock, preset:actuators_generic]
+name: failing_sensors
+epoch: 2026-03-20T12:00:00Z
+duration_s: 300
+orbit:
+  type: keplerian
+  altitude_km: 500
+  eccentricity: 0.001
+  inclination_deg: 51.6
+  raan_deg: {dist: uniform, low: 0, high: 360}
+  true_anomaly_deg: {dist: uniform, low: 0, high: 360}
+attitude:
+  q_BN: {dist: attitude}
+  omega_rad_s: {dist: normal, std: 0.01, size: 3}
+spacecraft:
+  sensors:
+    camera: {rate_hz: 2}
+faults:
+  - {type: failure, targets: [camera], start_s: 30, duration_s: 30}
+  - {type: failure, targets: [gyro], start_s: 80, duration_s: 30}
+  - {type: failure, targets: [gyro, camera], start_s: 130, duration_s: 20}
+  # Wrong readings that look fine.
+  - {type: misalignment, targets: [mag_a], severity: 1.0, start_s: 170, duration_s: 30}
+  - {type: misalignment, targets: [camera], severity: 0.5, start_s: 220, duration_s: 20}
+  # Only the gyro is left.
+  - {type: failure, targets: [camera, fine_sun_sensor, coarse_sun_sensors, magnetometer], start_s: 260, duration_s: 20}

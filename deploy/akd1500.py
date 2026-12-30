@@ -1,4 +1,4 @@
-"""The spiking star tracker on a BrainChip AKD1500. Needs only ``pip install akida pillow``.
+"""The spiking star networks on a BrainChip AKD1500. Needs only ``pip install akida pillow``.
 
 Keep PyTorch out of this file: on Windows it cannot share a process with Akida.
 
@@ -6,6 +6,9 @@ Keep PyTorch out of this file: on Windows it cannot share a process with Akida.
     python deploy/akd1500.py build runs/akida/star_snn.npz        # makes star_snn.fbz, no chip needed
     python deploy/akd1500.py run runs/akida/star_snn.npz sky.png  # on a computer with the chip
     python deploy/akd1500.py run runs/akida/star_snn.npz sky.png --simulate
+
+``star_picker.npz`` works the same way. It finds the stars in the image, and ``star_snn.npz`` is the
+older network that goes from the image straight to a rough attitude.
 """
 
 from __future__ import annotations
@@ -37,7 +40,12 @@ def build(net) -> akida.Model:
         if k == 0:
             size = (int(net["side"]), int(net["side"]), 1)
             layer = akida.InputConvolutional(
-                input_shape=size, filters=units, weights_bits=8, **shape, **fires
+                input_shape=size,
+                filters=units,
+                weights_bits=8,
+                padding_value=int(net["outside"]) if "outside" in net else 0,
+                **shape,
+                **fires,
             )
             weights = weights.transpose(2, 3, 1, 0)
         elif kernel:
@@ -88,10 +96,10 @@ def place(model, device) -> dict:
     }
 
 
-def prepare(image: np.ndarray, net) -> np.ndarray:
-    """Raw square image to the 8-bit input. The same steps as ``starlight`` and ``to_bytes`` in
-    ``spiking_tracker.py``, which explains them."""
-    size, side, tile = len(image), int(net["side"]), 16
+def flatten(image: np.ndarray, net) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The image without glow and stripes, and the median and noise of its 16 x 16 tiles. The same
+    as ``flatten`` in ``spiking_tracker.py``."""
+    size, tile = len(image), 16
     x = image.astype(np.float32) - np.float32(net["black"])
     tiles = x.reshape(size // tile, tile, size // tile, tile).transpose(0, 2, 1, 3)
     ordered = np.sort(tiles.reshape(*tiles.shape[:2], -1), -1)
@@ -101,14 +109,45 @@ def prepare(image: np.ndarray, net) -> np.ndarray:
     x = x - blend @ middle @ blend.T
     x = x - np.sort(x, 0)[size // 2]
     x = x - np.sort(x, 1)[:, size // 2, None]
-    noise = np.maximum(middle - ordered[..., tile**2 * 16 // 100], 2.5)
-    noise = noise.repeat(tile, 0).repeat(tile, 1)
+    return x, middle, middle - ordered[..., tile**2 * 16 // 100]
 
-    def around(a: np.ndarray, join) -> np.ndarray:
-        """Every number joined with its eight neighbours."""
-        b, (h, w) = np.pad(a, 1), a.shape
-        return join.reduce([b[i : i + h, j : j + w] for i in range(3) for j in range(3)])
 
+def around(a: np.ndarray, join) -> np.ndarray:
+    """Every number joined with its eight neighbours."""
+    b, (h, w) = np.pad(a, 1), a.shape
+    return join.reduce([b[i : i + h, j : j + w] for i in range(3) for j in range(3)])
+
+
+def cut(image: np.ndarray, net) -> np.ndarray:
+    """Raw image to 8-bit tiles, the same as ``StarPicker.prepare`` in ``star_picker.py``."""
+    x, middle, noise = flatten(image, net)
+    n, spread = int(net["side"]), np.maximum(noise, 1).repeat(16, 0).repeat(16, 1)
+    x = x * ~around(middle > 300, np.logical_or).repeat(16, 0).repeat(16, 1)
+    code = np.clip(np.round(64 + 20 * np.arcsinh(x / spread)), 0, 255).astype(np.uint8)
+    rows, columns = len(x) // n, x.shape[1] // n
+    return code.reshape(rows, n, columns, n).transpose(0, 2, 1, 3).reshape(-1, n, n, 1)
+
+
+def stars(potential: np.ndarray, net, shape, least: float = -1.0) -> np.ndarray:
+    """Row, column and score of every star that the picker sees, best first."""
+    y, n = potential * net["scale"] + net["offset"], int(net["side"])
+    tiles, a, b, channels = y.shape
+    cell = round(channels**0.5)
+    y = y.reshape(tiles, a, b, cell, cell).transpose(0, 1, 3, 2, 4).reshape(tiles, n, n)
+    y = y.reshape(shape[0] // n, shape[1] // n, n, n).transpose(0, 2, 1, 3).reshape(shape)
+    padded = np.pad(y, 2, constant_values=-np.inf)
+    view = np.lib.stride_tricks.sliding_window_view(padded, (5, 5))
+    row, column = np.nonzero((y > least) & (y == view.max((2, 3))))
+    order = np.argsort(-y[row, column])
+    return np.stack([row, column, y[row, column]], 1)[order]
+
+
+def prepare(image: np.ndarray, net) -> np.ndarray:
+    """Raw square image to the 8-bit input. The same steps as ``starlight`` and ``to_bytes`` in
+    ``spiking_tracker.py``, which explains them."""
+    size, side, tile = len(image), int(net["side"]), 16
+    x, middle, noise = flatten(image, net)
+    noise = np.maximum(noise, 2.5).repeat(tile, 0).repeat(tile, 1)
     top = [np.full_like(x, -np.inf) for _ in range(4)]  # the four largest of nine
     padded = np.pad(x, 1)
     for i, j in np.ndindex(3, 3):
@@ -158,7 +197,18 @@ def main() -> None:
         if found[0].soc:
             found[0].soc.power_measurement_enabled = True
     for path in a.images:
-        x = prepare(np.asarray(Image.open(path)), net)[None, ..., None]
+        image = np.asarray(Image.open(path))
+        if "guesses" not in net:  # the picker
+            x = cut(image, net)
+            start = time.perf_counter()
+            potential = model.forward(x)
+            ms = 1e3 * (time.perf_counter() - start)
+            found = stars(potential, net, image.shape)
+            print(f"{path.name}: {len(found)} stars in {ms:.1f} ms. The first ten:")
+            for row, column, score in found[:10]:
+                print(f"  row {row:.0f}, column {column:.0f}, score {score:.1f}")
+            continue
+        x = prepare(image, net)[None, ..., None]
         start = time.perf_counter()
         potential = model.forward(x)
         ms = 1e3 * (time.perf_counter() - start)

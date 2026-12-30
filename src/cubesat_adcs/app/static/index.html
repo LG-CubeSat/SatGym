@@ -100,6 +100,7 @@
     <figure id="camera" hidden>
       <figcaption>Star camera
         <label><input type="checkbox" id="mark"> Mark known stars</label>
+        <label><input type="checkbox" id="mark-picked" checked> Mark what the spiking tracker sees</label>
       </figcaption>
       <canvas id="image"></canvas>
       <p id="image-note"></p>
@@ -144,14 +145,23 @@
     </table>
     <img id="spiking-plot" alt="Learning curve, error during a flight, share of time below each error, and spikes of the network">
   </section>
-  <section id="star-snn" hidden>
-    <h2>Spiking star tracker for the AKD1500</h2>
-    <p id="star-snn-state"></p>
-    <table id="star-snn-table">
-      <thead><tr><th>Method</th><th>Median error</th><th>95% of images below</th><th>Within 5°</th><th>Within 20°</th><th>Gives an answer</th></tr></thead>
+  <section id="star-tracker" hidden>
+    <h2>Spiking star tracker</h2>
+    <p>Integrate-and-fire neurons only. Each cell gives the share of new images solved to better than 1°, and the typical error of those. To watch it live, run the star_camera scenario.</p>
+    <table id="star-tracker-table">
+      <thead><tr><th>Method</th><th>Normal camera</th><th>Noisier</th><th>Much noisier</th><th>Other defects</th></tr></thead>
       <tbody></tbody>
     </table>
-    <img id="star-snn-plot" alt="Learning curve, share of images below each error, and spikes in each layer for one image">
+    <img src="/api/plots/defects.png" loading="lazy" alt="Share of images solved for each of 22 cameras, by the star catalogue and by the spiking star tracker before and after training on the defects">
+  </section>
+  <section id="fault-tolerance" hidden>
+    <h2>Attitude while sensors are missing or failing</h2>
+    <p>Three magnetometers, Sun sensors, a gyro and the spiking star tracker. Each cell gives the share of the time within 1°, and the typical error. To watch it live, run the failing_sensors scenario.</p>
+    <table id="fault-tolerance-table">
+      <thead><tr><th>Trouble</th><th>Kalman filter</th><th>Learned, integrate-and-fire</th><th>Learned, leaky spiking</th><th>Learned, recurrent</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <img src="/api/plots/outages.png" loading="lazy" alt="Attitude error over time while sensors fail from 20 to 40 seconds and then return">
   </section>
   <section>
     <h2>Benchmark</h2>

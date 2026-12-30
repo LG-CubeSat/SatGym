@@ -1,4 +1,7 @@
-# Spiking star tracker for the AKD1500
+# First spiking star tracker: one network for the AKD1500
+
+**A [newer spiking star tracker](star_spiking.md) is thousands of times more exact.** This page describes the one before it, which does
+everything on one chip in a single step.
 
 One star camera image in, one attitude out, with no star catalogue on board and no starting guess. All neurons
 are integrate-and-fire (IF), without a leak, and the network fits on one BrainChip AKD1500.
@@ -8,7 +11,6 @@ one, where the first version was only guessing. It is far too coarse for pointin
 and has not run on a real chip.
 
 ```
-cubesat-adcs app                                    # scenario star_camera: its guess and spikes, live
 cubesat-adcs train tracker --spiking --minutes 150  # train another one
 python -m cubesat_adcs.evaluation.star_snn docs/benchmarks/star_snn    # the figure and tables
 python -m cubesat_adcs.evaluation.artefacts docs/benchmarks/artefacts  # one kind of noise at a time
