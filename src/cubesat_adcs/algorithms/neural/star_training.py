@@ -13,6 +13,7 @@ from torch import Tensor, nn
 
 from cubesat_adcs.algorithms.determination.star_tracker import calibration
 from cubesat_adcs.algorithms.neural.spiking_tracker import IFLayer, _whole
+from cubesat_adcs.algorithms.neural.star_coder import StarCoder
 from cubesat_adcs.algorithms.neural.star_namer import (
     NamingTracker,
     StarNamer,
@@ -43,13 +44,18 @@ def pack(net: StarNamer) -> dict[str, Tensor]:
     return state
 
 
-def save_namer(path: str | Path, net: StarNamer, **about) -> None:
+def save_namer(path: str | Path, net: StarNamer | StarCoder, **about) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"settings": net.settings, "state": pack(net), "about": about}, path)
+    state = net.state_dict() if isinstance(net, StarCoder) else pack(net)
+    torch.save({"settings": net.settings, "state": state, "about": about}, path)
 
 
-def load_namer(path: str | Path, device="cpu") -> StarNamer:
+def load_namer(path: str | Path, device="cpu") -> StarNamer | StarCoder:
     saved = torch.load(path, map_location="cpu", weights_only=True)
+    if saved["settings"].get("net") == "coder":
+        net = StarCoder(**{k: v for k, v in saved["settings"].items() if k != "net"})
+        net.load_state_dict(saved["state"])
+        return net.to(device).eval()
     state = {k: v.float() for k, v in saved["state"].items()}
     if "name.unit" in state:
         state["name.weight"] = state["name.weight"] * state.pop("name.unit")
@@ -237,18 +243,20 @@ def train_namer(
     batch: int = 384,
     rate: float = 1.5e-3,
     polish: float = 0.4,
-    begin: StarNamer | None = None,
+    begin: StarNamer | StarCoder | None = None,
     logs=None,
     keep=None,
     seed: int = 0,
     device="cuda",
     say: Callable[[str], None] = print,
     **settings,
-) -> StarNamer:
+) -> StarNamer | StarCoder:
     """Learn the names of stars from made-up spots, then also from ``pictures`` for the last
-    ``polish`` of the time."""
+    ``polish`` of the time. With ``width`` and no ``lanes``, trains one for the chip."""
     torch.manual_seed(seed)
-    net = (begin or StarNamer(**settings)).to(device).train()
+    small = "width" in settings and "lanes" not in settings
+    net = (begin or (StarCoder if small else StarNamer)(**settings)).to(device).train()
+    small = isinstance(net, StarCoder)
     made_up = StarSpots(camera, net.names, device=device)
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.02, fused=True)
     writer, start, step, shown = _writer(logs), time.perf_counter(), 0, 0.0
@@ -261,9 +269,13 @@ def train_namer(
             parts.append(pictures.batch()[:4])
         seen, light, found, name = (torch.cat(x) for x in zip(*parts, strict=True))
         _rate(optimizer, rate, step, done)
+        if small and done > 0.8:
+            net.fix_thresholds()
         with torch.autocast(torch.device(device).type, torch.bfloat16):
-            scores = net(seen, light, found)
-        loss = nn.functional.cross_entropy(scores.float(), name[found])
+            scores, name = net(seen, light, found), name[found]
+        if small:  # it has no word for "no star"
+            scores = torch.where((name < net.names)[:, None], scores, 0.0)
+        loss = nn.functional.cross_entropy(scores.float(), name)
         optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -309,15 +321,27 @@ def make_picker(
 
 
 def make_namer(
-    minutes, data, out, logs, workers=8, say=print, begin=None, polish=0.4, cameras="defective"
+    minutes,
+    data,
+    out,
+    logs,
+    workers=8,
+    say=print,
+    begin=None,
+    polish=0.4,
+    cameras="defective",
+    width: int = 0,
 ) -> Path:
-    """Needs a trained picker in ``out``, or takes the one that ships with the package."""
+    """Needs a trained picker in ``out``, or takes the one that ships with the package. ``width``
+    trains one that fits a chip instead of the large network."""
     from cubesat_adcs.algorithms.library import models_dir
 
     store, path = worn_cameras(data, workers, say, cameras), Path(out) / NAMER
     first = path.with_name(PICKER)
     picker = load_picker(first if first.exists() else models_dir() / PICKER, "cuda")
-    names = load_namer(begin).names if begin else 8192
+    old = load_namer(begin) if begin else None
+    small = {"names": 2048, "width": width} if width else {}
+    names = old.names if old else small.get("names", 8192)
     pictures = PictureSpots(_Pictures(store, "train", 96), picker, names)
     held = PictureSpots(_Pictures(store, "validation", 96, seed=9), picker, names)
     net = train_namer(
@@ -325,11 +349,13 @@ def make_namer(
         pictures.pictures.data.model.configs[0],
         pictures,
         held,
-        begin=load_namer(begin) if begin else None,
+        begin=old,
         polish=polish,
+        rate=4e-3 if width else 1.5e-3,
         logs=Path(logs) / "star_namer",
         keep=path.with_suffix(".unfinished.pt"),
         say=say,
+        **small,
     )
     save_namer(path, net, minutes=minutes, history=net.history)
     path.with_suffix(".unfinished.pt").unlink(missing_ok=True)

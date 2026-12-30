@@ -25,12 +25,13 @@ BITS = {1: 1, 3: 2, 15: 4}  # spikes of a neuron for one image, and the size of 
 
 
 def build_dense(net) -> akida.Model:
-    """The estimator, or the network that names stars: a large dense layer and a small one."""
+    """The estimator, a large dense layer and a small one, or the network that names stars, which
+    is a large one whose spikes leave the chip."""
     model = akida.Model()
     model.add(akida.InputData(input_shape=(1, 1, net["inputs"].shape[1]), input_bits=4))
     for k in range(int(net["layers"])):
         weights = net[f"weights_{k}"].astype(np.int8)
-        last = k == int(net["layers"]) - 1
+        last = k == int(net["layers"]) - 1 and "fires" not in net
         fires = {"activation": False} if last else {"act_bits": BITS[int(net["most"])]}
         layer = akida.FullyConnected(units=len(weights), weights_bits=4, **fires)
         model.add(layer)

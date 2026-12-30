@@ -4,8 +4,9 @@ Kalman filter, on new spacecraft with Basilisk physics and real star camera imag
 ``python -m cubesat_adcs.evaluation.robust docs/benchmarks/robust --models FOLDER``
 
 ``--part NAME`` runs one case, so that several can run at the same time, and ``--join`` writes the
-report. All methods get the same star attitudes from the spiking star tracker, except the first,
-which uses the star catalogue.
+report. A folder of models can hold whole systems for AKD1500 chips in folders of their own (see
+``SYSTEMS``). Each has its own star tracker and estimator, and the Kalman filter also flies with the
+star attitudes of that same star tracker.
 """
 
 from __future__ import annotations
@@ -75,7 +76,12 @@ PASSING = {
 }
 RANDOM = {"random faults": None}  # those of preset:train_robust, on new spacecraft
 CASES = {**MISSING, **PASSING, **RANDOM}
+SYSTEMS = {"one_chip": "One AKD1500", "two_chips": "Two AKD1500s"}
+ESTIMATOR = "estimator.pt"  # of a system
 TITLES = {
+    "free_catalog": "Fair Kalman filter, star catalogue",
+    **{f"free_{k}": f"Fair Kalman filter, star tracker of {v}" for k, v in SYSTEMS.items()},
+    **SYSTEMS,
     "mekf_catalog": "Kalman filter, star catalogue",
     "mekf": "Kalman filter, spiking star tracker",
     "free": "Kalman filter, free body",
@@ -120,7 +126,7 @@ def _crew(case: str, first: int, craft: int):
 
 @torch.no_grad()
 def record(case: str, craft: int, seconds: float, models: Path, device: str, first=FIRST) -> dict:
-    """One flight of every craft: all readings, the truth, and what both star trackers say about
+    """One flight of every craft: all readings, the truth, and what every star tracker says about
     each image. Any number of estimators can then be tried on exactly the same flights."""
     template, crew = _crew(case, first, craft)
     design, mission = Design.from_template(template), Mission.from_scenarios(crew, device=device)
@@ -128,7 +134,7 @@ def record(case: str, craft: int, seconds: float, models: Path, device: str, fir
     trackers = {
         "spiking": spiking_star_tracker(models, cameras, device),
         "catalog": CatalogTracker(cameras, device),
-    }
+    } | {k: spiking_star_tracker(models / k, cameras, device) for k in systems(models)}
     navigate = Navigator(design, mission, device)
     fixes, rows, truth = {k: [] for k in trackers}, [], []
     seen = torch.full((craft,), -math.inf, dtype=torch.float64, device=device)
@@ -155,13 +161,21 @@ def record(case: str, craft: int, seconds: float, models: Path, device: str, fir
     }  # fmt: skip
 
 
+def systems(models: Path) -> list[str]:
+    return [k for k in SYSTEMS if (models / k / ESTIMATOR).exists()]
+
+
 def methods(models: Path) -> dict:
     """What to compare: a star tracker and something that makes the estimator."""
     ways = {
         "mekf_catalog": ("catalog", MEKF),
         "mekf": ("spiking", MEKF),
         "free": ("spiking", FreeBodyMEKF),
+        "free_catalog": ("catalog", FreeBodyMEKF),
     }
+    for k in systems(models):
+        ways[f"free_{k}"] = (k, FreeBodyMEKF)
+        ways[k] = (k, partial(_learned, models / k / ESTIMATOR))
     for path in sorted(models.glob("estimator_*.pt")):
         if ".unfinished" not in path.name:
             net = partial(_learned, path)
@@ -281,7 +295,7 @@ def main() -> None:
         saved = a.flights / f"{file(case).name}.pt"
         if not saved.exists():
             a.flights.mkdir(parents=True, exist_ok=True)
-            flight = record(case, a.craft, a.seconds, models_dir(), a.device, a.first)
+            flight = record(case, a.craft, a.seconds, a.models or models_dir(), a.device, a.first)
             torch.save(flight, saved)
         if a.record:
             continue

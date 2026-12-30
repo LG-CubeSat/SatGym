@@ -88,6 +88,8 @@ class StarNamer(nn.Module):
     ``width`` neurons per spot and layer, ``lanes`` that carry spikes between spots.
     """
 
+    GUESSES, TOP = 2, 24  # names for every spot, and names that form pairs, in :class:`NamedStars`
+
     def __init__(self, names: int = 8192, width: int = 1024, lanes: int = 192, depth: int = 4):
         super().__init__()
         self.settings = {"names": names, "width": width, "lanes": lanes, "depth": depth}
@@ -253,10 +255,9 @@ class NamedStars:
     """Attitude from the names that a :class:`StarNamer` gives to spots."""
 
     LOOSE = 5e-3  # rad; a badly known lens moves stars by several pixels
-    TOP = 24  # names that form pairs
     LENS = (1.5, 1.5, 1.0)  # error of the attitude for each radian that stars typically miss by
 
-    def __init__(self, names: int, band_nm, device="cpu", guesses: int = 2, top: int = TOP):
+    def __init__(self, names: int, band_nm, device="cpu", guesses: int = 2, top: int = 24):
         self.device, self.names, self.guesses, self.top = device, names, guesses, top
         self.order, magnitude = star_table(band_nm)
         self.order = self.order[magnitude < 6.8]
@@ -352,7 +353,7 @@ class NamingTracker:
         self.cameras = [calibration(c) for c in cameras]
         self.lens = Lens(self.cameras, device)
         self.finder = finder or SpotFinder(cameras[0], keep=spots, device=device)
-        self.stars = NamedStars(net.names, cameras[0].band_nm, device)
+        self.stars = NamedStars(net.names, cameras[0].band_nm, device, net.GUESSES, net.TOP)
 
     def reset(self, index: Tensor, cameras=None) -> None:
         if cameras is not None:
