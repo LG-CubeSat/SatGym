@@ -70,7 +70,7 @@ function visit() {
   history.replaceState(null, "", location.pathname + location.search);
   $("scenario").value = pick("scenario");
   choose();
-  const about = { yaml: $("yaml").value, cubesat: pick("cubesat", "demo"), seed: Number(pick("seed", 0)), controller: pick("controller", "none"), estimator: pick("estimator", "mekf"), camera: {} };
+  const about = { yaml: $("yaml").value, cubesat: pick("cubesat", $("cubesat").value && "demo"), seed: Number(pick("seed", 0)), controller: pick("controller", "none"), estimator: pick("estimator", "mekf"), camera: {} };
   if (about.yaml) {
     send({ cmd: "load", ...about });
     send({ cmd: "speed", value: Number(pick("speed", 3)) });
@@ -87,7 +87,11 @@ function load(controller) {
 let tuned = {};  // camera settings changed since the scenario was chosen
 function choose() {
   tuned = {};
-  $("yaml").value = scenarios.find((s) => s.name === $("scenario").value)?.yaml ?? "";
+  const chosen = scenarios.find((s) => s.name === $("scenario").value);
+  $("yaml").value = chosen?.yaml ?? "";
+  // Naming a CubeSat would replace the spacecraft that the scenario brings with it.
+  if (chosen?.own) $("cubesat").value = "";
+  else if (!$("cubesat").value) $("cubesat").value = "demo";
 }
 
 function fail(text) {
@@ -493,24 +497,21 @@ function showSpiking(s) {
   $("spiking-plot").src = "/api/plots/spiking.png";
 }
 
-function showStarSnn(s) {
-  $("star-snn").hidden = !s;
-  if (!s) return;
-  const deg = (x) => `${Number(x.toPrecision(2))}°`, share = (x) => `${(100 * x).toFixed(0)}%`;
-  const noisy = s.results.find((r) => r.level === "degraded" && r.method === "Star SNN");
-  $("star-snn-state").textContent = `One star camera image in, attitude out, with ${s.neurons.toLocaleString()} integrate-and-fire neurons and ${(s.weights / 1e6).toFixed(1)} million weights. ${share(s.firing)} of the neurons fire for an image. Tested on images from spacecraft it never saw, leaving out the ${share(s.flooded)} where the Earth, Moon or Sun takes more than a fifth of the view. To watch it live, run the star_camera scenario.${noisy ? ` With a noisier camera its median error is ${deg(noisy.median_deg)}. Guessing gives about 130°.` : ""}`;
-  $("star-snn-table").tBodies[0].replaceChildren(...s.results.filter((r) => r.level === "nominal").map((r) => {
+// Rows of [share, error] under a first column of names.
+function showShares(id, rows, first, columns, error) {
+  $(id).hidden = !rows;
+  $(`${id}-table`).tBodies[0].replaceChildren(...(rows ?? []).map((r) => {
     const row = document.createElement("tr");
-    const cells = [r.method, deg(r.median_deg), r.p95_deg >= 179 ? "No answer" : deg(r.p95_deg), share(r.within_5_deg), share(r.within_20_deg), share(r.answers)];
+    const cell = (c) => (r[c] ? `${(100 * r[c][0]).toFixed(0)}%${r[c][1] == null ? "" : `, ${error(r[c][1])}`}` : "");
+    const cells = [r[first].replace(/^./, (c) => c.toUpperCase()), ...columns.map(cell)];
     row.append(...cells.map((t) => Object.assign(document.createElement("td"), { textContent: t })));
     return row;
   }));
-  $("star-snn-plot").src = "/api/plots/star_snn.png";
 }
 
 let timer;
 async function progress() {
-  const { phases, validation: v, benchmark, spiking: snn, star_snn: star } = await (await fetch("/api/progress")).json();
+  const { phases, validation: v, benchmark, spiking: snn, star_tracker: star, fault_tolerance: faults } = await (await fetch("/api/progress")).json();
   const words = { done: "✓ Done", active: "● In progress", next: "○ Not started" };
   $("phases").replaceChildren(...phases.map((p) => {
     const li = document.createElement("li"), h = document.createElement("h3"), state = document.createElement("div"), ul = document.createElement("ul");
@@ -537,7 +538,8 @@ async function progress() {
   if (!v.running) $("plots").replaceChildren(...v.images.map((name) =>
     Object.assign(document.createElement("img"), { src: `/api/plots/${name}?${v.finished}`, alt: name.replace(/_|\.png/g, " ") })));
   showSpiking(snn);
-  showStarSnn(star);
+  showShares("star-tracker", star, "method", ["nominal", "degraded", "severe", "held_out"], (x) => `${x.toFixed(0)}″`);
+  showShares("fault-tolerance", faults, "case", ["mekf", "if", "spiking", "gru"], (x) => `${Number(x.toPrecision(2))}°`);
   showBenchmark(benchmark);
   clearTimeout(timer);
   if (v.running) timer = setTimeout(progress, 1500);

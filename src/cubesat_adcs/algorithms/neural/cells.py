@@ -247,7 +247,26 @@ class IntegrateFire(Cell):
         return torch.cat([s2 / 4, total], -1), (rest1, rest2, s2, total)
 
     def habit(self) -> Tensor:
-        """A training cost for neurons that never fire, and a small one for every spike."""
+        """A training cost for neurons that never fire, a small one for every spike, and a high one
+        above one spike a step. Without the last, spikes that feed back can set each other off, and
+        with no leak to calm them the network does not recover."""
         rate = torch.stack(self.fired).mean(0)
         self.fired = []
-        return ((0.02 - rate).relu() / 0.02).mean() * 0.1 + 0.02 * rate.mean()
+        silent, busy = (0.02 - rate).relu() / 0.02, (rate - 1).relu()
+        return 0.1 * silent.mean() + 0.02 * rate.mean() + 0.5 * busy.mean()
+
+
+@register("fixed")
+class Fixed(Cell):
+    """No network at all: only the constants after it learn. It shows what the physics around a
+    network can do without one."""
+
+    def __init__(self, inputs: int, width: int):
+        super().__init__()
+        self.width = 1
+
+    def start(self, n, device=None, dtype=torch.float32):
+        return ()
+
+    def forward(self, x, state):
+        return torch.zeros_like(x[:, :1]), ()

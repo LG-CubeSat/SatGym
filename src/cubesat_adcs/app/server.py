@@ -28,7 +28,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from cubesat_adcs.algorithms.library import TITLES
 from cubesat_adcs.app.session import Session
-from cubesat_adcs.config import cubesats
+from cubesat_adcs.config import ScenarioTemplate, cubesats
 from cubesat_adcs.config.loader import presets
 
 HERE = Path(str(files("cubesat_adcs") / "app"))
@@ -121,20 +121,55 @@ class Validation:
         )
 
 
-# Made by evaluation/spiking.py and evaluation/star_snn.py.
-STUDIES = {name: Path("docs/benchmarks") / name for name in ("spiking", "star_snn")}
+# Made by evaluation/spiking.py, star_spiking.py, defects.py, robust.py and figures.py.
+STUDIES = Path("docs/benchmarks")
+NAMES = {"everything": "none, all sensors work"}
+PLOTS = {"spiking.png": "spiking", "defects.png": "defects", "outages.png": "robust"}
 
 
-def study(name: str) -> dict | None:
-    """How a spiking network did beside other methods on cases that training never saw."""
-    folder = STUDIES[name]
-    if not (folder / f"{name}.png").exists() or not (folder / f"{name}.json").exists():
+def filters() -> dict | None:
+    """How the spiking filter did beside other methods on flights that training never saw."""
+    path = STUDIES / "spiking" / "spiking.json"
+    if not path.exists():
         return None
-    data = json.loads((folder / f"{name}.json").read_text("utf-8"))
+    data = json.loads(path.read_text("utf-8"))
     data["results"] = [
         r | {"method": TITLES.get(r["method"], r["method"])} for r in data["results"]
     ]
     return data
+
+
+def star_tracker() -> list[dict] | None:
+    """The share of new star images that each method solved, at every level of noise."""
+    path = STUDIES / "star_spiking" / "star_spiking.json"
+    if not path.exists():
+        return None
+    from cubesat_adcs.evaluation.star_spiking import TITLES as names
+
+    seen = [r for r in json.loads(path.read_text("utf-8"))["skies"] if r["view"] == "stars in view"]
+    return [
+        {"method": title}
+        | {r["level"]: [r["right"], r["median_arcsec"]] for r in seen if r["method"] == name}
+        for name, title in names.items()
+    ]
+
+
+def fault_tolerance() -> list[dict] | None:
+    """How often each estimator was within 1 degree while sensors were missing or failed."""
+    path = STUDIES / "robust" / "robust.json"
+    if not path.exists():
+        return None
+    rows = json.loads(path.read_text("utf-8"))["rows"]
+    # While the trouble lasts, or the whole flight if it is there from the start.
+    passing = {r["case"] for r in rows if r["span"] == "trouble"}
+    out: dict[str, dict] = {}
+    for r in rows:
+        if r["span"] == ("trouble" if r["case"] in passing else "flight"):
+            out.setdefault(r["case"], {"case": NAMES.get(r["case"], r["case"])})[r["method"]] = [
+                r["within_1"],
+                r["median_deg"],
+            ]
+    return list(out.values())
 
 
 def benchmark(folders: list[Path]) -> list[dict]:
@@ -175,7 +210,11 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
             text = path.read_text(encoding="utf-8")
             first = text.splitlines()[0] if text else ""
             about = first.removeprefix("#").strip() if first.startswith("#") else ""
-            items.append({"name": path.stem, "about": about, "yaml": text})
+            try:  # whether it describes a whole spacecraft instead of naming a CubeSat
+                own = not ScenarioTemplate.load(path).craft
+            except (ValueError, TypeError, OSError, yaml.YAMLError):  # shows when it is loaded
+                own = False
+            items.append({"name": path.stem, "about": about, "yaml": text, "own": own})
         return JSONResponse({"scenarios": items, "presets": presets()})
 
     async def list_cubesats(request: Request):
@@ -221,7 +260,9 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
                 "phases": phases,
                 "validation": validation.report(),
                 "benchmark": results,
-                **{name: study(name) for name in STUDIES},
+                "spiking": filters(),
+                "star_tracker": star_tracker(),
+                "fault_tolerance": fault_tolerance(),
             }
         )
 
@@ -233,8 +274,8 @@ def create_app(scenarios: Path = Path("configs/scenarios")) -> Starlette:
 
     async def plot(request: Request):
         folder, name = validation.folder(), request.path_params["name"]
-        if name.removesuffix(".png") in STUDIES:
-            folder = STUDIES[name.removesuffix(".png")]
+        if name in PLOTS:
+            folder = STUDIES / PLOTS[name]
         if folder is None or name not in {p.name for p in folder.glob("*.png")}:
             return JSONResponse({"error": "not found"}, 404)
         return FileResponse(folder / name, headers={"Cache-Control": "no-cache"})

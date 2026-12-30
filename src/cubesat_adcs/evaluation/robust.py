@@ -68,6 +68,7 @@ CASES = {**MISSING, **PASSING, **RANDOM}
 TITLES = {
     "mekf_catalog": "Kalman filter, star catalogue",
     "mekf": "Kalman filter, spiking star tracker",
+    "fixed": "Same physics, no network",
     "if": "Learned, integrate-and-fire",
     "spiking": "Learned, leaky spiking",
     "gru": "Learned, recurrent (GRU)",

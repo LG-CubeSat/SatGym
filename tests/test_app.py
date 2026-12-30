@@ -49,7 +49,10 @@ def test_pages_and_listings(client):
     assert {p["status"] for p in progress["phases"]} <= {"done", "active", "next"}
     assert all(c["passed"] for c in progress["validation"]["checks"])
     assert {r["method"] for r in progress["spiking"]["results"]} >= {"Learned, spiking", "TRIAD"}
-    assert client.get("/api/plots/spiking.png").status_code == 200
+    assert {"nominal", "degraded", "severe", "held_out"} < set(progress["star_tracker"][0])
+    assert any(r["case"] == "gyro silent" for r in progress["fault_tolerance"])
+    for plot in ("spiking", "defects", "outages"):
+        assert client.get(f"/api/plots/{plot}.png").status_code == 200
     assert client.get("/api/plots/..%2f..%2fpyproject.toml").status_code == 404
 
 
@@ -62,12 +65,12 @@ def test_the_guide_matches_the_app(client):
     assert parts == set(re.findall(r'<a href="#([^"]+)"', page))
     known = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"]}
     runs = [dict(parse_qsl(unescape(r))) for r in re.findall(r'class="run" href="#([^"]+)"', page)]
-    assert len(runs) == 4
+    assert len(runs) == 5
     for run in runs:
         scenario = ScenarioTemplate.load(f"configs/scenarios/{run['scenario']}.yaml").sample(0)
         assert run["scenario"] in known
         assert run["controller"] in controllers_for(scenario)
-        assert run["estimator"] in ("none", "mekf")
+        assert run["estimator"] in ("none", "mekf", "robust_if")
 
 
 def test_run_a_scenario_live(client):
@@ -269,6 +272,11 @@ def test_the_spiking_filter_shows_its_neurons(client):
             assert len(sample["spikes"]) == 128 and set(sample["spikes"]) <= {"0", "1"}
             fired += sample["firing"]
         assert 0 < fired / 20 <= 0.5
+
+
+def test_the_app_knows_which_scenarios_bring_their_own_spacecraft(client):
+    own = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"] if s["own"]}
+    assert "failing_sensors" in own and not own & {"star_camera", "demo_detumble"}
 
 
 def test_sensors_fail_and_return_by_themselves(client):

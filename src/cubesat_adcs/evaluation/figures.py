@@ -16,7 +16,7 @@ BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 FLIGHTS = {
     "if": ("Learned, integrate-and-fire", BLUE),
     "mekf": ("Kalman filter, same star tracker", ORANGE),
-    "gru": ("Learned, recurrent (GRU)", AQUA),
+    "fixed": ("Same physics, no network", AQUA),
 }
 STARS = {
     "after": ("Spiking, trained with these defects", BLUE),
@@ -99,13 +99,13 @@ def gallery(path: Path, device: str) -> None:
 
 
 def outages(parts: Path, path: Path) -> None:
-    """Error over time while sensors fail from 20 to 40 s and then return."""
+    """Error of the median spacecraft while sensors fail from 20 to 40 s and then return."""
     from matplotlib.figure import Figure
     from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
 
     from cubesat_adcs.evaluation.robust import PASSING
 
-    fig = Figure(figsize=(12, 6.2), layout="constrained")
+    fig = Figure(figsize=(12, 5.6), layout="constrained")
     axes = fig.subplots(2, 4, sharex=True, sharey=True)
     for ax, case in zip(axes.flat, PASSING, strict=True):
         file = parts / f"{case.replace(' ', '_').replace(',', '')}.pt"
@@ -117,14 +117,16 @@ def outages(parts: Path, path: Path) -> None:
                 continue
             error, _, valid = data[names.index(name)].unbind(-1)
             error = torch.where(valid > 0, error, 180.0).clamp_min(1e-3)  # no answer: no idea
-            low, middle, high = error.quantile(torch.tensor([0.1, 0.5, 0.9]), dim=1)
-            ax.fill_between(time, low, high, color=color, alpha=0.1, lw=0)
-            ax.plot(time, middle, color=color, lw=2, label=title, solid_capstyle="round")
+            # Between two images the error grows a little, so show the mean of half a second.
+            error = error.unfold(0, round(0.5 / about["dt"]), 1).mean(-1)
+            middle = error.median(1).values
+            later = time[len(time) - len(middle) :]
+            ax.plot(later, middle, color=color, lw=2, label=title, solid_capstyle="round")
         _bare(ax)
         ax.set_yscale("log")
-        ax.set_ylim(0.003, 200)
+        ax.set_ylim(0.02, 60)
         ax.set_xlim(0, 60)
-        ax.yaxis.set_major_locator(FixedLocator([0.01, 0.1, 1, 10, 100]))
+        ax.yaxis.set_major_locator(FixedLocator([0.1, 1, 10]))
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}°"))
         ax.yaxis.set_minor_formatter(NullFormatter())
         ax.grid(axis="y", color=GRID, lw=0.8)

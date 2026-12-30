@@ -48,6 +48,23 @@ SETTINGS: dict[str, list[tuple[str, str, str]]] = {
         ("bodies", "Earth, Moon and Sun", ""),
         ("aberration", "Aberration", ""),
     ],
+    "Defects": [
+        ("calibration_error_px", "Lens moved", "px"),
+        ("corner_blur_px", "Comet-shaped corners", "px"),
+        ("halo_fraction", "Haze", "fraction"),
+        ("dust", "Specks of dust", "on the lens"),
+        ("sun_streaks", "Streaks of sunlight", "times glare"),
+        ("readout_s", "Rolling shutter", "s"),
+        ("blooming", "Blooming", "0 to 1"),
+        ("smear", "Smear", "fraction"),
+        ("charge_trail", "Charge trails", "fraction"),
+        ("afterimage", "Afterimage", "fraction"),
+        ("bad_columns", "Bad columns", "in view"),
+        ("band_noise_e", "Electrical bands", "e-"),
+        ("corner_glow_e_s", "Readout glow", "e-/s"),
+        ("satellite_trails", "Satellite trails", "in view"),
+        ("flakes", "Flakes near the lens", "in view"),
+    ],
 }
 PATHS = {path for rows in SETTINGS.values() for path, _, _ in rows}
 

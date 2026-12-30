@@ -93,6 +93,10 @@ def record_faulty_flights(
     return Readings(**e), torch.cat([p[1] for p in parts]), torch.cat([p[2] for p in parts])
 
 
+# What does not leak needs smaller steps to stay stable, and a few constants can take larger ones.
+RATES = {"if": 7e-4, "fixed": 1e-2}
+
+
 def _spans(shape, steps: int, chance: float, short: float, long: float, device) -> Tensor:
     """Random stretches of time [*shape, steps] that are on with ``chance``, from ``short`` to
     ``long`` steps."""
@@ -220,7 +224,7 @@ def train_estimator(
     batch: int = 1024,
     window: int = 50,
     flight: int = 400,
-    rate: float = 2e-3,
+    rate: float | None = None,
     logs=None,
     keep=None,
     device: str = "cuda",
@@ -229,6 +233,7 @@ def train_estimator(
 ) -> EstimatorNet:
     """Learn on stretches of ``flight`` decisions that begin anywhere, with new faults each time."""
     torch.manual_seed(seed)
+    rate = rate or RATES.get(cell, 2e-3)
     move = lambda x: x.map(lambda t: t.to(device)) if isinstance(x, Readings) else x.to(device)
     e, true_q, true_w = (move(x) for x in data)
     held = [move(x) for x in held]
