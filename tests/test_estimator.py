@@ -8,7 +8,7 @@ import torch
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.library import estimators
+from cubesat_adcs.algorithms.library import estimators, models_dir
 from cubesat_adcs.algorithms.neural.cells import IntegrateFire
 from cubesat_adcs.algorithms.neural.estimator import (
     EstimatorNet,
@@ -16,8 +16,9 @@ from cubesat_adcs.algorithms.neural.estimator import (
     Readings,
     RobustEstimator,
     first_guess,
+    shut,
 )
-from cubesat_adcs.algorithms.neural.robust_training import break_more
+from cubesat_adcs.algorithms.neural.robust_training import break_more, star_troubles
 from cubesat_adcs.algorithms.neural.training import save_model
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.simulation import Simulation
@@ -149,18 +150,24 @@ def test_a_lying_magnetometer_is_outvoted():
     assert ok.all() and F.error_angle(q, torch.tensor([[1.0, 0, 0, 0]])).max() < 1e-3
 
 
-def test_extra_faults_break_some_things_and_not_the_references():
-    torch.manual_seed(2)
-    b, t = 200, 100
+def perfect(b: int, t: int) -> Readings:
+    """Readings without any error, of craft that do not turn."""
     ref = F.normalize(torch.randn(b, 1, 6, 3)).expand(b, t, 6, 3)
     yes = torch.ones(b, t, dtype=torch.bool)
     q = F.normalize(torch.randn(b, 1, 4)).expand(b, t, 4)
-    e = Readings(
+    return Readings(
         rate=torch.zeros(b, t, 3), rate_ok=yes, jitter=torch.zeros(b, t), body=ref, inertial=ref,
         fresh=yes[..., None].expand(b, t, 6), age=torch.zeros(b, t, 6), ratio=torch.zeros(b, t, 6),
         star=q, star_ok=yes, star_age=torch.zeros(b, t), star_sigma=torch.ones(b, t),
         repeats=torch.zeros(b, t, 8, dtype=torch.bool),
     )  # fmt: skip
+
+
+def test_extra_faults_break_some_things_and_not_the_references():
+    torch.manual_seed(2)
+    b, t = 200, 100
+    e = perfect(b, t)
+    ref = e.inertial
     new = break_more(e, torch.tensor(KINDS))
     assert torch.equal(new.inertial, ref)
     assert torch.allclose(new.body.norm(dim=-1), torch.ones(b, t, 6), atol=1e-4)
@@ -175,6 +182,20 @@ def test_extra_faults_break_some_things_and_not_the_references():
     assert clean.float().mean() > 0.08
     lying = (new.body - ref).norm(dim=-1) > 0.05
     assert 0.02 < lying.float().mean() < 0.4
+    # The star tracker gets the most trouble, or the network would believe nothing else.
+    assert 0.2 < (~new.star_ok.any(1)).float().mean() < 0.45
+    off = torch.rad2deg(F.error_angle(new.star, e.star)) > 1
+    assert 0.2 < (off.float().mean(1) > 0.1).float().mean() < 0.55
+    assert off.all(1).any() and (off.any(1) & ~off[:, 0] & ~off[:, -1]).any()
+
+
+def test_star_troubles_last_as_long_as_they_say():
+    e = perfect(50, 90)
+    bad = star_troubles(e)
+    assert not bad["no star tracker"].star_ok.any()
+    off = torch.rad2deg(F.error_angle(bad["knocked"].star, e.star))
+    assert off[:, :30].max() < 0.1 and off[:, 60:].max() < 0.1
+    assert off[:, 30:60].min() > 0.9 and off.max() < 15.1
 
 
 def test_offered_only_to_spacecraft_with_the_sensors_it_learned(flight, tmp_path, monkeypatch):
@@ -189,3 +210,64 @@ def test_offered_only_to_spacecraft_with_the_sensors_it_learned(flight, tmp_path
     other["spacecraft"] = {"sensors": {"mag_c": None}}
     fewer = Design.from_template(ScenarioTemplate(other))
     assert "robust_if" not in estimators(fewer)
+
+
+def test_a_recorded_flight_gives_the_same_answers_as_a_live_one(tmp_path):
+    from cubesat_adcs.algorithms.determination import MEKF, CatalogTracker
+    from cubesat_adcs.evaluation import robust
+
+    case = "gyro and star tracker only"
+    if not (models_dir() / "star_picker.pt").exists():
+        pytest.skip("no star networks")
+    flight = robust.record(case, 2, 3, models_dir(), "cpu", first=5)
+    _, data, names = robust.replay(flight, {"mekf": ("catalog", MEKF)})
+    assert names == ["mekf"] and data.shape == (1, 30, 2, 3)
+    template, crew = robust._crew(case, 5, 2)
+    design, mission = Design.from_template(template), Mission.from_scenarios(crew)
+    live = MEKF(
+        design, mission, trackers={k: CatalogTracker(c) for k, c in mission.cameras.items()}
+    )
+    with Simulation(crew, workers=0) as sim:
+        for i in range(round(3 / sim.dt)):
+            e = live(sim.step())
+            if i % 5 == 0:
+                error = torch.rad2deg(F.error_angle(e.q_BN, sim.truth.q_BN[-1]))
+                assert torch.allclose(error, data[0, i // 5, :, 0], atol=1e-6)
+
+
+def test_a_net_that_compares_goes_on_from_one_that_does_not():
+    e = perfect(4, 12)
+    e.star = torch.tensor([1.0, 0, 0, 0]).expand(4, 12, 4)  # as its directions say
+    torch.manual_seed(0)
+    old = EstimatorNet(KINDS, 0.1, INERTIA, "if", 32).eval()
+    torch.nn.init.normal_(old.head.weight, std=0.1)
+    new = EstimatorNet(KINDS, 0.1, INERTIA, "if", 32, compare=True).eval()
+    new.go_on_from(old)
+    states = [net.start(4) for net in (old, new)]
+    seen = []
+    new.cell.register_forward_pre_hook(lambda _, x: seen.append(x[0][:, -4 * len(KINDS) :]))
+    # Knock the star tracker from the sixth decision on: only the comparison may move.
+    turn = F.from_rotvec(torch.tensor([0.1, 0.0, 0.0]))
+    turn_off = torch.nn.Parameter(torch.tensor([0.05, 0.5, 0.95]))
+    shut(turn_off).sum().backward()
+    assert shut(turn_off).tolist() == [0.0, 0.5, 1.0] and (turn_off.grad > 1).all()
+    for net in (old, new):  # full trust, which is the same for both
+        net.head.bias.data[len(KINDS)] = 100.0
+    for t in range(12):
+        now = e.map(lambda x, t=t: x[:, t])
+        if t >= 6:
+            now.star = F.mul(now.star, turn.expand_as(now.star))
+        a, b = old(now, states[0]), new(now, states[1])
+        for x, y in zip(a[:4], b[:4], strict=True):
+            torch.testing.assert_close(x, y)
+        states = [a[4], b[4]]
+    new.head.weight.data[len(KINDS)] = 0
+    new.head.bias.data[len(KINDS)] = -5.0  # almost no trust is none at all
+    now.star = F.mul(now.star, turn.expand_as(now.star))
+    quiet = dataclasses.replace(now, star_ok=torch.zeros_like(now.star_ok))
+    rested = [x.clone() for x in states[1]]
+    new.head.weight.data.zero_()
+    torch.testing.assert_close(new(now, rested)[0], new(quiet, rested)[0])
+    seen = seen[:12]
+    straight, knocked = (torch.stack(x).abs().amax().item() for x in (seen[:6], seen[6:]))
+    assert straight < 0.3 and knocked > 1

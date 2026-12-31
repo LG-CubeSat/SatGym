@@ -10,15 +10,18 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.neural.estimator import FIELD, EstimatorNet, Hub, Readings
 from cubesat_adcs.algorithms.neural.training import _writer, fusion_loss, save_model
+from cubesat_adcs.algorithms.neural.trust import TrustNet
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.simulation import Simulation
 
@@ -78,7 +81,7 @@ def record_faulty_flights(
             if parts and (time.perf_counter() - start) / 60 + longest > limit:
                 break
             began, first = time.perf_counter(), FIRST + size * k
-            law = BDot if k % 4 == 3 else None
+            law = partial(BDot, magnetometer="mag_a") if k % 4 == 3 else None
             e, q, w = fly(template, range(first, first + size), seconds, models, law, device)
             half = path.with_suffix(".part")
             torch.save([vars(e.map(lambda t: t.cpu())), q.cpu(), w.cpu()], half)
@@ -94,7 +97,17 @@ def record_faulty_flights(
 
 
 # What does not leak needs smaller steps to stay stable, and a few constants can take larger ones.
-RATES = {"if": 7e-4, "fixed": 1e-2}
+RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 4e-4, "two_chips": 1e-4}
+POLISH = 0.4, 5e-5  # share of the time, and rate, at the end of the estimator for one chip
+# Estimators for AKD1500 chips, as settings of :class:`TrustNet`: one that shares its chip with the
+# star tracker, and one with a chip of its own.
+CHIPS = {
+    "one_chip": {"hidden": 1200},
+    "two_chips": {"hidden": 1340, "grains": (5.0, 20.0)},
+}
+for _shape in CHIPS.values():
+    _shape |= {"means": (0.0, 1.0, 8.0), "gate": 16.0, "calm": 0.3}
+COLLAPSED = 0.3  # in the mean log error
 
 
 def _spans(shape, steps: int, chance: float, short: float, long: float, device) -> Tensor:
@@ -159,6 +172,15 @@ def break_more(e: Readings, kinds: Tensor) -> Readings:
     at = torch.where(stuck, torch.where(first, at, 0).cummax(1).values, at)
     body = body.gather(1, at[..., None].expand(-1, -1, -1, 3))
     same[..., :k] |= stuck & ~first
+    # The star tracker is so exact that a network soon believes nothing else. So on many flights it
+    # is missing, or out of line: from the start or from some moment on, for a while or for good.
+    fate = torch.rand(b, 1, device=d)
+    gone[:, k + 1] |= fate < 0.2
+    moment = torch.arange(t, device=d) >= t * (1.4 * torch.rand(b, 1, device=d) - 0.4)
+    knocked = (fate > 0.65) & torch.where(
+        torch.rand(b, 1, device=d) < 0.5, moment, _spans((b,), t, 1.0, 20, 400, d)
+    )
+    star = F.mul(star, turned(_sizes((b, 1), 5e-3, 0.5, d) * knocked))
     heard = ~gone.mT  # [B, T, K + 2]
     return Readings(
         rate=rate * heard[..., k, None],
@@ -193,23 +215,76 @@ def loss_of(q, rate, log_sigma, started, true_q, true_rate) -> Tensor:
     return loss + 0.2 * (torch.log(miss + 1e-4) * on).sum() / on.sum().clamp_min(1)
 
 
+class Window(nn.Module):
+    """The loss of a stretch of ``steps`` decisions, and the state after it, from tensors only."""
+
+    def __init__(self, net, steps: int):
+        super().__init__()
+        self.net, self.steps, self.names = net, steps, list(Readings.__dataclass_fields__)
+
+    def forward(self, goal: Tensor, turn: Tensor, *x: Tensor):
+        k = len(self.names)
+        e = Readings(**dict(zip(self.names, x[:k], strict=True)))
+        *out, state = run(self.net, e, x[k:], slice(0, self.steps))
+        loss = loss_of(*out, goal, turn)
+        if hasattr(self.net.cell, "habit"):
+            loss = loss + self.net.cell.habit()
+        return (loss, *(y.detach() for y in state))
+
+    def recorded(self, goal: Tensor, turn: Tensor, e: Readings, state) -> Callable:
+        """The same as one program for the graphics card, forwards and backwards. Otherwise most of
+        the time goes into launching thousands of small steps. The sizes are fixed from then on."""
+        given = tuple(x.detach().clone() for x in (goal, turn, *vars(e).values(), *state))
+        return torch.cuda.make_graphed_callables(self, given, allow_unused_input=True)
+
+
+def star_troubles(e: Readings) -> dict[str, Readings]:
+    """Recorded flights whose star tracker is missing, or knocked by 1 to 15 degrees for the middle
+    third. The same ones each time."""
+    b, t = e.star_ok.shape
+    g = torch.Generator().manual_seed(0)
+    size = math.radians(1) * 15 ** torch.rand(b, 1, generator=g)
+    turn = F.from_rotvec(F.normalize(torch.randn(b, 3, generator=g)) * size).to(e.star)
+    during = torch.zeros(t, dtype=torch.bool, device=e.star.device)
+    during[t // 3 : 2 * t // 3] = True
+    star = torch.where(during[None, :, None], F.mul(e.star, turn[:, None]), e.star)
+    none = torch.zeros_like(e.star_ok)
+    repeats = e.repeats.clone()
+    repeats[..., -1] = False
+    return {
+        "knocked": replace(e, star=star),
+        "no star tracker": replace(e, star_ok=none, repeats=repeats),
+    }
+
+
 @torch.no_grad()
 def check(net: EstimatorNet, held) -> dict[str, float]:
-    e, true_q, _ = held
+    return checks(net, {"": held[0]}, held[1])[""]
+
+
+@torch.no_grad()
+def checks(net, exams: dict[str, Readings], true_q: Tensor) -> dict[str, dict[str, float]]:
+    """The same flights in several versions, all in one go."""
     n, length = true_q.shape[:2]
-    state = net.start(n, true_q.device)
+    fields = Readings.__dataclass_fields__
+    e = Readings(**{k: torch.cat([getattr(x, k) for x in exams.values()]) for k in fields})
+    state = net.start(n * len(exams), true_q.device)
     q, _, log_sigma, started, _ = run(net, e, state, slice(0, length))
     late = slice(length // 3, length)
-    error = F.to_rotvec(F.mul(F.conj(q), true_q))[:, late]
-    ok, sigma = started[:, late], log_sigma.exp()[:, late]
-    angle = torch.rad2deg(error.norm(dim=-1))[ok]
-    some = angle[:: max(1, len(angle) // 10**6)]
-    return {
-        "log_error": torch.log(angle + 1e-3).mean().item(),
-        "median": angle.median().item(),
-        "p95": torch.quantile(some, 0.95).item(),
-        "in_3_sigma": ((error / sigma).abs() < 3)[ok].float().mean().item(),
-    }
+    parts = zip(exams, *(x[:, late].split(n) for x in (q, log_sigma.exp(), started)), strict=True)
+    marks = {}
+    for name, estimate, sigma, ok in parts:
+        error = F.to_rotvec(F.mul(F.conj(estimate), true_q[:, late]))
+        angle = torch.rad2deg(error.norm(dim=-1))[ok]
+        some = angle[:: max(1, len(angle) // 10**6)]
+        marks[name] = {
+            "log_error": torch.log(angle + 1e-3).mean().item(),
+            "median": angle.median().item(),
+            "within_1": (angle < 1).float().mean().item(),
+            "p95": torch.quantile(some, 0.95).item(),
+            "in_3_sigma": ((error / sigma).abs() < 3)[ok].float().mean().item(),
+        }
+    return marks
 
 
 def train_estimator(
@@ -230,8 +305,18 @@ def train_estimator(
     device: str = "cuda",
     seed: int = 0,
     say: Callable[[str], None] = print,
+    begin: EstimatorNet | TrustNet | None = None,
+    compare: bool = False,
+    net: nn.Module | None = None,
+    average: float = 0.0,
 ) -> EstimatorNet:
-    """Learn on stretches of ``flight`` decisions that begin anywhere, with new faults each time."""
+    """Learn on stretches of ``flight`` decisions that begin anywhere, with new faults each time.
+    ``begin`` is a trained network to go on from, and ``compare`` is for :class:`EstimatorNet`.
+    ``net`` is a network to train instead, such as a :class:`TrustNet`. With an ``average`` near one,
+    what is tested and kept is the running mean of the weights, which hover around the best ones.
+
+    If the score falls far behind the best one, training goes back to the best weights with half
+    the step size. A network of neurons that do not leak does not recover on its own."""
     torch.manual_seed(seed)
     rate = rate or RATES.get(cell, 2e-3)
     move = lambda x: x.map(lambda t: t.to(device)) if isinstance(x, Readings) else x.to(device)
@@ -239,9 +324,15 @@ def train_estimator(
     held = [move(x) for x in held]
     kind = torch.tensor(kinds, device=device)
     # The held-out flights get the extra faults too, always the same ones.
-    worse = [break_more(held[0], kind), *held[1:]]
-    net = EstimatorNet(kinds, dt, inertia, cell, width).to(device).train()
+    exams = {"recorded": held[0], "broken more": break_more(held[0], kind)}
+    exams |= star_troubles(held[0])
+    net = net or EstimatorNet(kinds, dt, inertia, cell, width, compare)
+    net = net.to(device).train()
+    if begin is not None:
+        net.go_on_from(begin)
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=1e-4)
+    window_loss = None
+    latest, mean = list(net.parameters()), [p.detach().clone() for p in net.parameters()]
     writer, start, step, passes = _writer(logs), time.perf_counter(), 0, 0
     best, best_state, net.history, shown = math.inf, None, [], 0.0
     n, length = true_q.shape[:2]
@@ -260,37 +351,54 @@ def train_estimator(
                 ease = 0.5 + 0.5 * math.cos(math.pi * done())
                 group["lr"] = rate * min(1, (step + 1) / 200) * (ease + 0.01)
             span = slice(t, t + window)
-            *out, state = run(net, part, state, span)
-            loss = loss_of(*out, goal[:, span], turn[:, span])
-            if hasattr(net.cell, "habit"):
-                loss = loss + net.cell.habit()
+            now = part.map(lambda x, s=span: x[:, s])
+            if window_loss is None:
+                window_loss = Window(net, window)
+                if isinstance(net, TrustNet) and device == "cuda":
+                    window_loss = window_loss.recorded(goal[:, span], turn[:, span], now, state)
+            loss, *state = window_loss(goal[:, span], turn[:, span], *vars(now).values(), *state)
             optimizer.zero_grad()
             loss.backward()
             norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             if torch.isfinite(norm):
                 optimizer.step()
-            state = tuple(x.detach() for x in state)
+            with torch.no_grad():
+                torch._foreach_lerp_(mean, latest, 1 - min(average, step / (step + 10)))
+            state = tuple(x.detach().clone() for x in state)
             step += 1
         passes += 1
         if done() * minutes < shown and done() < 1:
             continue
         shown += max(0.5, minutes / 40)
         net.eval()
-        plain, hard = check(net, held), check(net, worse)
+        with torch.no_grad():
+            now = [p.clone() for p in latest]
+            torch._foreach_copy_(latest, mean)
+        marks = checks(net, exams, held[1])
         net.train()
-        score = (plain["log_error"] + hard["log_error"]) / 2
+        score = sum(r["log_error"] for r in marks.values()) / len(marks)
         if score < best:
             best, best_state = score, {k: v.clone() for k, v in net.state_dict().items()}
             if keep:
                 save_model(keep, net)
+        elif score > best + COLLAPSED or not math.isfinite(score):
+            net.load_state_dict(best_state)
+            now = [p.detach().clone() for p in latest]
+            torch._foreach_copy_(mean, now)
+            optimizer.state.clear()
+            rate /= 2
+            say(f"{cell} {done() * minutes:5.1f} min  back to the best, steps of {rate:.1e}")
+        with torch.no_grad():
+            torch._foreach_copy_(latest, now)
         if writer:
-            for name, r in (("recorded", plain), ("broken more", hard)):
+            for name, r in marks.items():
                 for k, v in r.items():
                     writer.add_scalar(f"{name}/{k}", v, step)
-        net.history.append([round(done() * minutes, 2), plain["median"], hard["median"]])
+        net.history.append([round(done() * minutes, 2), *(r["median"] for r in marks.values())])
         text = "   ".join(
-            f"{name}: median {r['median']:.3f} p95 {r['p95']:.1f} in 3 sigma {r['in_3_sigma']:.3f}"
-            for name, r in (("recorded", plain), ("broken more", hard))
+            f"{name}: {r['median']:.3f} p95 {r['p95']:.1f} within 1 {r['within_1']:.0%}"
+            f" in 3 sigma {r['in_3_sigma']:.2f}"
+            for name, r in marks.items()
         )
         busy = getattr(net.cell, "activity", None)
         text += "" if busy is None else f"   spikes per neuron {float(busy):.2f}"
@@ -301,17 +409,20 @@ def train_estimator(
     return net.eval()
 
 
-def load_estimator(path: str | Path, device="cpu") -> EstimatorNet:
+def load_estimator(path: str | Path, device="cpu") -> EstimatorNet | TrustNet:
     saved = torch.load(path, map_location=device, weights_only=True)
-    net = EstimatorNet(**saved["settings"]).to(device)
+    settings = dict(saved["settings"])
+    make = TrustNet if settings.pop("net", "") == "trust" else EstimatorNet
+    net = make(**settings).to(device)
     net.load_state_dict(saved["state"])
     return net.eval()
 
 
 def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256) -> Path:
     """Train on the flights recorded in ``data``. If there are none, make ``shards`` parts with the
-    star networks in ``out`` or those that ship with the package."""
-    from cubesat_adcs.algorithms.library import models_dir
+    star networks in ``out`` or those that ship with the package. ``cell`` can also be one of
+    ``CHIPS``, whose files go into a folder of its own."""
+    from cubesat_adcs.algorithms.library import ESTIMATOR, models_dir
     from cubesat_adcs.algorithms.neural.star_training import NAMER, PICKER
 
     out = Path(out)
@@ -323,20 +434,39 @@ def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256)
     pick = lambda x, m: x.map(lambda t: t[m]) if isinstance(x, Readings) else x[m]
     design = Design.from_template(ScenarioTemplate(FLIGHTS))
     names = Hub(design, Mission.from_scenarios([ScenarioTemplate(FLIGHTS).sample(0)]), "cpu", {})
-    path = out / f"estimator_{cell}.pt"
-    net = train_estimator(
-        [pick(x, ~keep) for x in every],
-        [pick(x, keep) for x in every],
-        names.kinds,
-        names.dt,
-        design.inertia.tolist(),
-        cell,
-        width,
-        minutes,
-        logs=Path(logs) / f"estimator_{cell}",
-        keep=path.with_suffix(".unfinished.pt"),
-        say=say,
-    )
+    path, more = out / f"estimator_{cell}.pt", {}
+    if cell in CHIPS:
+        path = out / cell / ESTIMATOR
+        torch.manual_seed(0)
+        net = TrustNet(names.kinds, names.dt, design.inertia.tolist(), **CHIPS[cell])
+        smaller = out / "one_chip" / ESTIMATOR
+        if cell != "one_chip" and smaller.exists():  # grow out of it, which is more stable
+            net.go_on_from(load_estimator(smaller))
+        more = {"net": net, "flight": 500, "average": 0.99}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stages = [(minutes, None)]
+    if cell == "one_chip":  # large steps find the way, and small ones keep the spikes in check
+        stages = [((1 - POLISH[0]) * minutes, None), (POLISH[0] * minutes, POLISH[1])]
+    history = []
+    for part, rate in stages:
+        net = train_estimator(
+            [pick(x, ~keep) for x in every],
+            [pick(x, keep) for x in every],
+            names.kinds,
+            names.dt,
+            design.inertia.tolist(),
+            cell,
+            width,
+            part,
+            rate=rate,
+            logs=Path(logs) / f"estimator_{cell}",
+            keep=path.with_suffix(".unfinished.pt"),
+            say=say,
+            **more,
+        )
+        history += net.history
+        more |= {"net": net} if more else {}
+    net.history = history
     save_model(path, net, minutes=minutes, flights=n, history=net.history)
     path.with_suffix(".unfinished.pt").unlink(missing_ok=True)
     return path

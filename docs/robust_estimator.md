@@ -1,16 +1,18 @@
-# Attitude while sensors are missing or failing
+# First estimator for missing or failing sensors
+
+> **Replaced by the [systems for one and two AKD1500 chips](akd1500_systems.md)**, which fit the chip and were compared with
+> a fairer Kalman filter. The filter on this page has less physics than the networks, so its results here flatter them.
 
 A full attitude estimator for three magnetometers, fine and coarse Sun sensors, a gyro and the
 [spiking star tracker](star_spiking.md). Any of them may be missing from the start, go silent, lie, and come back. Its
 network has integrate-and-fire (IF) neurons only, without a leak.
 
-**Use it when the gyro may fail. With a healthy gyro, the Kalman filter is still the better choice.** All results are simulated.
+All results are simulated.
 
 ```
 cubesat-adcs app                                  # scenario failing_sensors, "Fault-tolerant, integrate-and-fire"
 cubesat-adcs train everything --out runs/models   # star networks, faulty flights, then the estimators
 python -m cubesat_adcs.evaluation.robust docs/benchmarks/robust
-python -m cubesat_adcs.evaluation.figures docs/benchmarks
 ```
 
 ## Results
@@ -56,8 +58,7 @@ same physics, with a constant trust in each sensor, tuned on the same flights.
 
 - **Physics alone explains part of it.** The control also beats the Kalman filter without a gyro.
 - **The network adds the rest.** It is up to 8 times more exact than the control, never clearly worse, and far less often sure of a wrong answer.
-- **A Kalman filter with the same physics was not tested.** It would be the hardest opponent, and it is the first thing to add for
-  a paper.
+- **A Kalman filter with the same physics was not tested here.** The [newer page](akd1500_systems.md) has that comparison.
 
 ## How it works
 

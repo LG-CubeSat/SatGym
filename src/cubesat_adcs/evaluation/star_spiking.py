@@ -21,8 +21,8 @@ from cubesat_adcs import frames as F
 from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.determination import MEKF
 from cubesat_adcs.algorithms.determination.star_tracker import CatalogTracker
-from cubesat_adcs.algorithms.library import models_dir
-from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
+from cubesat_adcs.algorithms.library import SYSTEMS, models_dir
+from cubesat_adcs.algorithms.neural.star_training import NAMER, spiking_star_tracker
 from cubesat_adcs.algorithms.neural.training import lost_share
 from cubesat_adcs.config import ScenarioTemplate
 from cubesat_adcs.evaluation.bench import CAMERA, sky_images
@@ -37,7 +37,15 @@ TITLES = {
     "picker+catalog": "Spiking picker + star catalogue",
     "finder+namer": "Usual star finder + spiking namer",
     "spiking": "Spiking picker + spiking namer",
+    "two_chips": "Spiking, a chip of its own",
+    "one_chip": "Spiking, shares a chip with the estimator",
 }
+
+
+def _chips(cameras, device) -> dict:
+    """The star trackers that fit an AKD1500."""
+    ready = [k for k in SYSTEMS if (models_dir() / k / NAMER).exists()]
+    return {k: spiking_star_tracker(models_dir() / k, cameras, device) for k in ready}
 
 
 def trackers(cameras, device) -> dict:
@@ -53,15 +61,15 @@ def trackers(cameras, device) -> dict:
         "picker+catalog": picked,
         "finder+namer": plain,
         "spiking": spiking,
-    }
+    } | _chips(cameras, device)
 
 
-def skies(level: str, blocks: int, device: str, images: int = 64) -> list[dict]:
+def skies(level: str, blocks: int, device: str, images: int = 64, first: int = FIRST) -> list[dict]:
     """Every method on the same images of ``blocks`` times 16 cameras."""
     out: dict[str, list[Tensor]] = {}
     lost = []
     for b in range(blocks):
-        stream = sky_images(level, images, device, FIRST + 1000 * b)
+        stream = sky_images(level, images, device, first + 1000 * b)
         model = next(stream)
         every = trackers(model.configs, device)
         black = float(model.configs[0].black_level_dn)
@@ -120,7 +128,7 @@ def flight(level: str, craft: int, seconds: float, device: str) -> list[dict]:
         "catalog": CatalogTracker(cameras, device),
         "catalog_loose": CatalogTracker(cameras, device, tolerance=2),
         "spiking": spiking_star_tracker(models_dir(), cameras, device),
-    }
+    } | _chips(cameras, device)
     filters = {k: MEKF(design, mission, device, {name: t}) for k, t in ways.items()}
     log: dict[str, list[Tensor]] = {k: [] for k in filters}
     with Simulation(crew, workers=8, device=device) as sim:
@@ -165,6 +173,8 @@ def table(rows: list[dict]) -> str:
     lines = ["| Method | " + " | ".join(names.values()) + " |", "|---" * 5 + "|"]
     of = {(r["level"], r["method"]): r for r in rows if r["view"] == "stars in view"}
     for m, title in TITLES.items():
+        if ("nominal", m) not in of:
+            continue
         cells = [title]
         for level in names:
             r = of[level, m]
@@ -182,6 +192,7 @@ def main() -> None:
     parser.add_argument("--blocks", type=int, default=8, help="Of 16 cameras, 64 images each.")
     parser.add_argument("--craft", type=int, default=32)
     parser.add_argument("--seconds", type=float, default=60)
+    parser.add_argument("--first", type=int, default=FIRST, help="First seed of the images.")
     parser.add_argument("--join", action="store_true")
     a = parser.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -192,7 +203,7 @@ def main() -> None:
         if part.startswith("flight-"):
             rows = flight(level, a.craft, a.seconds, device)
         else:
-            rows = skies(level, a.blocks, device)
+            rows = skies(level, a.blocks, device, first=a.first)
         (a.out / f"part_{part}.json").write_text(json.dumps(rows), encoding="utf-8")
         for r in rows:
             print("  ".join(f"{v:.4g}" if isinstance(v, float) else str(v) for v in r.values()))

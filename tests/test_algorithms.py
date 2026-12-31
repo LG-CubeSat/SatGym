@@ -10,6 +10,7 @@ from cubesat_adcs.algorithms.design import Design, Mission
 from cubesat_adcs.algorithms.determination import (
     MEKF,
     CatalogTracker,
+    FreeBodyMEKF,
     SingleFrame,
     davenport,
     quest,
@@ -141,9 +142,24 @@ def test_the_filter_beats_single_frames_and_knows_its_error():
     assert (z[valid].abs() < 3).double().mean() > 0.95
 
 
+def test_a_free_body_needs_no_gyro():
+    both = {"gyro": MEKF, "free": FreeBodyMEKF}
+    seeds = range(100, 108)
+    well = fly(CLEAN, {"free": FreeBodyMEKF}, seeds, 10)["free"]
+    dead = {"type": "failure", "targets": ["gyro"], "start_s": 4}
+    lies = {"type": "bias", "targets": ["gyro"], "severity": 0.5, "start_s": 4}
+    assert well[0][400:][well[1][400:]].median() < 0.1
+    for fault in (dead, lies):
+        result = fly(ScenarioTemplate(CLEAN.source | {"faults": [fault]}), both, seeds, 10)
+        both_say = (result["gyro"][1] & result["free"][1])[400:]
+        error = {k: v[0][400:][both_say] for k, v in result.items()}
+        assert error["free"].median() < 0.15
+        assert error["free"].mean() < 1.2 * error["gyro"].mean()
+
+
 def test_estimators_follow_the_interface_and_restart_alone():
     scenarios = [CLEAN.sample(i) for i in (3, 4, 5)]
-    for make in (MEKF, SingleFrame):
+    for make in (MEKF, FreeBodyMEKF, SingleFrame):
         f = make(DESIGN, Mission.from_scenarios(scenarios))
         assert isinstance(f, Estimator)
         with Simulation(scenarios, workers=0) as sim:

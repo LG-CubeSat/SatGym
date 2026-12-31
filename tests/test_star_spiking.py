@@ -45,12 +45,12 @@ def perfect(names, found, count=8192):
     return 20 * torch.nn.functional.one_hot(names[found], count + 1).float()
 
 
-def solve(camera, spots, scores):
+def solve(camera, spots, scores, *how):
     seen, light, found, _, q = spots
     years = torch.full((len(q),), 35.6)
     focal = torch.full((len(q),), camera.focal_px).double()
     still = torch.zeros(len(q), 3).double()
-    fix = NamedStars(8192, camera.band_nm).solve(
+    fix = NamedStars(8192, camera.band_nm, "cpu", *how).solve(
         Spots(seen[..., :2], light, found), seen, scores, years, still, focal
     )
     return fix, torch.rad2deg(F.error_angle(fix.q_SN, q))
@@ -84,6 +84,27 @@ def test_half_the_names_wrong(made_up):
     many = ((batch[3] < 8192) & batch[2] & ~wrong).sum(1) >= 6
     assert fix.valid[many].double().mean() > 0.95
     assert error[fix.valid].quantile(0.95) < 0.5 and error[fix.valid].max() < 3
+
+
+def test_three_right_names_are_enough_with_the_catalogue(made_up):
+    """Several attitudes are tried, and the spots without a right name decide which one is true."""
+    camera, spots = made_up
+    torch.manual_seed(3)
+    batch = spots.batch(48, 0.3)
+    _, _, found, names, _ = batch
+    real = found & (names < 8192)
+    right = real & (real.cumsum(1) <= 3)
+    wrong = torch.randint(0, 8192, names.shape)
+    scores = perfect(torch.where(right, names, wrong), found)
+    fix, error = solve(camera, batch, scores, 8, 96, 8)
+    before, _ = solve(camera, batch, scores)
+    many = real.sum(1) >= 12
+    share, old = (x.valid[many].double().mean() for x in (fix, before))
+    assert share > 0.7 and old < 0.3, (share, old)
+    assert error[fix.valid].max() < 1
+    # And without any right name there is no answer.
+    fix, _ = solve(camera, batch, perfect(wrong, found), 8, 96, 8)
+    assert not fix.valid.any()
 
 
 def test_names_do_not_depend_on_order_or_roll(made_up):

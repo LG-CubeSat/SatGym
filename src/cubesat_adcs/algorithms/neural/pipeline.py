@@ -71,3 +71,35 @@ def train_everything(
     for f in out.glob("*.unfinished.pt"):
         f.unlink()
     clock(f"done, {shutil.disk_usage(out).free / 1e9:.0f} GB of disk left")
+
+
+def train_chips(
+    out: Path,
+    data: Path = Path("runs/training"),
+    logs: Path = Path("runs/tensorboard"),
+    namer: float = 34,
+    estimator: float = 40,
+    say: Callable[[str], None] = print,
+) -> None:
+    """Both systems for AKD1500 chips, see ``SYSTEMS`` in :mod:`~cubesat_adcs.algorithms.library`.
+
+    The star picker already fits a chip, so it is copied from ``out`` or from the package. Times are
+    in minutes, for each network. What is in ``out`` already is skipped."""
+    from cubesat_adcs.algorithms.library import ESTIMATOR, SYSTEMS, models_dir
+    from cubesat_adcs.algorithms.neural.robust_training import make_estimator
+    from cubesat_adcs.algorithms.neural.star_training import NAMER, PICKER, SMALL, make_namer
+
+    out = Path(out)
+    for system, title in SYSTEMS.items():
+        folder = out / system
+        folder.mkdir(parents=True, exist_ok=True)
+        if not (folder / PICKER).exists():
+            own = out / PICKER
+            shutil.copy(own if own.exists() else models_dir() / PICKER, folder)
+        if not (folder / NAMER).exists():
+            say(f"{title}: star namer, {namer:g} min")
+            place = Path(logs) / system
+            make_namer(namer, data, folder, place, say=say, polish=0.6, small=SMALL[system])
+        if not (folder / ESTIMATOR).exists():
+            say(f"{title}: estimator, {estimator:g} min")
+            make_estimator(system, estimator, 6, data, out, logs, say)

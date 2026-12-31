@@ -39,9 +39,7 @@ MODEL_ERROR = 1.3e-7  # T, how far the field model is from the real field
 MODEL_DRIFT = 1.0e-8  # T per sqrt(s), how fast that changes along an orbit
 EARTHSHINE_S = 30.0  # s for which the coarse Sun sensors keep the same error, or longer:
 EARTHSHINE_TURN = 1.0  # rad, how far the craft must turn before that error changes
-GATE = 30.0  # largest squared innovation, in sigmas, for three degrees of freedom
 HISTORY_S = 0.7
-LEARN = 0.05  # how fast the noise of each sensor is learned, per reading
 SUSPECT = 0.4  # share of the surprises of every sensor that keep pointing one way
 
 
@@ -60,6 +58,10 @@ class MEKF:
     ``trackers`` maps a star camera's name to something that turns its images into attitudes. By
     default every camera gets a :class:`CatalogTracker`. Pass ``{}`` to ignore cameras.
     """
+
+    GATE = 30.0  # largest squared innovation, in sigmas, for three degrees of freedom
+    LEARN = 0.05  # how fast the noise of each sensor is learned, per reading
+    RATE_SIGMA = 0.0  # rad/s. This filter does not estimate the rate, :class:`FreeBodyMEKF` does
 
     def __init__(self, design: Design, mission: Mission, device="cpu", trackers=None):
         self.design, self.device = design, device
@@ -89,6 +91,7 @@ class MEKF:
         # Columns of the state, and how large each part usually is.
         self.columns, sigma = {"bias": slice(3, 6)}, [0.0] * 3 + [max(g.bias, 1e-6)] * 3
         self._constant(sigma, "scale", math.hypot(g.scale, 1e-4))
+        self._constant(sigma, "rate", self.RATE_SIGMA)
         for name, s in self.sources.items():
             tilt = math.hypot(s.tilt, s.bias)
             if s.type == "magnetometer":
@@ -274,7 +277,7 @@ class MEKF:
         S = wide @ PH + R * louder[:, None, None] + miss[:, None, None] * eye
         solve = torch.linalg.inv(S)
         distance = (residual[:, None] @ solve @ residual[..., None])[:, 0, 0]
-        change = (LEARN * (distance / 3 - 1).clamp(max=20)).exp()
+        change = (self.LEARN * (distance / 3 - 1).clamp(max=20)).exp()
         z = residual / S.diagonal(dim1=-2, dim2=-1).sqrt()
         z = z * (5 / z.norm(dim=-1, keepdim=True).clamp_min(5))
         lean, shake = self.lean[name], self.shake[name]
@@ -283,7 +286,7 @@ class MEKF:
         # While the gyro is in doubt the sensors are not to blame.
         change = torch.where(self.doubted, change.clamp(max=1) * 0.8, change)
         self.louder[name] = torch.where(use, (louder * change).clamp(1, 1e4), louder)
-        ok = use & (distance < GATE)
+        ok = use & (distance < self.GATE)
         gain = PH @ solve * ok[:, None, None]
         change = F.matvec(gain, residual)
         P = self.P - gain @ PH.mT

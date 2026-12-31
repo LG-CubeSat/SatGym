@@ -187,11 +187,12 @@ export class SpikeChart {
     const first = this.spikes.findIndex((s) => s);
     if (n < 2 || first < 0) return void c.fillText("Press Play to start.", 8, h / 2);
     const left = 46, right = w - 6, top = 8, bottom = h - 20, gap = 6;
-    const t0 = this.times[0], t1 = this.times[n - 1], count = this.spikes[first].length, half = count / 2;
+    const t0 = this.times[0], t1 = this.times[n - 1], count = this.spikes[first].length;
+    const half = count > 64 ? count / 2 : count;  // 64 neurons of each layer, and one or two layers
     const X = (t) => left + ((t - t0) / (t1 - t0)) * (right - left), tall = (bottom - top - gap) / count;
     c.textAlign = "right";
     c.fillText("Layer 1", left - 6, top + (half * tall) / 2 + 4);
-    c.fillText("Layer 2", left - 6, bottom - (half * tall) / 2 + 4);
+    if (half < count) c.fillText("Layer 2", left - 6, bottom - (half * tall) / 2 + 4);
     const minutes = t1 > 300, scale = minutes ? 60 : 1, ts = niceStep((t1 - t0) / scale, 6);
     c.textAlign = "center";
     for (let t = Math.ceil(t0 / scale / ts) * ts; t * scale <= t1; t += ts) {

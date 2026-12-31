@@ -147,7 +147,7 @@ function show(m) {
 function software(m) {
   $("controller").value = m.controller;
   $("estimator").value = m.estimator;
-  if (spikes) spikes.box.hidden = !["fusion_spiking", "robust_spiking", "robust_if"].includes(m.estimator);
+  if (spikes) spikes.box.hidden = !["fusion_spiking", "robust_spiking", "robust_if", "one_chip", "two_chips"].includes(m.estimator);
 }
 
 // One box or tick per camera setting. Settings that were changed stand out.

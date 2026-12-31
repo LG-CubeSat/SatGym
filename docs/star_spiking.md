@@ -20,7 +20,7 @@ cubesat-adcs akida runs/akida                       # pack the picker for the ch
 2. **Star picker**, spiking, 97,000 weights of 4 bits (8 in the first layer): says for each pixel whether a star is centred
    there. It learned to leave out hot pixels, radiation, trails and noise. Fits on one AKD1500.
 3. **Star namer**, spiking, 26.7 million weights of 8 bits: gives each spot its name among 8,192 stars from the pattern of
-   spots around it, or says that it is no star. **Too large for one AKD1500.**
+   spots around it, or says that it is no star. **Too large for one AKD1500**, but there are [two small ones that fit](akd1500_systems.md).
 4. **Attitude**, ordinary code: the rotation that most names agree on. Too few that agree means no answer.
 
 A neuron adds up its input for one image, fires up to 15 times, and starts from zero for the next image.
@@ -100,7 +100,7 @@ The shipped networks are the second ones. The [whole table](benchmarks/defects/t
 | Cores used | 22 of 32 |
 | Program size | 353 KB |
 
-It has not run on a real chip, so its speed and power there are unknown. The namer needs a larger chip or an ordinary processor.
+It has not run on a real chip, so its speed and power there are unknown. This namer needs a larger chip or an ordinary processor. The [small ones](akd1500_systems.md) fit.
 
 ```
 python deploy/akd1500.py run runs/akida/star_picker.npz image.png --simulate

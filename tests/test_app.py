@@ -70,7 +70,7 @@ def test_the_guide_matches_the_app(client):
         scenario = ScenarioTemplate.load(f"configs/scenarios/{run['scenario']}.yaml").sample(0)
         assert run["scenario"] in known
         assert run["controller"] in controllers_for(scenario)
-        assert run["estimator"] in ("none", "mekf", "robust_if")
+        assert run["estimator"] in ("none", "mekf", "one_chip")
 
 
 def test_run_a_scenario_live(client):
@@ -279,18 +279,21 @@ def test_the_app_knows_which_scenarios_bring_their_own_spacecraft(client):
     assert "failing_sensors" in own and not own & {"star_camera", "demo_detumble"}
 
 
-def test_sensors_fail_and_return_by_themselves(client):
+@pytest.mark.parametrize("name", ["robust_if", "one_chip", "two_chips", "mekf_free"])
+def test_sensors_fail_and_return_by_themselves(client, name):
     with client.websocket_connect("/api/live") as ws:
-        ws.send_json({"cmd": "load", "yaml": text("failing_sensors"), "estimator": "robust_if"})
+        ws.send_json({"cmd": "load", "yaml": text("failing_sensors"), "estimator": name})
         meta = until(ws, "meta")
         kinds = [s["type"] for s in meta["sensors"]]
         assert kinds.count("magnetometer") == 3 and "star_camera" in kinds
-        if "robust_if" not in meta["estimators"]:
+        if name not in meta["estimators"]:
             pytest.skip("no trained weights")
-        assert meta["estimator"] == "robust_if"
+        assert meta["estimator"] == name
         for _ in range(3):
             ws.send_json({"cmd": "step"})
             sample = until(ws, "sample")
+        if name == "mekf_free":
+            return
         while "spikes" not in sample:
             sample = until(ws, "sample")
         assert set(sample["spikes"]) <= {"0", "1"} and 0 <= sample["firing"] <= 1

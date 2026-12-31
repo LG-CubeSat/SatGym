@@ -9,10 +9,15 @@ from pathlib import Path
 
 from cubesat_adcs.algorithms.base import Estimator
 from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.determination import MEKF, SingleFrame
+from cubesat_adcs.algorithms.determination import MEKF, FreeBodyMEKF, SingleFrame
 
 CELLS = ("mlp", "gru", "transformer", "spiking")
+# Whole systems for BrainChip AKD1500 chips. Each has a folder with its star picker, star namer and
+# estimator, which hold fewer than 1.5 million weights for every chip.
+SYSTEMS = {"one_chip": "Spiking, one AKD1500", "two_chips": "Spiking, two AKD1500s"}
+ESTIMATOR = "estimator.pt"
 TITLES = {
+    **SYSTEMS,
     "triad": "TRIAD",
     "quest": "QUEST",
     "mekf": "Kalman filter",
@@ -26,6 +31,7 @@ TITLES = {
     "star_snn": "Star SNN, one network",
     "star_spiking": "Spiking star tracker",
     "mekf_spiking": "Kalman filter with spiking star tracker",
+    "mekf_free": "Fair Kalman filter, star catalogue",
     "robust_if": "Fault-tolerant, integrate-and-fire",
     "robust_spiking": "Fault-tolerant, leaky spiking",
     "robust_gru": "Fault-tolerant, recurrent",
@@ -52,12 +58,12 @@ def has_spiking_tracker() -> bool:
     return all((models_dir() / f).exists() for f in ("star_picker.pt", "star_namer.pt"))
 
 
-def _spiking_trackers(mission: Mission, device) -> dict:
+def _spiking_trackers(mission: Mission, device, folder: Path | None = None) -> dict:
     """Spiking networks that turn star camera images into attitudes, for each camera."""
     from cubesat_adcs.algorithms.neural.star_training import spiking_star_tracker
 
     cameras = mission.cameras.items()
-    return {k: spiking_star_tracker(models_dir(), c, device) for k, c in cameras}
+    return {k: spiking_star_tracker(folder or models_dir(), c, device) for k, c in cameras}
 
 
 def _spiking_mekf(design: Design, mission: Mission, device="cpu") -> Estimator:
@@ -75,12 +81,14 @@ def _made_for(path: Path, changed: float) -> tuple[list[int], float]:
 
 
 def _robust(path: Path) -> Callable[[Design, Mission], Estimator]:
+    """With the star tracker from the same folder."""
+
     def make(design: Design, mission: Mission, device="cpu") -> Estimator:
         from cubesat_adcs.algorithms.neural.estimator import RobustEstimator
         from cubesat_adcs.algorithms.neural.robust_training import load_estimator
 
-        net = load_estimator(path, device)
-        return RobustEstimator(design, mission, net, device, _spiking_trackers(mission, device))
+        net, eyes = load_estimator(path, device), _spiking_trackers(mission, device, path.parent)
+        return RobustEstimator(design, mission, net, device, eyes)
 
     return make
 
@@ -91,13 +99,17 @@ def _robust_ones(design: Design) -> dict[str, Callable]:
 
     dt = max(1, round(design.control_hz / DECISIONS_HZ)) / design.control_hz
     out = {}
-    for cell in ("if", "spiking", "gru", "mlp"):
-        path = models_dir() / f"estimator_{cell}.pt"
+    files = {k: models_dir() / k / ESTIMATOR for k in SYSTEMS}
+    files |= {
+        f"robust_{c}": models_dir() / f"estimator_{c}.pt" for c in ("if", "spiking", "gru", "mlp")
+    }
+    for name, path in files.items():
         if path.exists():
             kinds, trained = _made_for(path, path.stat().st_mtime)
             if kinds == list(sensor_kinds(design).values()) and abs(trained - dt) < 1e-6:
-                out[f"robust_{cell}"] = _robust(path)
-    return out
+                out[name] = _robust(path)
+    # Knows the same physics as they do, so it is the one to compare them with.
+    return out | {"mekf_free": FreeBodyMEKF} if out else out
 
 
 def _learned(path: Path) -> Callable[[Design, Mission], Estimator]:

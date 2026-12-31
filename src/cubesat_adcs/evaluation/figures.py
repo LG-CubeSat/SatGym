@@ -13,10 +13,10 @@ import torch
 
 INK, MUTED, LINE, GRID = "#191919", "#666666", "#c2c2c2", "#e7e7e7"
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
-FLIGHTS = {
-    "if": ("Learned, integrate-and-fire", BLUE),
-    "mekf": ("Kalman filter, same star tracker", ORANGE),
-    "fixed": ("Same physics, no network", AQUA),
+CHIPS = {
+    "two_chips": ("Spiking, two AKD1500s (< 3.0M weights)", BLUE),
+    "free_catalog": ("Fair Kalman filter, star catalogue", ORANGE),
+    "one_chip": ("Spiking, one AKD1500 (< 1.5M weights)", AQUA),
 }
 STARS = {
     "after": ("Spiking, trained with these defects", BLUE),
@@ -105,14 +105,14 @@ def outages(parts: Path, path: Path) -> None:
 
     from cubesat_adcs.evaluation.robust import PASSING
 
-    fig = Figure(figsize=(12, 5.6), layout="constrained")
-    axes = fig.subplots(2, 4, sharex=True, sharey=True)
+    fig = Figure(figsize=(10.5, 7.6), layout="constrained")
+    axes = fig.subplots(3, 3, sharex=True, sharey=True)
     for ax, case in zip(axes.flat, PASSING, strict=True):
         file = parts / f"{case.replace(' ', '_').replace(',', '')}.pt"
         about, data, names = torch.load(file, weights_only=True)
         time = torch.arange(1, data.shape[1] + 1) * about["dt"]
         ax.axvspan(20, 40, color="#f1f1f1", lw=0)
-        for name, (title, color) in FLIGHTS.items():
+        for name, (title, color) in CHIPS.items():
             if name not in names:
                 continue
             error, _, valid = data[names.index(name)].unbind(-1)
@@ -131,10 +131,54 @@ def outages(parts: Path, path: Path) -> None:
         ax.yaxis.set_minor_formatter(NullFormatter())
         ax.grid(axis="y", color=GRID, lw=0.8)
         ax.set_title(case[0].upper() + case[1:], loc="left", fontsize=10.5, color=INK)
-    for ax in axes[1]:
+    for ax in axes[-1]:
         ax.set_xlabel("Seconds", color=MUTED, fontsize=9)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside upper left", ncols=3, frameon=False, labelcolor=INK)
+    fig.savefig(path, dpi=160)
+
+
+def chips(source: Path, path: Path) -> None:
+    """The systems for one and two chips beside the fair Kalman filter, in every case."""
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import FuncFormatter, NullFormatter, PercentFormatter
+
+    from cubesat_adcs.evaluation.robust import CASES, PASSING
+
+    rows = json.loads(source.read_text("utf-8"))["rows"]
+    of = {(r["case"], r["method"]): r for r in rows if r["span"] != "after"
+          and (r["span"] == "trouble") == (r["case"] in PASSING)}  # fmt: skip
+    cases = list(CASES)
+    fig = Figure(figsize=(11, 8), layout="constrained")
+    left, right = fig.subplots(1, 2, sharey=True)
+    for i, (method, (title, color)) in reversed(list(enumerate(CHIPS.items()))):
+        y = [k + 0.17 * (i - 1) for k in range(len(cases))]  # apart, so that none hides another
+        for ax, key in ((left, "within_1"), (right, "p95_deg")):
+            x = [of[c, method][key] for c in cases]
+            ax.plot(x, y, "o", ms=9, mew=1.5, mec="white", color=color, label=title, clip_on=False)
+    for ax in (left, right):
+        _bare(ax)
+        ax.spines["left"].set_visible(False)
+        ax.grid(axis="y", color=GRID, lw=0.8)
+        for edge in (len(cases) - len(PASSING) - 1.5, len(cases) - 1.5):
+            ax.axhline(edge, color=LINE, lw=0.8)
+    left.set_yticks(range(len(cases)), [c[0].upper() + c[1:] for c in cases])
+    left.tick_params(axis="y", labelcolor=INK)
+    left.set_ylim(len(cases) - 0.4, -0.6)
+    left.set_xlim(0, 1)
+    left.xaxis.set_major_formatter(PercentFormatter(1, 0))
+    left.set_xlabel("Time with an answer within 1° (more is better)", color=MUTED, fontsize=9)
+    right.set_xscale("log")
+    right.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}°"))
+    right.xaxis.set_minor_formatter(NullFormatter())
+    right.set_xlabel(
+        "95% of answers are closer than this (less is better)", color=MUTED, fontsize=9
+    )
+    handles, labels = left.get_legend_handles_labels()
+    fig.legend(
+        handles[::-1], labels[::-1], loc="outside upper left", ncols=3, frameon=False,
+        labelcolor=INK,
+    )  # fmt: skip
     fig.savefig(path, dpi=160)
 
 
@@ -172,11 +216,14 @@ def defects(source: Path, path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("folder", type=Path, help="Holds robust/ and defects/.")
+    parser.add_argument("folder", type=Path, help="Holds chips/ and defects/.")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = parser.parse_args()
-    if (a.folder / "robust" / "parts").exists():
-        outages(a.folder / "robust" / "parts", a.folder / "robust" / "outages.png")
+    if (a.folder / "chips" / "parts").exists():
+        outages(a.folder / "chips" / "parts", a.folder / "chips" / "outages.png")
+    results = a.folder / "chips" / "robust.json"
+    if results.exists():
+        chips(results, a.folder / "chips" / "chips.png")
     if (a.folder / "defects" / "defects.json").exists():
         defects(a.folder / "defects" / "defects.json", a.folder / "defects" / "defects.png")
         gallery(a.folder / "defects" / "gallery.png", a.device)
