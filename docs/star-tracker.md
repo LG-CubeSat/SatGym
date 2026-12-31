@@ -108,6 +108,8 @@ python deploy/akd1500.py run runs/akida/star_picker.npz image.png --simulate
 
 ## What this does not show
 
+- **Fast turns.** The camera draws the stars of a turning craft as streaks, but these networks were trained on craft turning at
+  up to 1.7°/s. `satgym train picker --moving`, then `satgym train namer --moving`, trains up to 11°/s. That has not been run.
 - **Real images.** Simulated defects are models with chosen sizes, not measurements of a real camera.
 - **Other lenses.** The namer learned the star patterns of a 20° field.
 - **Defects that nobody listed.** All defects here are now in training, so the shipped networks have no unseen ones left to be

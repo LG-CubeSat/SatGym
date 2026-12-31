@@ -10,6 +10,7 @@ The app has its own illustrated guide: start it with `satgym app` and press **Gu
 | [Scenarios and physics](scenarios.md) | The scenario format, conventions, simplifications |
 | [CubeSats](cubesats.md) | Describing a spacecraft with a few numbers |
 | [Star camera](star-camera.md) | What the images contain and how accurate they are |
+| [Magnetorquers and the magnetometer](coil-interference.md) | What running coils do to the readings, and to the estimators |
 | [Faults, datasets and environments](learning.md) | Breaking parts, Gymnasium, training data |
 | [Algorithms and benchmarks](algorithms.md) | What is built in, and adding your own |
 | [GPU engine](gpu.md) | Thousands of spacecraft at once |

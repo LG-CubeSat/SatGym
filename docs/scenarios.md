@@ -76,7 +76,7 @@ magnetometer and Sun sensor are placeholders. They are listed under `provisional
 - Solar and geomagnetic activity are constant within a run, unless the scenario changes them.
 - Eclipses use a spherical Earth without atmospheric refraction.
 - The Earth reflects 30% of sunlight everywhere, for the coarse Sun sensors.
-- Magnetometers feel the coils' dipole fields but not wheels or other electronics.
+- Magnetometers feel [the magnetorquers](coil-interference.md) but not wheels or other electronics.
 - Spacecraft in one batch must have the same sensors, sensor rates and actuator counts.
 - Epochs must lie in 2025-2029, where the field model is valid.
 
