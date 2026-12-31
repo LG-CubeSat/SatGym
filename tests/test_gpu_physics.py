@@ -6,12 +6,12 @@ import torch
 
 pytest.importorskip("warp")
 
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.envs import CubeSatVectorEnv
-from cubesat_adcs.evaluation.validation import against_basilisk
-from cubesat_adcs.physics.gpu import GpuPool
-from cubesat_adcs.sensors.noise import FastTape
-from cubesat_adcs.simulation import Simulation
+from satgym.config import ScenarioTemplate
+from satgym.envs import CubeSatVectorEnv
+from satgym.evaluation.validation import against_basilisk
+from satgym.physics.gpu import GpuPool
+from satgym.sensors.noise import FastTape
+from satgym.simulation import Simulation
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 DEMO = ScenarioTemplate({"include": "preset:train_demo", "faults": []})
@@ -148,8 +148,8 @@ def test_environment_runs_on_the_gpu():
 
 
 def test_training_on_the_gpu_makes_a_policy_that_flies(tmp_path):
-    from cubesat_adcs.rl.compare import fly_together
-    from cubesat_adcs.rl.gpu_ppo import train
+    from satgym.rl.compare import fly_together
+    from satgym.rl.gpu_ppo import train
 
     path = train(
         tmp_path / "x.pt", num_envs=32, horizon=4, decisions=256, episode_s=30, device=DEVICE

@@ -6,11 +6,11 @@ import math
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.library import estimators, models_dir
-from cubesat_adcs.algorithms.neural.cells import IntegrateFire
-from cubesat_adcs.algorithms.neural.estimator import (
+from satgym import frames as F
+from satgym.algorithms.design import Design, Mission
+from satgym.algorithms.library import estimators, models_dir
+from satgym.algorithms.neural.cells import IntegrateFire
+from satgym.algorithms.neural.estimator import (
     EstimatorNet,
     Hub,
     Readings,
@@ -18,10 +18,10 @@ from cubesat_adcs.algorithms.neural.estimator import (
     first_guess,
     shut,
 )
-from cubesat_adcs.algorithms.neural.robust_training import break_more, star_troubles
-from cubesat_adcs.algorithms.neural.training import save_model
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.simulation import Simulation
+from satgym.algorithms.neural.robust_training import break_more, star_troubles
+from satgym.algorithms.neural.training import save_model
+from satgym.config import ScenarioTemplate
+from satgym.simulation import Simulation
 
 KINDS = [0, 0, 0, 1, 1, 1]
 INERTIA = [[0.042, 0, 0], [0, 0.042, 0], [0, 0, 0.007]]
@@ -31,7 +31,7 @@ class NoStars:
     """A star tracker that sees nothing, which keeps these tests quick."""
 
     def __call__(self, images, years, motion=None, camera=None):
-        from cubesat_adcs.algorithms.determination.star_tracker import StarFix
+        from satgym.algorithms.determination.star_tracker import StarFix
 
         n = len(images)
         q = torch.zeros(n, 4).double()
@@ -200,7 +200,7 @@ def test_star_troubles_last_as_long_as_they_say():
 
 def test_offered_only_to_spacecraft_with_the_sensors_it_learned(flight, tmp_path, monkeypatch):
     _, design, _ = flight
-    monkeypatch.setenv("CUBESAT_ADCS_MODELS", str(tmp_path))
+    monkeypatch.setenv("SATGYM_MODELS", str(tmp_path))
     for star in ("star_picker.pt", "star_namer.pt"):
         (tmp_path / star).touch()
     net = EstimatorNet(KINDS, 0.1, design.inertia.tolist(), "if", 32)
@@ -213,8 +213,8 @@ def test_offered_only_to_spacecraft_with_the_sensors_it_learned(flight, tmp_path
 
 
 def test_a_recorded_flight_gives_the_same_answers_as_a_live_one(tmp_path):
-    from cubesat_adcs.algorithms.determination import MEKF, CatalogTracker
-    from cubesat_adcs.evaluation import robust
+    from satgym.algorithms.determination import MEKF, CatalogTracker
+    from satgym.evaluation import robust
 
     case = "gyro and star tracker only"
     if not (models_dir() / "star_picker.pt").exists():

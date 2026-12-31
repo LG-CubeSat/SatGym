@@ -4,8 +4,8 @@ import pytest
 import torch
 from gymnasium.utils.env_checker import check_env
 
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.envs import IDS, CubeSatEnv, CubeSatVectorEnv, Pointing
+from satgym.config import ScenarioTemplate
+from satgym.envs import IDS, CubeSatEnv, CubeSatVectorEnv, Pointing
 
 SHORT = ScenarioTemplate({"include": "preset:train_lg", "duration_s": 3})
 ALL = ScenarioTemplate({"include": "preset:train_3u", "duration_s": 3})
@@ -28,7 +28,7 @@ def test_registered_environments_pass_gymnasiums_checker(name):
 
 
 def test_make_vec():
-    env = gymnasium.make_vec("CubeSat/Detumble-v0", num_envs=3, workers=0)
+    env = gymnasium.make_vec("SatGym/Detumble-v0", num_envs=3, workers=0)
     obs, _ = env.reset(seed=1)
     assert obs.shape == env.observation_space.shape == (3, 55) and obs in env.observation_space
     assert env.metadata["autoreset_mode"] is gymnasium.vector.AutoresetMode.SAME_STEP
@@ -143,8 +143,8 @@ def test_pointing_reward_prefers_the_target():
     task, truth = env.task, env.sim.truth
     data = truth.data.clone()
     up = data[..., truth.layout.slices["position_N"]]
-    from cubesat_adcs import frames as F
-    from cubesat_adcs.truth import Truth
+    from satgym import frames as F
+    from satgym.truth import Truth
 
     # Attitude whose body z axis points down, then the opposite.
     z = -F.normalize(up)

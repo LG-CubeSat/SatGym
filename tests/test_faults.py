@@ -5,12 +5,12 @@ import pytest
 import torch
 from pydantic import ValidationError
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.config.faults import FAULT_TYPES, SIZES, Fault
-from cubesat_adcs.sensors import SensorBank
-from cubesat_adcs.simulation import Simulation
-from cubesat_adcs.truth import Truth
+from satgym import frames as F
+from satgym.config import ScenarioTemplate
+from satgym.config.faults import FAULT_TYPES, SIZES, Fault
+from satgym.sensors import SensorBank
+from satgym.simulation import Simulation
+from satgym.truth import Truth
 
 ALL = ["preset:cubesat_3u", "preset:sensors_generic", "preset:actuators_generic"]
 QUIET_GYRO = {"type": "gyroscope"}
@@ -73,7 +73,7 @@ def test_conditions_and_latching(make):
 
 def test_every_condition_reads_the_right_quantity(make):
     """Each is true just inside its limits and false just outside them."""
-    from cubesat_adcs.sensors.models import AU, EARTH_RADIUS
+    from satgym.sensors.models import AU, EARTH_RADIUS
 
     up = [0.0, 0.0, 1.0]
     columns = {
@@ -350,7 +350,7 @@ def test_impossible_faults_are_refused(make, fault, message):
 
 
 def test_groups_and_types_as_targets(make):
-    from cubesat_adcs.config.faults import expand_targets
+    from satgym.config.faults import expand_targets
 
     s = make(
         {"spacecraft": {"groups": {"inertial": ["gyro", "accel"], "most": ["inertial", "mag"]}}},

@@ -10,15 +10,15 @@ from pathlib import Path
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.algorithms.neural.estimator import Readings
-from cubesat_adcs.algorithms.neural.robust_training import Window, load_estimator
-from cubesat_adcs.algorithms.neural.star_coder import StarCoder, hadamard
-from cubesat_adcs.algorithms.neural.star_namer import StarSpots
-from cubesat_adcs.algorithms.neural.star_training import load_namer, save_namer
-from cubesat_adcs.algorithms.neural.training import save_model
-from cubesat_adcs.algorithms.neural.trust import SpikingDense, TrustNet
-from cubesat_adcs.config import ScenarioTemplate
+from satgym import frames as F
+from satgym.algorithms.neural.estimator import Readings
+from satgym.algorithms.neural.robust_training import Window, load_estimator
+from satgym.algorithms.neural.star_coder import StarCoder, hadamard
+from satgym.algorithms.neural.star_namer import StarSpots
+from satgym.algorithms.neural.star_training import load_namer, save_namer
+from satgym.algorithms.neural.training import save_model
+from satgym.algorithms.neural.trust import SpikingDense, TrustNet
+from satgym.config import ScenarioTemplate
 
 KINDS = [0, 0, 0, 1, 1, 1]
 INERTIA = [[0.042, 0, 0], [0, 0.042, 0], [0, 0, 0.007]]

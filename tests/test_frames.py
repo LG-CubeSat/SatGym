@@ -2,7 +2,7 @@ import pytest
 import torch
 from Basilisk.utilities import RigidBodyKinematics as rbk
 
-from cubesat_adcs import frames as F
+from satgym import frames as F
 
 
 @pytest.fixture(autouse=True)

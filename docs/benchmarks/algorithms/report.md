@@ -1,6 +1,6 @@
 # Benchmark results
 
-Made by `cubesat-adcs bench` in 1186 s. Each estimator case flies 32 spacecraft, control cases half as many. Seeds start at 900000. Errors count only while the method calls itself valid, so read them together with *available*.
+Made by `satgym bench` in 1186 s. Each estimator case flies 32 spacecraft, control cases half as many. Seeds start at 900000. Errors count only while the method calls itself valid, so read them together with *available*.
 
 *Under 1° for good* counts from the moment the sensors fail or recover, or from the start where none do. *Largest after arriving* counts from when the error first drops below 2° (0.5°/s for detumble), so a value equal to that limit means no overshoot.
 

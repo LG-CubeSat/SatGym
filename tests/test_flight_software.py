@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.flight_software import FIXES, InProcess, OverSocket, at_sensor_rate, build, fly
-from cubesat_adcs.flight_software.link import COMMAND_MAGIC, Command, Sensors, Translator
-from cubesat_adcs.simulation import Simulation
+from satgym import frames as F
+from satgym.config import ScenarioTemplate
+from satgym.flight_software import FIXES, InProcess, OverSocket, at_sensor_rate, build, fly
+from satgym.flight_software.link import COMMAND_MAGIC, Command, Sensors, Translator
+from satgym.simulation import Simulation
 
 DEMO = Path(__file__).parents[1] / "configs/scenarios/demo_detumble.yaml"
 LG = ScenarioTemplate.load(DEMO).with_cubesat("lg_3u")

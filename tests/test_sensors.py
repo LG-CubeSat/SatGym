@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.sensors import SensorBank
-from cubesat_adcs.sensors.models import AU, EARTH_RADIUS, earth_albedo
-from cubesat_adcs.simulation import Simulation
-from cubesat_adcs.truth import Truth, load_truth, save_truth
+from satgym import frames as F
+from satgym.sensors import SensorBank
+from satgym.sensors.models import AU, EARTH_RADIUS, earth_albedo
+from satgym.simulation import Simulation
+from satgym.truth import Truth, load_truth, save_truth
 
 G = torch.Generator().manual_seed(1)
 
@@ -21,7 +21,7 @@ def one(make, sensor, n=1, quiet=True, **changes):
 
 def static(scenarios, rows, **columns):
     """Constant truth. Columns not given are zero, except a sensible orbit and attitude."""
-    from cubesat_adcs.physics.spacecraft_sim import layout_for
+    from satgym.physics.spacecraft_sim import layout_for
 
     layout, n = layout_for(scenarios[0]), len(scenarios)
     data = torch.zeros(1, n, layout.width, dtype=torch.float64)
@@ -181,7 +181,7 @@ def test_earth_albedo_matches_the_view_factor():
     z, phi = 1 - 2 * (k + 0.5) / 2000, k * math.pi * (3 - math.sqrt(5))
     rho = torch.sqrt(1 - z**2)
     sun = AU * torch.stack([rho * torch.cos(phi), rho * torch.sin(phi), z], -1)
-    from cubesat_adcs.physics.layout import TruthLayout
+    from satgym.physics.layout import TruthLayout
 
     layout = TruthLayout()
     data = torch.zeros(2000, 1, layout.width, dtype=torch.float64)

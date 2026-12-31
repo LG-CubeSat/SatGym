@@ -2,7 +2,7 @@
 name: docker
 on:
   push:
-    branches: [main, simulator]
+    branches: [main]
     paths-ignore: ["docs/**", "**.md"]
   workflow_dispatch:
 permissions:
@@ -16,14 +16,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - run: docker build -f docker/Dockerfile -t cubesat-adcs .
+      - run: docker build -f docker/Dockerfile -t satgym .
       - name: Style
-        run: docker run --rm --entrypoint ruff cubesat-adcs check src tests
+        run: docker run --rm --entrypoint ruff satgym check src tests
       - name: Tests
         run: >
-          docker run --rm --entrypoint pytest cubesat-adcs
+          docker run --rm --entrypoint pytest satgym
           -n 4 -q -p no:cacheprovider --durations 10
       - name: Fly the demo CubeSat
         run: >
-          docker run --rm cubesat-adcs simulate configs/scenarios/demo_detumble.yaml
+          docker run --rm satgym simulate configs/scenarios/demo_detumble.yaml
           --controller bdot --duration 60 --out /tmp/out

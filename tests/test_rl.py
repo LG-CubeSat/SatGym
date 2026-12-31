@@ -2,19 +2,19 @@ import numpy as np
 import pytest
 import torch
 
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.envs import CubeSatVectorEnv
-from cubesat_adcs.rl.bskrl import sat_args
-from cubesat_adcs.rl.compare import summary
-from cubesat_adcs.rl.detumble import SHIPPED, LearnedDetumble, _from_flat, features
-from cubesat_adcs.simulation import Simulation
+from satgym.config import ScenarioTemplate
+from satgym.envs import CubeSatVectorEnv
+from satgym.rl.bskrl import sat_args
+from satgym.rl.compare import summary
+from satgym.rl.detumble import SHIPPED, LearnedDetumble, _from_flat, features
+from satgym.simulation import Simulation
 
 DEMO = ScenarioTemplate({"include": "preset:train_demo", "faults": []})
 
 
 def adapter(**settings):
     pytest.importorskip("stable_baselines3")
-    from cubesat_adcs.rl.adapter import SB3VecEnv
+    from satgym.rl.adapter import SB3VecEnv
 
     env = CubeSatVectorEnv(DEMO.override({"duration_s": 1.0}), 3, workers=0)
     return SB3VecEnv(env, **settings)

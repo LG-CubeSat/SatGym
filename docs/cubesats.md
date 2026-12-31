@@ -12,10 +12,10 @@ parameters. Empty boxes show the estimate in grey and where it comes from, and c
 ## In a terminal
 
 ```
-cubesat-adcs cubesat list
-cubesat-adcs cubesat show large_12u
-cubesat-adcs cubesat new ours --set form=6U --set mass_kg=9 --set wheels=true
-cubesat-adcs simulate configs/scenarios/demo_detumble.yaml --cubesat ours --controller bdot
+satgym cubesat list
+satgym cubesat show large_12u
+satgym cubesat new ours --set form=6U --set mass_kg=9 --set wheels=true
+satgym simulate configs/scenarios/demo_detumble.yaml --cubesat ours --controller bdot
 ```
 
 ## In files and Python

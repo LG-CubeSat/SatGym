@@ -6,9 +6,9 @@ import yaml
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
-from cubesat_adcs.cli import app
-from cubesat_adcs.config import ScenarioTemplate, cubesats
-from cubesat_adcs.config.cubesats import NotEnough, complete
+from satgym.cli import app
+from satgym.config import ScenarioTemplate, cubesats
+from satgym.config.cubesats import NotEnough, complete
 
 FLIGHT = {
     "epoch": "2026-03-20T12:00:00Z",
@@ -20,7 +20,7 @@ FLIGHT = {
 
 @pytest.fixture(autouse=True)
 def folder(tmp_path, monkeypatch):
-    monkeypatch.setenv("CUBESAT_ADCS_CUBESATS", str(tmp_path / "mine"))
+    monkeypatch.setenv("SATGYM_CUBESATS", str(tmp_path / "mine"))
     return tmp_path / "mine"
 
 
@@ -126,7 +126,7 @@ def test_swapping_out_a_spacecraft_that_a_scenario_spells_out():
 
 @pytest.mark.parametrize("name", cubesats.cubesats())
 def test_every_cubesat_flies_with_each_controller_it_offers(name):
-    from cubesat_adcs.app.session import Session, controllers_for
+    from satgym.app.session import Session, controllers_for
 
     messages = []
     s = Session(messages.append)
@@ -144,8 +144,8 @@ def test_every_cubesat_flies_with_each_controller_it_offers(name):
 
 
 def test_learned_filters_are_only_offered_at_their_control_rate():
-    from cubesat_adcs.algorithms.design import Design
-    from cubesat_adcs.algorithms.library import estimators
+    from satgym.algorithms.design import Design
+    from satgym.algorithms.library import estimators
 
     t = ScenarioTemplate(FLIGHT | {"cubesat": "demo"})
     slow = t.override({"timing": {"control_hz": 20}})
@@ -166,7 +166,7 @@ def test_create_and_show_from_the_command_line(folder):
 
 
 def test_create_in_the_browser(folder):
-    from cubesat_adcs.app.server import create_app
+    from satgym.app.server import create_app
 
     page = create_app()
     with TestClient(page) as c:
@@ -188,7 +188,7 @@ def test_create_in_the_browser(folder):
 
 
 def test_bdot_gain_follows_the_inertia():
-    from cubesat_adcs.algorithms.control import BDot
+    from satgym.algorithms.control import BDot
 
     def gain(craft):
         t = ScenarioTemplate({"include": "preset:train_demo"}).with_cubesat(craft)

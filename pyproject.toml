@@ -3,9 +3,20 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cubesat-adcs"
-version = "0.1.0.dev0"
-description = "CubeSat simulation and learning environment for attitude determination and control"
+name = "satgym"
+version = "0.1.0"
+description = "CubeSat attitude simulator and learning environment with star images, sensor faults and GPU physics"
+readme = "README.md"
+authors = [{ name = "LG CubeSat" }]
+keywords = ["cubesat", "attitude", "adcs", "star tracker", "simulation", "reinforcement learning", "spiking neural networks"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 license = "MIT"
 requires-python = ">=3.11,<3.15"
 dependencies = [
@@ -41,14 +52,19 @@ flight = ["ziglang>=0.15"]
 # bsk-rl hard-pins pytest==7.3.1, so it cannot share an environment with [dev].
 bskrl = ["bsk-rl>=1.4"]
 
+[project.urls]
+Repository = "https://github.com/LG-CubeSat/SatGym"
+Documentation = "https://github.com/LG-CubeSat/SatGym/tree/main/docs"
+Issues = "https://github.com/LG-CubeSat/SatGym/issues"
+
 [project.scripts]
-cubesat-adcs = "cubesat_adcs.cli:app"
+satgym = "satgym.cli:app"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-cubesat_adcs = ["presets/*.yaml", "cubesats/*.yaml", "physics/*.tpc", "app/*.yaml", "app/static/**/*", "models/**/*.pt", "flight_software/c/**/*"]
+satgym = ["presets/*.yaml", "cubesats/*.yaml", "physics/*.tpc", "app/static/**/*", "models/**/*.pt", "flight_software/c/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -63,4 +79,4 @@ src = ["src", "tests"]
 
 [tool.ruff.lint.per-file-ignores]
 # pydantic copies default values, so lists are safe there.
-"src/cubesat_adcs/config/*" = ["RUF012"]
+"src/satgym/config/*" = ["RUF012"]

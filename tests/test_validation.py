@@ -9,9 +9,9 @@ import pytest
 import torch
 from typer.testing import CliRunner
 
-from cubesat_adcs.cli import app
-from cubesat_adcs.evaluation import validation
-from cubesat_adcs.truth import load_truth
+from satgym.cli import app
+from satgym.evaluation import validation
+from satgym.truth import load_truth
 
 SCENARIOS = Path(__file__).parents[1] / "configs/scenarios"
 SLOW = {"detumble", "nodal_regression", "torque_free", "gyro_noise"}

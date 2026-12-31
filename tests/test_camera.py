@@ -7,14 +7,14 @@ from PIL import Image
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.cli import app
-from cubesat_adcs.config.schema import StarCamera
-from cubesat_adcs.optics.geometry import Lens
-from cubesat_adcs.optics.renderer import scatter
-from cubesat_adcs.sensors import SensorBank
-from cubesat_adcs.simulation import Simulation
-from cubesat_adcs.truth import Truth
+from satgym import frames as F
+from satgym.cli import app
+from satgym.config.schema import StarCamera
+from satgym.optics.geometry import Lens
+from satgym.optics.renderer import scatter
+from satgym.sensors import SensorBank
+from satgym.simulation import Simulation
+from satgym.truth import Truth
 
 NO_NOISE = {
     "shot_noise": False,
@@ -472,7 +472,7 @@ def test_restarting_one_spacecraft_swaps_only_its_camera(make):
 
 
 def test_more_cameras_than_pixel_maps_fit(make, monkeypatch):
-    from cubesat_adcs.optics import renderer
+    from satgym.optics import renderer
 
     monkeypatch.setattr(renderer, "MAPS", 4)
     scenarios = crew(make, n=9, **NO_NOISE | {"prnu": 0.05})
@@ -504,7 +504,7 @@ def test_lost_and_frozen_frames(make, device):
 
 
 def test_the_star_catalogue_is_tried_again_when_every_mirror_fails(tmp_path, monkeypatch):
-    from cubesat_adcs.optics import catalog
+    from satgym.optics import catalog
 
     rows, calls, waits = np.load(catalog.fetch_catalog()), [], []
 
@@ -514,7 +514,7 @@ def test_the_star_catalogue_is_tried_again_when_every_mirror_fails(tmp_path, mon
             raise OSError("HTTP Error 404")
         return rows[:, :6] if table == "I/311/hip2" else rows[:, [0, 6]]
 
-    monkeypatch.setenv("CUBESAT_ADCS_DATA", str(tmp_path))
+    monkeypatch.setenv("SATGYM_DATA", str(tmp_path))
     monkeypatch.setattr(catalog, "_download", download)
     monkeypatch.setattr(catalog.time, "sleep", waits.append)
     assert catalog.fetch_catalog().parent == tmp_path
@@ -523,7 +523,7 @@ def test_the_star_catalogue_is_tried_again_when_every_mirror_fails(tmp_path, mon
 
 def test_hidden_share_counts_the_night_side_of_the_earth():
     """Looking down shows only the Earth, day or night, and looking up shows only sky."""
-    from cubesat_adcs.optics.renderer import Renderer
+    from satgym.optics.renderer import Renderer
     from test_algorithms import CAMERA, sky
 
     up = torch.tensor([[math.sqrt(0.5), 0.0, -math.sqrt(0.5), 0.0]], dtype=torch.float64)

@@ -7,10 +7,10 @@ processor. Use it to train or test with hundreds of spacecraft or more.
 
 ```
 pip install -e .[gpu]
-cubesat-adcs simulate configs/scenarios/demo_detumble.yaml --controller bdot --count 4096 --physics gpu --device cuda
-cubesat-adcs train detumble --minutes 12                    # uses the GPU if there is one
-cubesat-adcs detumble --device cuda --count 256             # compares the laws on many flights
-cubesat-adcs scaling --gpu                                  # measures the speed
+satgym simulate configs/scenarios/demo_detumble.yaml --controller bdot --count 4096 --physics gpu --device cuda
+satgym train detumble --minutes 12                    # uses the GPU if there is one
+satgym detumble --device cuda --count 256             # compares the laws on many flights
+satgym scaling --gpu                                  # measures the speed
 ```
 
 ```python
@@ -43,7 +43,7 @@ the same steps in the same order as Basilisk: gravity harmonics, Sun and Moon, N
 field, eclipse, drag, sunlight pressure, gravity gradient, coils and wheels. Position, velocity, attitude and the
 main pull of the Earth use 64 bits, and the small forces 32.
 
-`cubesat-adcs validate --only gpu_physics` flies both under the same random commands. Largest differences over
+`satgym validate --only gpu_physics` flies both under the same random commands. Largest differences over
 60 s and 8 craft:
 
 | Position | Attitude | Magnetic field | Air density |

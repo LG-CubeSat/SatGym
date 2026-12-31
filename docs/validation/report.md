@@ -1,6 +1,6 @@
 # Validation report
 
-Written by `cubesat-adcs validate`. Every reference is independent of the simulator.
+Written by `satgym validate`. Every reference is independent of the simulator.
 
 | Check | Measured | Limit | Result | Reference |
 |---|---|---|---|---|

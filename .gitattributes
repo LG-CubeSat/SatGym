@@ -2,4 +2,4 @@
 *.pdf binary
 *.png binary
 *.bat text eol=crlf
-src/cubesat_adcs/app/static/vendor/** linguist-vendored -text
+src/satgym/app/static/vendor/** linguist-vendored -text
