@@ -72,9 +72,8 @@ half of the processor during these runs. Camera images are not included. [Detail
 46 [checks compare the physics and sensors with independent references](docs/validation/report.md), such as astropy
 for star positions and an IGRF implementation for the magnetic field. All pass.
 
-What has not been checked matters as much. The star images have not been compared with a real camera. The demo CubeSat
-and camera use typical values, not measurements of hardware. The strengths of faults and defects are estimates, and
-nothing has flown.
+The star images have not been compared with those of a real camera. The demo CubeSat and camera use typical values,
+not measurements of hardware. The strengths of faults and defects are estimates, and nothing has flown.
 
 ## Example study: spiking networks on a neuromorphic chip
 
