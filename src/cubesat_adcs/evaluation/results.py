@@ -217,6 +217,52 @@ def events(parts: Path, count: Tensor) -> list[dict]:
     return rows
 
 
+def means(parts: Path) -> dict:
+    """Shares of every recorded method, as means over the cases, in the same time as the main table."""
+    rows = {}
+    for case in CASES:
+        about, data, names = torch.load(parts / f"{_file(case)}.pt", weights_only=True)
+        time = about["dt"] * torch.arange(1, data.shape[1] + 1)
+        for k, x in zip(names, data[:, time > (20 if case in PASSING else 10)], strict=True):
+            e, spread, v = x.unbind(-1)
+            wrong = (v > 0) & (e > torch.clamp(3 * spread, min=1.0))
+            shares = [((v > 0) & (e < limit)).double().mean() for limit in (1, 5)]
+            rows.setdefault(k, []).append(torch.stack([*shares, wrong.double().mean()]))
+    kinds = ("within_1", "within_5", "sure_but_wrong")
+    return {
+        k: dict(zip(kinds, torch.stack(r).mean(0).tolist(), strict=True)) for k, r in rows.items()
+    }
+
+
+def curves(parts: Path) -> dict:
+    """Every half second of every case: the share of spacecraft within 1 degree, and the error of the
+    median one, where no answer counts as 180 degrees."""
+    out = {}
+    for case in CASES:
+        about, data, names = torch.load(parts / f"{_file(case)}.pt", weights_only=True)
+        every = round(0.5 / about["dt"])
+        out[case] = {"time_s": [round(0.5 * (i + 1), 1) for i in range(data.shape[1] // every)]}
+        for k in SHOWN:
+            e, _, v = data[names.index(k)].unbind(-1)
+            e = torch.where(v > 0, e, 180.0).unflatten(0, (-1, every))
+            within = (e < 1).double().mean((1, 2))
+            middle = e.mean(1).median(1).values
+            out[case][k] = {
+                "within_1": _round(within.tolist()),
+                "median_deg": _round(middle.tolist()),
+            }
+    return out
+
+
+def _round(x):
+    """Six digits, so that rounding once more for print cannot change the last digit."""
+    if isinstance(x, dict):
+        return {k: _round(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_round(v) for v in x]
+    return float(f"{x:.6g}") if isinstance(x, float) else x
+
+
 def everything(parts: Path, draws: int) -> dict:
     flown = windows(parts)
     count = drawn(flown[0][2].shape[2], draws)
@@ -476,10 +522,20 @@ def main() -> None:
     if not a.fill:
         d = everything(a.folder / "parts", a.draws)
         saved.write_text(json.dumps(d, indent=0) + "\n", encoding="utf-8", newline="\n")
+        short = {k: d[k] for k in ("draws", "total", "duel", "events")}
+        short = (
+            json.dumps(
+                _round(
+                    short
+                    | {"means": means(a.folder / "parts"), "curves": curves(a.folder / "parts")}
+                )
+            )
+            + "\n"
+        )
+        (a.folder / "summary.json").write_text(short, encoding="utf-8", newline="\n")
         with (a.folder / "all_stats.csv").open("w", encoding="utf-8", newline="") as f:
             rows = [
-                {k: float(f"{x:.4g}") if isinstance(x, float) else x for k, x in r.items()}
-                | {"pair": " against ".join(TITLES[k] for k in PAIRS[r["pair"]])}
+                _round(r) | {"pair": " against ".join(TITLES[k] for k in PAIRS[r["pair"]])}
                 for r in d["rows"]
                 if r["pair"] in ("one", "two", "one_same", "two_same")
             ]
