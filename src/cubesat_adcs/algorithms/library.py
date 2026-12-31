@@ -9,7 +9,7 @@ from pathlib import Path
 
 from cubesat_adcs.algorithms.base import Estimator
 from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.determination import MEKF, SingleFrame
+from cubesat_adcs.algorithms.determination import MEKF, FreeBodyMEKF, SingleFrame
 
 CELLS = ("mlp", "gru", "transformer", "spiking")
 # Whole systems for BrainChip AKD1500 chips. Each has a folder with its star picker, star namer and
@@ -31,6 +31,7 @@ TITLES = {
     "star_snn": "Star SNN, one network",
     "star_spiking": "Spiking star tracker",
     "mekf_spiking": "Kalman filter with spiking star tracker",
+    "mekf_free": "Fair Kalman filter, star catalogue",
     "robust_if": "Fault-tolerant, integrate-and-fire",
     "robust_spiking": "Fault-tolerant, leaky spiking",
     "robust_gru": "Fault-tolerant, recurrent",
@@ -107,7 +108,8 @@ def _robust_ones(design: Design) -> dict[str, Callable]:
             kinds, trained = _made_for(path, path.stat().st_mtime)
             if kinds == list(sensor_kinds(design).values()) and abs(trained - dt) < 1e-6:
                 out[name] = _robust(path)
-    return out
+    # Knows the same physics as they do, so it is the one to compare them with.
+    return out | {"mekf_free": FreeBodyMEKF} if out else out
 
 
 def _learned(path: Path) -> Callable[[Design, Mission], Estimator]:

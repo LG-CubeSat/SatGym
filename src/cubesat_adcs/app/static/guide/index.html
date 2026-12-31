@@ -154,16 +154,18 @@ cubesat-adcs app</pre>
 <section id="failing" class="try">
   <h2>5. Lose the sensors</h2>
   <p class="meta">About 3 minutes.</p>
-  <a class="run" href="#scenario=failing_sensors&amp;seed=2&amp;estimator=robust_if&amp;controller=none&amp;speed=3">Set this up in the app</a>
-  <p class="by-hand">By hand: scenario <code>failing_sensors</code>, seed <code>2</code>, Load, "Attitude from" <code>Fault-tolerant, integrate-and-fire</code>, then Play.</p>
+  <a class="run" href="#scenario=failing_sensors&amp;seed=2&amp;estimator=one_chip&amp;controller=none&amp;speed=3">Set this up in the app</a>
+  <p class="by-hand">By hand: scenario <code>failing_sensors</code>, seed <code>2</code>, Load, "Attitude from" <code>Spiking, one AKD1500</code>, then Play.</p>
   <ol>
     <li>This satellite has three magnetometers, Sun sensors, a gyro and a star camera. They fail by themselves, one after another.</li>
-    <li>From 80 s the gyro is dead for 30 s. The error stays at a few hundredths of a degree.</li>
-    <li>From 130 s the gyro and the star tracker are both dead for 20 s. The error grows to about 0.2°.</li>
-    <li>From 220 s the star tracker is knocked 5° out of line. <strong>This fools the network</strong>, which follows it to about 3.5° until the star tracker is well again.</li>
-    <li>Press <b>Load</b> and fly it again with <code>Kalman filter with spiking star tracker</code>. It reaches 1.7° where the network had 0.2°, but the star tracker at 220 s does not fool it.</li>
+    <li>From 80 s the gyro is dead for 30 s. The error stays at about 0.05°.</li>
+    <li>From 130 s the gyro and the star tracker are both dead for 20 s. The error grows to about 0.13°.</li>
+    <li>From 220 s the star tracker is knocked 5° out of line. The network notices, and the error stays below 0.1°.</li>
+    <li>After 280 s all is well again, but the network takes its time to trust the star tracker. The error is about 0.2° for a while.</li>
+    <li>Press <b>Load</b> and fly it again with <code>Fault-tolerant, integrate-and-fire</code>, the first network. The knocked star tracker fools it by about 3.7°.</li>
+    <li>Then try <code>Fair Kalman filter, star catalogue</code>. In this flight it does as well as the network, and it recovers faster at the end.</li>
   </ol>
-  <p>Neither is best at everything. You can also break sensors yourself in the <b>Faults</b> panel.</p>
+  <p>One flight proves little. Over 2,880 flights the two are level most of the time, and the network's large errors are about half as large. You can also break sensors yourself in the <b>Faults</b> panel.</p>
 </section>
 
 <section id="yours" class="try">
@@ -214,7 +216,9 @@ cubesat-adcs app</pre>
       <tr><td>Learned, no memory / recurrent / transformer</td><td>Neural networks that decide how far to trust each sensor</td><td>About twice the Kalman filter's error in normal flight. Fewer large errors with the kinds of fault they trained on, but unfamiliar faults can throw them off completely.</td></tr>
       <tr><td>Learned, spiking</td><td>The same with spiking neurons</td><td>An extra chart shows its neurons fire.</td></tr>
       <tr><td>Kalman filter with spiking star tracker</td><td>The Kalman filter, with spiking networks that read the star camera</td><td>Only for CubeSats with a star camera. Best with a noisy one.</td></tr>
-      <tr><td>Fault-tolerant</td><td>Networks that trained with sensors that are missing, fail, lie and return</td><td>Best when the gyro fails. Only in <code>failing_sensors</code>. A star tracker that is knocked out of line fools them.</td></tr>
+      <tr><td>Spiking, one or two AKD1500s</td><td>A Kalman filter with spiking networks that read the star camera and decide which sensor to trust</td><td>Best when sensors fail or lie. Only in <code>failing_sensors</code>. Made to fit BrainChip's chip.</td></tr>
+      <tr><td>Fair Kalman filter</td><td>The same physics without a network</td><td>The one to compare them with. Only in <code>failing_sensors</code>.</td></tr>
+      <tr><td>Fault-tolerant</td><td>Networks that trained with sensors that are missing, fail, lie and return</td><td>The first try, kept for comparison. Only in <code>failing_sensors</code>. A star tracker that is knocked out of line fools them.</td></tr>
     </tbody>
   </table></div>
   <p>The learned filters appear only for CubeSats with the sensors and the control rate they were trained with, such as <code>demo</code>.</p>
@@ -343,10 +347,10 @@ if __name__ == "__main__":  # worker processes import this file
 
 <section id="chip">
   <h2>AKD1500 chip</h2>
-  <p>The spiking star tracker is built for BrainChip's AKD1500. One command packs it and compares every spike with BrainChip's own software. You don't need the chip for this.</p>
+  <p>Two whole systems, star tracker and attitude together, are built for BrainChip's AKD1500: one for a single chip and one for two. One command packs them and compares every spike with BrainChip's own software. You don't need the chip for this.</p>
   <pre>pip install -e .[akida]
 cubesat-adcs akida runs/akida</pre>
-  <p>On a computer with the chip, <code>deploy/akd1500.py</code> finds the stars in raw images. The network that names them is too large for this chip and runs on an ordinary processor. The script needs only Akida, NumPy and Pillow:</p>
+  <p>On a computer with the chip, <code>deploy/akd1500.py</code> finds the stars in raw images. The script needs only Akida, NumPy and Pillow:</p>
   <pre>python deploy/akd1500.py run runs/akida/star_picker.npz image.png</pre>
   <p>Add <code>--simulate</code> to try it without the chip. It has not run on a real chip yet, so its speed and power there are unknown.</p>
 </section>

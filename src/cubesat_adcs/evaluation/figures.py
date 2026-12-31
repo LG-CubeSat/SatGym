@@ -105,8 +105,8 @@ def outages(parts: Path, path: Path) -> None:
 
     from cubesat_adcs.evaluation.robust import PASSING
 
-    fig = Figure(figsize=(12, 5.6), layout="constrained")
-    axes = fig.subplots(2, 4, sharex=True, sharey=True)
+    fig = Figure(figsize=(10.5, 7.6), layout="constrained")
+    axes = fig.subplots(3, 3, sharex=True, sharey=True)
     for ax, case in zip(axes.flat, PASSING, strict=True):
         file = parts / f"{case.replace(' ', '_').replace(',', '')}.pt"
         about, data, names = torch.load(file, weights_only=True)
@@ -131,7 +131,7 @@ def outages(parts: Path, path: Path) -> None:
         ax.yaxis.set_minor_formatter(NullFormatter())
         ax.grid(axis="y", color=GRID, lw=0.8)
         ax.set_title(case[0].upper() + case[1:], loc="left", fontsize=10.5, color=INK)
-    for ax in axes[1]:
+    for ax in axes[-1]:
         ax.set_xlabel("Seconds", color=MUTED, fontsize=9)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside upper left", ncols=3, frameon=False, labelcolor=INK)

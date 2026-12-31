@@ -326,6 +326,52 @@ def versus(parts: Path, pairs: list[tuple[str, str]], draws: int = 4000) -> list
     return rows
 
 
+def shared(parts: Path, pairs: list[tuple[str, str]], draws: int = 400) -> list[dict]:
+    """The errors of the first method of each pair as a share of the second one's, only at moments
+    when both have an answer: the geometric mean over all cases, and the range as in ``versus``.
+
+    A method that answers less often may leave out the hard moments, and this takes that away."""
+    flown = []
+    for case in CASES:
+        about, data, names = torch.load(parts / f"{_file(case)}.pt", weights_only=True)
+        time = torch.arange(1, data.shape[1] + 1) * about["dt"]
+        during = (time > 20) & (time <= 40) if case in PASSING else time > 10
+        flown.append((data[:, during], names))
+    craft = data.shape[2]
+    g = torch.Generator().manual_seed(0)
+    draw = [
+        torch.arange(craft),
+        *(torch.randint(craft, (craft,), generator=g) for _ in range(draws)),
+    ]
+    rows = []
+    for one, other in pairs:
+        for what, part in {"Median error": 0.5, "95% error": 0.95}.items():
+            ratios = torch.zeros(len(draw), len(flown), dtype=torch.float64)
+            for j, (d, names) in enumerate(flown):
+                a, b = d[names.index(one)], d[names.index(other)]
+                for i, who in enumerate(draw):
+                    x, y = a[:, who], b[:, who]
+                    both = (x[..., 2] > 0) & (y[..., 2] > 0)
+                    x, y = (z[..., 0][both].quantile(part).log() for z in (x, y))
+                    ratios[i, j] = x - y
+            ratios = ratios.mean(1).exp()
+            low, high = ratios[1:].quantile(torch.tensor([0.025, 0.975]).double())
+            rows.append(
+                {"method": one, "against": other, "measure": what, "ratio": ratios[0].item(),
+                 "low": low.item(), "high": high.item()}
+            )  # fmt: skip
+    return rows
+
+
+def _shared_table(rows: list[dict]) -> str:
+    lines = ["| Method | Against | Measure | Ratio, 95% range |", "|---" * 4 + "|"]
+    for r in rows:
+        ratio = f"{r['ratio']:.2f} ({r['low']:.2f} to {r['high']:.2f})"
+        who = f"{TITLES[r['method']]} | {TITLES[r['against']]}"
+        lines.append(f"| {who} | {r['measure']} | {ratio} |")
+    return "\n".join(lines)
+
+
 def _versus_table(rows: list[dict]) -> str:
     lines = ["| Method | Against | Measure | Method | Against | Difference, 95% range |"]
     lines.append("|---" * 6 + "|")
@@ -389,8 +435,9 @@ def main() -> None:
     data = {"craft": a.craft * a.batches, "seconds": a.seconds, "first": a.first, "rows": rows}
     have = {r["method"] for r in rows}
     pairs = [(k, o) for k in SYSTEMS for o in ("free_catalog", f"free_{k}", f"plain_{k}")]
-    pairs = [p for p in pairs if have.issuperset(p)]
+    pairs = [p for p in [*pairs, tuple(reversed(SYSTEMS))] if have.issuperset(p)]
     if pairs:
+        data["shared"] = shared(parts, pairs)
         data["versus"] = versus(parts, pairs)
     text = json.dumps(data, indent=1) + "\n"
     (a.out / "robust.json").write_text(text, encoding="utf-8", newline="\n")

@@ -90,7 +90,7 @@ conditions (new fault types, faster tumbling, other orbits) were never trained o
   When tumbling it got worse, from 4.2 to 6.5 degrees at the severe level. 17% of its neurons fire at a step.
   The other networks were not trained again. Each case flies only 32 craft, so see the larger test and the
   design in [spiking network](spiking.md).
-- **The [spiking star tracker](star_spiking.md)** and the [estimator for failing sensors](robust_estimator.md) have their own pages.
+- **The [spiking star tracker](star_spiking.md)** and the [systems for AKD1500 chips](akd1500_systems.md) have their own pages.
 - **The star CNN no longer works on the default camera.** Since 29 December 2026 that camera has lasting defects like a real one.
   The CNN learned on the cleaner one, where its error was about 3 degrees, and was not trained again.
 
