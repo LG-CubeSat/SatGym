@@ -1,6 +1,6 @@
 import torch
 
-from cubesat_adcs.evaluation import results, robust
+from satgym.evaluation import results, robust
 
 
 def test_comparisons_pair_the_same_spacecraft(tmp_path, monkeypatch):

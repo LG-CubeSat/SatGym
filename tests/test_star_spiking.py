@@ -11,22 +11,22 @@ import numpy as np
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.determination import MEKF
-from cubesat_adcs.algorithms.determination.star_tracker import CatalogTracker, Spots, calibration
-from cubesat_adcs.algorithms.library import has_spiking_tracker, models_dir
-from cubesat_adcs.algorithms.neural.star_namer import NamedStars, StarNamer, StarSpots
-from cubesat_adcs.algorithms.neural.star_picker import PickedSpots, StarPicker, picker_loss
-from cubesat_adcs.algorithms.neural.star_training import (
+from satgym import frames as F
+from satgym.algorithms.design import Design, Mission
+from satgym.algorithms.determination import MEKF
+from satgym.algorithms.determination.star_tracker import CatalogTracker, Spots, calibration
+from satgym.algorithms.library import has_spiking_tracker, models_dir
+from satgym.algorithms.neural.star_namer import NamedStars, StarNamer, StarSpots
+from satgym.algorithms.neural.star_picker import PickedSpots, StarPicker, picker_loss
+from satgym.algorithms.neural.star_training import (
     load_namer,
     load_picker,
     save_namer,
     spiking_star_tracker,
 )
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.evaluation.bench import CAMERA, sky_images
-from cubesat_adcs.simulation import Simulation
+from satgym.config import ScenarioTemplate
+from satgym.evaluation.bench import CAMERA, sky_images
+from satgym.simulation import Simulation
 
 TINY = {"side": 64, "shape": ((4, 5, 2), (8, 3, 2), (8, 1, 1))}
 shipped = pytest.mark.skipif(not has_spiking_tracker(), reason="no trained weights")

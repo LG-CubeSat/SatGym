@@ -5,9 +5,9 @@ import math
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.evaluation.bench import sky_images
-from cubesat_adcs.optics import defects
+from satgym import frames as F
+from satgym.evaluation.bench import sky_images
+from satgym.optics import defects
 
 SWITCHES = {
     "corner_blur_px": 4,

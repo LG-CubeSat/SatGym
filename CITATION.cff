@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: If you use SatGym in your work, please cite it.
+title: "SatGym: a CubeSat attitude simulator and learning environment"
+type: software
+authors:
+  - name: LG CubeSat
+version: 0.1.0
+license: MIT
+repository-code: https://github.com/LG-CubeSat/SatGym
+keywords:
+  - CubeSat
+  - attitude determination and control
+  - star tracker
+  - simulation
+  - spiking neural networks

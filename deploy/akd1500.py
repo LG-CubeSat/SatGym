@@ -2,7 +2,7 @@
 
 Keep PyTorch out of this file: on Windows it cannot share a process with Akida.
 
-    cubesat-adcs akida runs/akida                                 # writes star_snn.npz, then runs build
+    satgym akida runs/akida                                 # writes star_snn.npz, then runs build
     python deploy/akd1500.py build runs/akida/star_snn.npz        # makes star_snn.fbz, no chip needed
     python deploy/akd1500.py run runs/akida/star_snn.npz sky.png  # on a computer with the chip
     python deploy/akd1500.py run runs/akida/star_snn.npz sky.png --simulate
@@ -197,7 +197,7 @@ def attitude(potential: np.ndarray, net) -> tuple[np.ndarray, np.ndarray]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("do", choices=["build", "run"])
-    parser.add_argument("net", type=Path, help="The .npz written by cubesat-adcs akida.")
+    parser.add_argument("net", type=Path, help="The .npz written by satgym akida.")
     parser.add_argument("images", type=Path, nargs="*", help="Raw 16-bit PNG files, for run.")
     parser.add_argument("--simulate", action="store_true", help="Run without a chip.")
     a = parser.parse_args()

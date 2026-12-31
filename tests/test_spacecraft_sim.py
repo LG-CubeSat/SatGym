@@ -3,10 +3,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cubesat_adcs.config.schema import Magnetorquers
-from cubesat_adcs.physics.actuators import TorquerDriver, valve_times
-from cubesat_adcs.physics.pool import SimPool, WorkerError
-from cubesat_adcs.physics.spacecraft_sim import SpacecraftSim, reference_radius, rotate
+from satgym.config.schema import Magnetorquers
+from satgym.physics.actuators import TorquerDriver, valve_times
+from satgym.physics.pool import SimPool, WorkerError
+from satgym.physics.spacecraft_sim import SpacecraftSim, reference_radius, rotate
 
 DEMO = Path(__file__).parents[1] / "configs/scenarios/demo_detumble.yaml"
 AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -218,8 +218,8 @@ def test_workers_stop_when_the_parent_is_killed(tmp_path):
     script = tmp_path / "main.py"
     script.write_text(
         "import os, signal, torch\n"
-        "from cubesat_adcs.config import load_scenario\n"
-        "from cubesat_adcs.physics.pool import SimPool\n"
+        "from satgym.config import load_scenario\n"
+        "from satgym.physics.pool import SimPool\n"
         "if __name__ == '__main__':\n"
         f"    s = load_scenario({str(DEMO)!r})\n"
         "    pool = SimPool([s] * 3, workers=3)\n"

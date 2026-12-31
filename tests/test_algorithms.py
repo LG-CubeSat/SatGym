@@ -3,11 +3,11 @@ import math
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.algorithms.base import Estimate, Estimator
-from cubesat_adcs.algorithms.control import Autopilot, Pointing, Target
-from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.determination import (
+from satgym import frames as F
+from satgym.algorithms.base import Estimate, Estimator
+from satgym.algorithms.control import Autopilot, Pointing, Target
+from satgym.algorithms.design import Design, Mission
+from satgym.algorithms.determination import (
     MEKF,
     CatalogTracker,
     FreeBodyMEKF,
@@ -16,12 +16,12 @@ from cubesat_adcs.algorithms.determination import (
     quest,
     triad,
 )
-from cubesat_adcs.algorithms.onboard import FieldModel, Navigator, References
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.optics.renderer import Renderer
-from cubesat_adcs.optics.scene import Scene
-from cubesat_adcs.sensors.bank import Observation, Reading
-from cubesat_adcs.simulation import Simulation
+from satgym.algorithms.onboard import FieldModel, Navigator, References
+from satgym.config import ScenarioTemplate
+from satgym.optics.renderer import Renderer
+from satgym.optics.scene import Scene
+from satgym.sensors.bank import Observation, Reading
+from satgym.simulation import Simulation
 
 CLEAN = ScenarioTemplate({"include": "preset:train_3u", "faults": []})
 DESIGN = Design.from_template(CLEAN)

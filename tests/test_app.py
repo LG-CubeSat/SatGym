@@ -10,9 +10,9 @@ from PIL import Image
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from cubesat_adcs.app.server import create_app
-from cubesat_adcs.app.session import controllers_for
-from cubesat_adcs.config import ScenarioTemplate
+from satgym.app.server import create_app
+from satgym.app.session import controllers_for
+from satgym.config import ScenarioTemplate
 
 ROOT = Path(__file__).parents[1]
 
@@ -40,17 +40,16 @@ def text(name):
 
 
 def test_pages_and_listings(client):
-    assert "CubeSat simulator" in client.get("/").text
+    assert "<h1>SatGym</h1>" in client.get("/").text
     for path in ("app.js", "views.js", "charts.js", "style.css", "vendor/three.module.js"):
         assert client.get(f"/{path}").status_code == 200
     names = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"]}
     assert {"demo_detumble", "leo_all_sensors"} <= names
-    progress = client.get("/api/progress").json()
-    assert {p["status"] for p in progress["phases"]} <= {"done", "active", "next"}
-    assert all(c["passed"] for c in progress["validation"]["checks"])
-    assert {r["method"] for r in progress["spiking"]["results"]} >= {"Learned, spiking", "TRIAD"}
-    assert {"nominal", "degraded", "severe", "held_out"} < set(progress["star_tracker"][0])
-    assert any(r["case"] == "gyro silent" for r in progress["fault_tolerance"])
+    results = client.get("/api/results").json()
+    assert all(c["passed"] for c in results["validation"]["checks"])
+    assert {r["method"] for r in results["spiking"]["results"]} >= {"Learned, spiking", "TRIAD"}
+    assert {"nominal", "degraded", "severe", "held_out"} < set(results["star_tracker"][0])
+    assert any(r["case"] == "gyro silent" for r in results["fault_tolerance"])
     for plot in ("spiking", "defects", "outages"):
         assert client.get(f"/api/plots/{plot}.png").status_code == 200
     assert client.get("/api/plots/..%2f..%2fpyproject.toml").status_code == 404
@@ -65,7 +64,7 @@ def test_the_guide_matches_the_app(client):
     assert parts == set(re.findall(r'<a href="#([^"]+)"', page))
     known = {s["name"] for s in client.get("/api/scenarios").json()["scenarios"]}
     runs = [dict(parse_qsl(unescape(r))) for r in re.findall(r'class="run" href="#([^"]+)"', page)]
-    assert len(runs) == 5
+    assert len(runs) == 6
     for run in runs:
         scenario = ScenarioTemplate.load(f"configs/scenarios/{run['scenario']}.yaml").sample(0)
         assert run["scenario"] in known
@@ -161,10 +160,10 @@ def test_camera_settings_can_be_changed(client):
 def test_the_mock_camera_file_lists_every_setting():
     import yaml
 
-    from cubesat_adcs.app.camera_settings import describe
-    from cubesat_adcs.config.schema import StarCamera
+    from satgym.app.camera_settings import describe
+    from satgym.config.schema import StarCamera
 
-    preset = yaml.safe_load((ROOT / "src/cubesat_adcs/presets/camera_mock.yaml").read_text("utf-8"))
+    preset = yaml.safe_load((ROOT / "src/satgym/presets/camera_mock.yaml").read_text("utf-8"))
     listed = preset["spacecraft"]["sensors"]["camera"]
     assert set(listed) == set(StarCamera.model_fields)
     assert describe(StarCamera(type="star_camera"))
@@ -202,7 +201,7 @@ def test_inject_and_clear_faults_live(client):
 
 
 def test_the_app_notices_that_it_is_outdated(client, monkeypatch):
-    from cubesat_adcs.app import server
+    from satgym.app import server
 
     assert client.get("/api/version").json()["outdated"] is False
     monkeypatch.setattr(server, "code_version", lambda: "newer")
@@ -216,7 +215,7 @@ def test_starting_twice_never_opens_an_outdated_app(reply, monkeypatch):
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
-    from cubesat_adcs.app import server
+    from satgym.app import server
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):

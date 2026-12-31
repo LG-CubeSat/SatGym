@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from cubesat_adcs.evaluation.throughput import Sim, spice_isolation
-from cubesat_adcs.physics.bsk_compat import illumination
+from satgym.evaluation.throughput import Sim, spice_isolation
+from satgym.physics.bsk_compat import illumination
 
 
 @pytest.fixture(scope="module")

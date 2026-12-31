@@ -10,11 +10,11 @@ import numpy as np
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.algorithms.library import models_dir
-from cubesat_adcs.algorithms.neural.spiking_tracker import SpikingStarNet, StarImages, to_bytes
-from cubesat_adcs.algorithms.neural.tracker import NeuralTracker
-from cubesat_adcs.algorithms.neural.training import load_tracker, save_model
+from satgym import frames as F
+from satgym.algorithms.library import models_dir
+from satgym.algorithms.neural.spiking_tracker import SpikingStarNet, StarImages, to_bytes
+from satgym.algorithms.neural.tracker import NeuralTracker
+from satgym.algorithms.neural.training import load_tracker, save_model
 
 SCRIPT = Path(__file__).parents[1] / "deploy" / "akd1500.py"
 SMALL = ((4, 5, 2, False), (8, 3, 2, True), (8, 3, 1, False), (4, 1, 1, False))

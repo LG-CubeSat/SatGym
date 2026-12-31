@@ -2,7 +2,7 @@
 name: docker-cuda
 on:
   push:
-    branches: [main, simulator]
+    branches: [main]
     paths: ["docker/**", "pyproject.toml", ".github/workflows/docker-cuda.yml"]
   workflow_dispatch:
 permissions:
@@ -15,12 +15,12 @@ jobs:
       - name: Make room for the image
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
       - uses: actions/checkout@v5
-      - run: docker build -f docker/Dockerfile -t cubesat-adcs:cuda --build-arg TORCH=cu134 .
+      - run: docker build -f docker/Dockerfile -t satgym:cuda --build-arg TORCH=cu134 .
       - name: PyTorch was built for CUDA
         run: >
-          docker run --rm --entrypoint python cubesat-adcs:cuda
+          docker run --rm --entrypoint python satgym:cuda
           -c "import torch; print(torch.__version__); assert torch.version.cuda"
       - name: GPU kernels, on the CPU
         run: >
-          docker run --rm --entrypoint pytest cubesat-adcs:cuda
+          docker run --rm --entrypoint pytest satgym:cuda
           -n 4 -q -p no:cacheprovider tests/test_gpu_physics.py

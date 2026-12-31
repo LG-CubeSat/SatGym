@@ -6,14 +6,14 @@ import torch
 from PIL import Image
 from typer.testing import CliRunner
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.algorithms.control import BDot
-from cubesat_adcs.cli import app
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.config.faults import FAULT_TYPES
-from cubesat_adcs.data import FrameDataset, LiveSequences, SequenceDataset, TrajectoryStore, record
-from cubesat_adcs.data.store import split_trajectories
-from cubesat_adcs.simulation import Simulation
+from satgym import frames as F
+from satgym.algorithms.control import BDot
+from satgym.cli import app
+from satgym.config import ScenarioTemplate
+from satgym.config.faults import FAULT_TYPES
+from satgym.data import FrameDataset, LiveSequences, SequenceDataset, TrajectoryStore, record
+from satgym.data.store import split_trajectories
+from satgym.simulation import Simulation
 
 FAULTS = [
     {"type": "bias", "targets": ["gyro"], "ramp_s": 1, "start_s": 0.4},

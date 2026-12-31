@@ -5,16 +5,16 @@ import numpy as np
 import pytest
 import torch
 
-from cubesat_adcs import frames as F
-from cubesat_adcs.algorithms.base import Estimator
-from cubesat_adcs.algorithms.design import Design, Mission
-from cubesat_adcs.algorithms.gyro import GyroGuard
-from cubesat_adcs.algorithms.library import CELLS, estimators
-from cubesat_adcs.algorithms.neural import training
-from cubesat_adcs.algorithms.neural.cells import make_cell
-from cubesat_adcs.algorithms.neural.fusion import Evidence, FusionNet, NeuralFusion
-from cubesat_adcs.algorithms.neural.tracker import NeuralTracker, StarNet, nearest_rotation
-from cubesat_adcs.algorithms.neural.training import (
+from satgym import frames as F
+from satgym.algorithms.base import Estimator
+from satgym.algorithms.design import Design, Mission
+from satgym.algorithms.gyro import GyroGuard
+from satgym.algorithms.library import CELLS, estimators
+from satgym.algorithms.neural import training
+from satgym.algorithms.neural.cells import make_cell
+from satgym.algorithms.neural.fusion import Evidence, FusionNet, NeuralFusion
+from satgym.algorithms.neural.tracker import NeuralTracker, StarNet, nearest_rotation
+from satgym.algorithms.neural.training import (
     blank_evidence,
     check_fusion,
     collect,
@@ -22,8 +22,8 @@ from cubesat_adcs.algorithms.neural.training import (
     save_model,
     train_fusion,
 )
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.simulation import Simulation
+from satgym.config import ScenarioTemplate
+from satgym.simulation import Simulation
 
 CLEAN = ScenarioTemplate({"include": "preset:train_3u", "faults": []})
 
@@ -89,9 +89,9 @@ def test_spikes_are_all_or_nothing_and_never_constant():
 
 
 def test_no_neuron_of_the_shipped_spiking_filter_is_stuck():
-    from cubesat_adcs.algorithms.library import models_dir
-    from cubesat_adcs.algorithms.neural.fusion import NeuralFusion
-    from cubesat_adcs.algorithms.neural.training import load_fusion
+    from satgym.algorithms.library import models_dir
+    from satgym.algorithms.neural.fusion import NeuralFusion
+    from satgym.algorithms.neural.training import load_fusion
 
     net = load_fusion(models_dir() / "fusion_spiking.pt")
     template = ScenarioTemplate({"include": "preset:train_fusion"})
@@ -208,7 +208,7 @@ def test_image_cells_find_the_light():
 
 def test_made_up_skies_look_like_rendered_ones():
     """Bright stars land in the same cells with the same light."""
-    from cubesat_adcs.algorithms.neural.tracker import StarPatterns
+    from satgym.algorithms.neural.tracker import StarPatterns
     from test_algorithms import CAMERA, sky
 
     camera = CAMERA.model_copy(update={"principal_offset_px": [0.0, 0.0]})
@@ -233,7 +233,7 @@ def test_made_up_skies_look_like_rendered_ones():
 def test_onnx_gives_the_same_answers(name, tmp_path):
     ort = pytest.importorskip("onnxruntime")
     pytest.importorskip("onnxscript")
-    from cubesat_adcs.algorithms.neural.export import PARTS, export_fusion, export_tracker
+    from satgym.algorithms.neural.export import PARTS, export_fusion, export_tracker
 
     torch.manual_seed(0)
     if name == "cnn":
@@ -272,7 +272,7 @@ def test_the_library_offers_what_fits():
 
 
 def test_field_start_admits_to_competing_guesses():
-    from cubesat_adcs.algorithms.determination.field_start import GUESSES, FieldStart
+    from satgym.algorithms.determination.field_start import GUESSES, FieldStart
 
     start = FieldStart(1, torch.eye(3).double(), 1e-3, 1e-3, 1e-3)
     start.begun[:] = True
@@ -297,7 +297,7 @@ def test_field_start_admits_to_competing_guesses():
 def test_the_app_reads_benchmark_results(tmp_path):
     import json
 
-    from cubesat_adcs.app.server import benchmark
+    from satgym.app.server import benchmark
 
     assert benchmark([tmp_path]) == []
     rows = [
@@ -319,7 +319,7 @@ def test_the_app_reads_benchmark_results(tmp_path):
 
 
 def test_benchmark_flies_and_reports():
-    from cubesat_adcs.evaluation import bench
+    from satgym.evaluation import bench
 
     rows = bench.run_estimators("tumbling", "nominal", 2)
     assert {"triad", "quest", "mekf"} <= {r["method"] for r in rows}
@@ -331,7 +331,7 @@ def test_benchmark_flies_and_reports():
 
 
 def test_any_trained_filter_is_found(tmp_path, monkeypatch):
-    monkeypatch.setenv("CUBESAT_ADCS_MODELS", str(tmp_path))
+    monkeypatch.setenv("SATGYM_MODELS", str(tmp_path))
     for name in ("mine", "gru"):
         save_model(tmp_path / f"fusion_{name}.pt", FusionNet(4, 0.02, "gru", width=16))
     names = list(estimators(Design.from_template(CLEAN)))
@@ -343,7 +343,7 @@ def test_any_trained_filter_is_found(tmp_path, monkeypatch):
 
 def test_bdot_waits_for_a_quiet_sample_when_control_is_faster():
     """The 3U runs control at 50 Hz and its magnetometer at 20 Hz."""
-    from cubesat_adcs.algorithms.control import BDot
+    from satgym.algorithms.control import BDot
 
     slow = CLEAN.override({"attitude": {"omega_rad_s": [0.0, 0.035, 0.0]}})
     crew = [slow.sample(i) for i in (1, 2)]
@@ -359,7 +359,7 @@ def test_bdot_waits_for_a_quiet_sample_when_control_is_faster():
 
 
 def test_strong_coils_hide_the_magnetometer():
-    from cubesat_adcs.algorithms.determination import SingleFrame
+    from satgym.algorithms.determination import SingleFrame
 
     lg = ScenarioTemplate({"include": "preset:train_lg", "faults": []})
     crew = [lg.sample(1)]
@@ -373,9 +373,9 @@ def test_strong_coils_hide_the_magnetometer():
 
 
 def test_lost_craft_with_wheels_searches_by_turning():
-    from cubesat_adcs.algorithms.base import Estimate
-    from cubesat_adcs.algorithms.control import Pointing, Target
-    from cubesat_adcs.algorithms.onboard import Navigator
+    from satgym.algorithms.base import Estimate
+    from satgym.algorithms.control import Pointing, Target
+    from satgym.algorithms.onboard import Navigator
 
     crew = [CLEAN.sample(1)]
     design = Design.from_template(CLEAN)
@@ -394,7 +394,7 @@ def test_lost_craft_with_wheels_searches_by_turning():
 
 
 def test_filter_gives_way_to_a_star_tracker_the_others_agree_with():
-    from cubesat_adcs.algorithms.determination import MEKF
+    from satgym.algorithms.determination import MEKF
 
     calm = CLEAN.override({"attitude": {"omega_rad_s": [0.0, 0.0, 0.0]}})
     design = Design.from_template(calm)
@@ -419,9 +419,9 @@ def test_filter_gives_way_to_a_star_tracker_the_others_agree_with():
 
 @pytest.mark.parametrize("target", ["sun", "inertial"])
 def test_every_estimator_can_fly_the_autopilot(target, tmp_path, monkeypatch):
-    from cubesat_adcs.algorithms.control import Autopilot, Pointing, Target
+    from satgym.algorithms.control import Autopilot, Pointing, Target
 
-    monkeypatch.setenv("CUBESAT_ADCS_MODELS", str(tmp_path))
+    monkeypatch.setenv("SATGYM_MODELS", str(tmp_path))
     save_model(tmp_path / "fusion_gru.pt", FusionNet(4, 0.02, "gru", width=16))
     design, crew = Design.from_template(CLEAN), [CLEAN.sample(i) for i in (1, 2)]
     goal = F.normalize(torch.ones(2, 4).double())
@@ -439,7 +439,7 @@ def test_every_estimator_can_fly_the_autopilot(target, tmp_path, monkeypatch):
 
 
 def test_benchmark_survives_and_names_a_crashed_case(tmp_path, monkeypatch):
-    from cubesat_adcs.evaluation import bench
+    from satgym.evaluation import bench
 
     class Pool:  # runs in this process, so that the patch below counts
         def __init__(self, jobs): ...
@@ -472,7 +472,7 @@ def test_benchmark_survives_and_names_a_crashed_case(tmp_path, monkeypatch):
 
 def test_shipped_filters_know_their_time_step():
     """They once believed in steps 2.5 times too long, and turned that much too far on the gyro."""
-    from cubesat_adcs.algorithms.neural.training import FLIGHTS, load_fusion
+    from satgym.algorithms.neural.training import FLIGHTS, load_fusion
 
     dt = 1 / ScenarioTemplate(FLIGHTS).sample(0).timing.control_hz
     paths = sorted((Path(training.__file__).parents[2] / "models").glob("fusion_*.pt"))

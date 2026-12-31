@@ -12,8 +12,8 @@ import numpy as np
 from bsk_rl import act, data, obs, sats, scene
 from bsk_rl.sim import fsw
 
-from cubesat_adcs.config import ScenarioTemplate
-from cubesat_adcs.rl.bskrl import dynamics, sat_args
+from satgym.config import ScenarioTemplate
+from satgym.rl.bskrl import dynamics, sat_args
 
 
 def main() -> None:

@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SatGym guide</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='5' y='3' width='6' height='10' fill='%23338ced'/><path d='M0 6h4v4H0zM12 6h4v4h-4z' fill='%239c9c9c'/></svg>">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip" href="#start">Skip to the guide</a>
+<nav aria-label="Contents">
+  <strong>SatGym guide</strong>
+  <p>First steps</p>
+  <a href="#start">Start the app</a>
+  <a href="#screen">The screen</a>
+  <a href="#flight">How a flight works</a>
+  <p>Try it</p>
+  <a href="#break">1. Break a sensor</a>
+  <a href="#point">2. Point at the Earth</a>
+  <a href="#detumble">3. Stop a tumble</a>
+  <a href="#stars">4. Look at the stars</a>
+  <a href="#failing">5. Lose the sensors</a>
+  <a href="#yours">6. Fly your own CubeSat</a>
+  <a href="#scheduled">7. Faults that happen alone</a>
+  <p>The app</p>
+  <a href="#controls">Every control</a>
+  <a href="#reading">Reading the screen</a>
+  <a href="#attitude">Attitude methods</a>
+  <a href="#controllers">Controllers</a>
+  <a href="#sensors">Sensors</a>
+  <a href="#faults">Faults</a>
+  <a href="#camera">Star camera</a>
+  <a href="#cubesats">CubeSat values</a>
+  <a href="#scenarios">Scenario files</a>
+  <a href="#results">Results page</a>
+  <p>Code</p>
+  <a href="#terminal">Terminal</a>
+  <a href="#python">Python</a>
+  <a href="#rl">Reinforcement learning</a>
+  <a href="#data">Saved data</a>
+  <a href="#extend">Add your own</a>
+  <a href="#chip">AKD1500 chip</a>
+  <p>Reference</p>
+  <a href="#conventions">Frames and units</a>
+  <a href="#limits">What is not modelled</a>
+  <a href="#trouble">If something goes wrong</a>
+  <a href="#words">Words</a>
+</nav>
+<main>
+<header>
+  <h1>SatGym guide</h1>
+  <p class="lead">Fly a small satellite in your browser, see how well it knows where it points, and break its sensors to find out what happens.</p>
+</header>
+
+<section id="start">
+  <h2>Start the app</h2>
+  <ol>
+    <li><strong>On Windows, double-click <code>start_app.bat</code></strong> in the project folder. Anywhere else, run <code>satgym app</code> from the project folder.</li>
+    <li>Your browser opens <a href="http://127.0.0.1:8050/">http://127.0.0.1:8050</a>. Only this computer can reach it.</li>
+    <li>A demo satellite starts tumbling, and its coils begin to slow it down.</li>
+  </ol>
+  <p>To stop, close the terminal window or press Ctrl+C in it. Closing the browser tab leaves the simulation running, and opening the address again catches up with it.</p>
+  <details>
+    <summary>First time on a new computer</summary>
+    <p>You need Python 3.11 or newer.</p>
+    <pre>git clone https://github.com/LG-CubeSat/SatGym.git
+cd SatGym
+pip install -e .
+satgym fetch     # about 130 MB of star, gravity and ephemeris data, once
+satgym app</pre>
+    <p>To use another port, run <code>satgym app --port 8051</code>. <code>--no-browser</code> starts it without opening a window.</p>
+  </details>
+</section>
+
+<section id="screen">
+  <h2>The screen</h2>
+  <figure class="marked">
+    <img src="screen.jpg" width="1440" height="1228" alt="The app with nine numbered areas, described below">
+    <span style="left: 15.5%; top: 5.2%">1</span>
+    <span style="left: 37.9%; top: 5.2%">2</span>
+    <span style="left: 63.6%; top: 5.2%">3</span>
+    <span style="left: 98.8%; top: 5.2%">4</span>
+    <span style="left: 19.1%; top: 8.7%">5</span>
+    <span style="left: 34.7%; top: 8.7%">6</span>
+    <span style="left: 34%; top: 18.4%">7</span>
+    <span style="left: 97.4%; top: 55.5%">8</span>
+    <span style="left: 49.7%; top: 77.1%">9</span>
+  </figure>
+  <ol class="legend">
+    <li><b>CubeSat.</b> Which satellite flies. <em>Edit CubeSat</em> changes its parts.</li>
+    <li><b>Scenario.</b> The orbit, the date and how the satellite is turning at the start. The <em>seed</em> picks one random version of it, and the same seed always gives the same flight.</li>
+    <li><b>Faults.</b> Opens the panel for breaking sensors, coils and wheels.</li>
+    <li><b>Attitude from.</b> The method that works out where the satellite points.</li>
+    <li><b>Controller.</b> What steers the satellite, if anything.</li>
+    <li><b>Speed, Play and Step.</b> <em>Step</em> moves on by one control step, 0.02 s for the demo satellite.</li>
+    <li><b>Attitude.</b> The satellite with its own axes x, y and z, and arrows to the Sun, the Earth and along the magnetic field. Drag to turn the view, scroll to zoom. The orbit view next to it works the same way.</li>
+    <li><b>Facts and sensors.</b> <em>Attitude error</em> compares the method with the truth, which a real satellite never knows. <em>Error now</em> does the same for each sensor.</li>
+    <li><b>Charts.</b> Everything since the start of the flight.</li>
+  </ol>
+  <div class="note">
+    <p><strong>The chart to watch is "Attitude estimate".</strong> Blue is the real error. Grey is the largest error that the method itself expects. Blue below grey is healthy. <strong>Blue above grey means the satellite is wrong and doesn't know it</strong>, which is the dangerous case.</p>
+  </div>
+</section>
+
+<section id="flight">
+  <h2>How a flight works</h2>
+  <p>A flight is a loop that runs 50 times each simulated second (20 for the <code>lg_3u</code> satellite):</p>
+  <ol>
+    <li><b>Physics.</b> Basilisk moves the satellite along its orbit and turns it, under gravity, drag, sunlight, the Earth's magnetic field and the actuators. It takes 100 steps a second.</li>
+    <li><b>Sensors.</b> Each sensor reads the true state at its own rate, adds its own errors, and delivers the reading a little late.</li>
+    <li><b>Faults.</b> Any active fault changes or removes readings, or weakens an actuator.</li>
+    <li><b>Attitude.</b> The method under "Attitude from" turns the readings into an estimate.</li>
+    <li><b>Control.</b> The controller turns readings and estimate into commands for coils and wheels.</li>
+  </ol>
+  <p>Everything after step 2 sees only what a real flight computer would see: each sensor's newest value, when it was taken, and whether the sensor calls it valid. The true attitude, the hidden sensor errors and the faults are kept apart and used only to score the result.</p>
+  <p>A <b>scenario</b> can contain random values, such as "altitude between 400 and 650 km". The <b>seed</b> settles all of them, so a seed names one exact flight. To compare two methods, fly both with the same scenario and seed.</p>
+</section>
+
+<section id="break" class="try">
+  <h2>1. Break a sensor</h2>
+  <p class="meta">About 2 minutes. The best one to start with.</p>
+  <a class="run" href="#scenario=leo_all_sensors&amp;seed=8&amp;estimator=mekf&amp;controller=none&amp;speed=3">Set this up in the app</a>
+  <p class="by-hand">By hand: scenario <code>leo_all_sensors</code>, seed <code>8</code>, Load, "Attitude from" <code>Kalman filter</code>, controller <code>None</code>, then Play.</p>
+  <ol>
+    <li>Let it fly for about 20 s of simulated time, then press <b>Pause</b>. The attitude error is a few hundredths of a degree.</li>
+    <li>Press <b>Faults</b>. Choose part <code>star tracker</code>, fault <code>Dead</code>, and press <b>Inject</b>.</li>
+    <li>Now part <code>gyro</code>, fault <code>Offset</code>, severity 50%, and <b>Inject</b>. Press <b>Play</b>.</li>
+    <li>Watch "Attitude estimate". The error grows by more than 1° every second and passes 50° after about 40 s, while the filter still expects less than 1°.</li>
+    <li>Press <b>Clear all faults</b>. The star tracker returns, and within 5 s the error is below 0.1°.</li>
+  </ol>
+  <figure><img src="fault.jpg" width="1029" height="677" loading="lazy" alt="The attitude chart, with the error in blue climbing far above the grey expected limit after the two faults"><figcaption>Both faults are active in the shaded part. Blue leaves grey far behind.</figcaption></figure>
+  <p><strong>Then try:</strong> the same with <code>Learned, spiking</code>. It goes wrong too, by about half as much, but its expected limit grows, so it notices that something is off.</p>
+  <p>The moment matters. If the star tracker dies a while before the gyro does, the Kalman filter sometimes catches the bad gyro and stays right.</p>
+</section>
+
+<section id="point" class="try">
+  <h2>2. Point at the Earth</h2>
+  <p class="meta">About 1 minute.</p>
+  <a class="run" href="#scenario=leo_all_sensors&amp;estimator=mekf&amp;controller=nadir&amp;speed=3">Set this up in the app</a>
+  <p class="by-hand">By hand: scenario <code>leo_all_sensors</code>, "Attitude from" <code>Kalman filter</code>, controller <code>Point at the Earth</code>, then Play.</p>
+  <ol>
+    <li>The wheels spin up and turn the satellite until its z axis meets the Earth arrow, after about 80 s of simulated time.</li>
+    <li>In "Wheel speed" you can see the wheels take over the satellite's spin.</li>
+    <li>Switch the controller to <code>Point at the Sun</code>, then <code>Turn 90° and hold</code>, without stopping.</li>
+    <li>Kill one wheel in the <b>Faults</b> panel. The demo has four, so three are left.</li>
+  </ol>
+  <p>Pointing uses the estimate, not the truth. If you break the estimate as in walkthrough 1, the satellite confidently points the wrong way.</p>
+</section>
+
+<section id="detumble" class="try">
+  <h2>3. Stop a tumble</h2>
+  <p class="meta">About 4 minutes, because it covers more than half an hour of flight.</p>
+  <a class="run" href="#scenario=demo_detumble&amp;estimator=none&amp;controller=bdot&amp;speed=1000">Set this up in the app</a>
+  <p class="by-hand">By hand: scenario <code>demo_detumble</code>, "Attitude from" <code>None</code>, controller <code>B-dot</code>, speed <code>Fastest</code>, then Play.</p>
+  <ol>
+    <li>The satellite leaves the rocket turning at 6° per second. Watch "Body rate" fall as the coils push against the Earth's magnetic field.</li>
+    <li>After about 37 minutes of simulated time it turns slower than 1° per second. At the end of the scenario, at 50 minutes, it is near 0.6°.</li>
+    <li>Press <b>Load</b> to start over, and choose <code>Learned detumble (PPO)</code>. It is a small neural network that learned this by practice, and it gets below 1° about 5 minutes earlier.</li>
+  </ol>
+  <p>Coils are weak and cannot slow the spin around the field itself, so this takes a good part of an orbit. Real CubeSats have the same limit.</p>
+</section>
+
+<section id="stars" class="try">
+  <h2>4. Look at the stars</h2>
+  <p class="meta">About 1 minute.</p>
+  <a class="run" href="#scenario=star_camera&amp;seed=8&amp;estimator=mekf&amp;controller=none&amp;speed=3">Set this up in the app</a>
+  <p class="by-hand">By hand: scenario <code>star_camera</code>, seed <code>8</code>, Load, then Play.</p>
+  <ol>
+    <li>A third picture appears: what the star camera sees, with real stars from the Hipparcos catalogue.</li>
+    <li>Tick <b>Mark known stars</b>. Rings show where bright stars should be.</li>
+    <li>Below the image, the spiking star tracker says where the camera points, how far off that is, and how many stars it matched. The small maps show where its neurons fire, from the first layer to the last. It is typically off by a hundredth of a degree or less.</li>
+    <li>Open <b>Camera settings</b>, raise the read noise or add a defect such as satellite trails, and press <b>Apply</b>. The spiking tracker trained with these, so it keeps working long after the image looks bad.</li>
+    <li>Try other seeds. Sometimes the Earth fills the view, and then no star tracker can work.</li>
+  </ol>
+  <figure><img src="stars.jpg" width="923" height="767" loading="lazy" alt="A star camera image with rings around the known stars"></figure>
+  <p>The camera is a stand-in with typical values, not a real product. The app runs slower with it switched on.</p>
+</section>
+
+<section id="failing" class="try">
+  <h2>5. Lose the sensors</h2>
+  <p class="meta">About 3 minutes.</p>
+  <a class="run" href="#scenario=failing_sensors&amp;seed=2&amp;estimator=one_chip&amp;controller=none&amp;speed=3">Set this up in the app</a>
+  <p class="by-hand">By hand: scenario <code>failing_sensors</code>, seed <code>2</code>, Load, "Attitude from" <code>Spiking, one AKD1500</code>, then Play.</p>
+  <ol>
+    <li>This satellite has three magnetometers, Sun sensors, a gyro and a star camera. They fail by themselves, one after another.</li>
+    <li>From 80 s the gyro is dead for 30 s. The error stays at about 0.05°.</li>
+    <li>From 130 s the gyro and the star tracker are both dead for 20 s. The error grows to about 0.13°.</li>
+    <li>From 220 s the star tracker is knocked 5° out of line. The network notices, and the error stays below 0.1°.</li>
+    <li>After 280 s all is well again, but the network takes its time to trust the star tracker. The error is about 0.2° for a while.</li>
+    <li>Press <b>Load</b> and fly it again with <code>Fault-tolerant, integrate-and-fire</code>, an earlier network. The knocked star tracker fools it by about 3.7°.</li>
+    <li>Then try <code>Fair Kalman filter, star catalogue</code>. In this flight it does as well as the network, and it recovers faster at the end.</li>
+  </ol>
+  <p>One flight proves little. Over 2,880 flights the filter has a good answer more often, and the network is better when the star tracker is missing or knocked out of line.</p>
+</section>
+
+<section id="yours" class="try">
+  <h2>6. Fly your own CubeSat</h2>
+  <p class="meta">About 3 minutes.</p>
+  <ol>
+    <li>Press <b>Edit CubeSat</b>, then <b>Start from blank</b>.</li>
+    <li>Give it a name with small letters, numbers, <code>-</code> or <code>_</code>, such as <code>my_6u</code>.</li>
+    <li>Choose a form factor, for example <code>6U</code>. Everything else fills in with grey estimates, each with its reason.</li>
+    <li>Type over any value you know. The other estimates follow.</li>
+    <li>Press <b>Save and fly</b>. It's stored in <code>cubesats/my_6u.yaml</code> and stays in the CubeSat list.</li>
+  </ol>
+  <figure><img src="cubesat.jpg" width="1408" height="993" loading="lazy" alt="The CubeSat form, with given values in white and estimates in grey"><figcaption>White values were given. Dashed grey ones are estimated.</figcaption></figure>
+  <p>You need at least a form factor, a size, a mass or an inertia. Estimates are plausible, not measured, so results are only as good as what you enter.</p>
+</section>
+
+<section id="scheduled" class="try">
+  <h2>7. Faults that happen alone</h2>
+  <p class="meta">About 3 minutes.</p>
+  <a class="run" href="#scenario=demo_faults&amp;estimator=none&amp;controller=bdot&amp;speed=30">Set this up in the app</a>
+  <p class="by-hand">By hand: scenario <code>demo_faults</code>, "Attitude from" <code>None</code>, controller <code>B-dot</code>, speed <code>30x</code>, then Play.</p>
+  <ol>
+    <li>The scenario file schedules its own faults. A yellow line under the controls names the ones that are active, and their rows in the sensor table are marked.</li>
+    <li>The fine Sun sensor is noisier whenever the satellite is in full sunlight, from the start.</li>
+    <li>At 60 s the gyro starts to drift, and reaches full size two minutes later.</li>
+    <li>From 200 s the magnetometer loses samples in bursts for five minutes. B-dot has nothing to work with during a burst.</li>
+    <li>One coil weakens at a random moment between 300 and 900 s.</li>
+    <li>When the tumble first falls below 3° per second, the gyro and accelerometer freeze for 30 s.</li>
+  </ol>
+  <p>Press <b>Edit scenario</b> to see how each of these is written. <a href="#scenarios">Scenario files</a> explains the fields.</p>
+</section>
+
+<section id="controls">
+  <h2>Every control</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Control</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>CubeSat</td><td>Restarts the scenario with this satellite. <em>As in the scenario</em> uses the one that the scenario file describes.</td></tr>
+      <tr><td>Edit CubeSat</td><td>Opens its parameters. Saving a shipped CubeSat makes a copy, so the original stays.</td></tr>
+      <tr><td>Scenario</td><td>Loads another flight.</td></tr>
+      <tr><td>Seed</td><td>Another random version of the same scenario. Press Load after changing it.</td></tr>
+      <tr><td>Load</td><td>Starts the flight again from the beginning.</td></tr>
+      <tr><td>Edit scenario</td><td>Shows the scenario as text. Edits apply when you press Load and are never saved to the file.</td></tr>
+      <tr><td>Camera settings</td><td>Only with a star camera: lens, detector and what is in view. <em>Apply</em> restarts the flight with the new values, and <em>Undo all changes</em> goes back.</td></tr>
+      <tr><td>Faults</td><td>Breaks or repairs parts while the satellite flies.</td></tr>
+      <tr><td>Attitude from, Controller</td><td>Can be changed at any time without starting over. The new method starts knowing nothing.</td></tr>
+      <tr><td>Speed</td><td>How many simulated seconds pass per real second. <em>Actual speed</em> in the facts shows what the computer manages.</td></tr>
+      <tr><td>Play, Step</td><td>Runs, pauses, or moves one control step.</td></tr>
+      <tr><td>fixed to the stars / Earth below</td><td>How the attitude view is held: still in space, or with the Earth always at the bottom.</td></tr>
+      <tr><td>Mark known stars</td><td>Rings around catalogue stars down to magnitude 5.5, placed with the truth.</td></tr>
+      <tr><td>Mark what the spiking tracker sees</td><td>A blue square on each spot it names as a star, a red cross on each spot it rejects.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The speed is limited to 3x with a Kalman filter or a learned filter, because each step takes more computing. This changes how fast you watch, not the results.</p>
+</section>
+
+<section id="reading">
+  <h2>Reading the screen</h2>
+  <h3>Facts</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Line</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>Simulated time</td><td>Time since the start, and the length of the scenario</td></tr>
+      <tr><td>Date (UTC)</td><td>The date inside the simulation. It decides where the Sun, Moon and magnetic field are.</td></tr>
+      <tr><td>Body rate</td><td>How fast the satellite turns, all axes together</td></tr>
+      <tr><td>Over</td><td>Latitude and longitude below the satellite</td></tr>
+      <tr><td>Sunlight</td><td>Full, Partial (the Earth covers part of the Sun) or Eclipse</td></tr>
+      <tr><td>Average power</td><td>Drawn by sensors and actuators</td></tr>
+      <tr><td>Attitude error</td><td>The angle between the estimate and the truth</td></tr>
+      <tr><td>Actual speed</td><td>Simulated seconds per real second</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Sensor table</h3>
+  <p><b>Waiting</b> means that no sample has arrived yet. <b>Valid</b> means the sensor delivers a reading that it believes. <b>No reading</b> is often normal: a fine Sun sensor sees nothing when the Sun is outside its view or in eclipse, and a star tracker gives up while the satellite turns fast or looks towards the Sun, Earth or Moon. A broken sensor can still say Valid. <b>Age</b> is the time since the reading was taken. <b>Error now</b> is how far it is from the truth.</p>
+  <h3>Charts</h3>
+  <p>A shaded band marks the times when any fault was active. Point at a chart to read its values.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Chart</th><th>Shows</th></tr></thead>
+    <tbody>
+      <tr><td>Attitude estimate</td><td>Error and expected limit (3σ) in degrees, on a logarithmic scale. A gap means the method has no answer.</td></tr>
+      <tr><td>Neurons firing</td><td>Only with spiking methods: a sample of neurons from each layer, over time</td></tr>
+      <tr><td>Body rate</td><td>Turn rate about x, y and z</td></tr>
+      <tr><td>Coil dipole</td><td>How hard each magnetic coil is driven</td></tr>
+      <tr><td>Wheel speed</td><td>Each reaction wheel. A wheel at top speed can push no further.</td></tr>
+      <tr><td>Magnetic field</td><td>The true field along the satellite's x, y and z</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="attitude">
+  <h2>Attitude methods</h2>
+  <p>These work out where the satellite points from its sensor readings. <strong>If unsure, use the Kalman filter.</strong> The list shows only methods that suit the satellite's sensors.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Choice</th><th>How it works</th><th>Good to know</th></tr></thead>
+    <tbody>
+      <tr><td>None</td><td>No estimate</td><td>Fastest to watch. Enough for detumbling.</td></tr>
+      <tr><td>TRIAD</td><td>Builds the attitude from two directions, such as Sun and magnetic field</td><td>Has no memory, so it needs both at the same moment.</td></tr>
+      <tr><td>QUEST</td><td>The best fit to all directions at once</td><td>Also without memory. Usually better than TRIAD.</td></tr>
+      <tr><td>Kalman filter</td><td>Follows the gyro and corrects it with every other sensor. It also estimates the gyro's offset and the constant errors of the other sensors.</td><td>The most accurate in normal flight. It refuses readings that are far from what it expects.</td></tr>
+      <tr><td>Learned, no memory / recurrent / transformer</td><td>A neural network decides how far to trust each sensor. The turning itself is computed exactly.</td><td>About twice the Kalman filter's error in normal flight. Fewer large errors with the kinds of fault they trained on, but unfamiliar faults can throw them off completely.</td></tr>
+      <tr><td>Learned, spiking</td><td>The same with spiking neurons</td><td>An extra chart shows its neurons fire.</td></tr>
+      <tr><td>Kalman filter with spiking star tracker</td><td>The Kalman filter, with spiking networks that read the star camera</td><td>Only for CubeSats with a star camera. Best with a noisy one.</td></tr>
+      <tr><td>Spiking, one or two AKD1500s</td><td>Spiking networks read the star camera and judge how noisy each sensor is now. A Kalman filter does the rest.</td><td>Only in <code>failing_sensors</code>. Small enough for BrainChip's chip.</td></tr>
+      <tr><td>Fair Kalman filter</td><td>The same physics as the two above, without a network. It also estimates the turn rate, so it can do without a gyro.</td><td>The one to compare them with. Only in <code>failing_sensors</code>.</td></tr>
+      <tr><td>Fault-tolerant</td><td>Networks trained with sensors that are missing, fail, lie and return</td><td>Earlier designs, kept for comparison. Only in <code>failing_sensors</code>. A star tracker that is knocked out of line fools them.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The learned filters appear only for CubeSats with the sensors and the control rate they were trained with, such as <code>demo</code>.</p>
+</section>
+
+<section id="controllers">
+  <h2>Controllers</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Choice</th><th>What it does</th><th>Needs</th></tr></thead>
+    <tbody>
+      <tr><td>None</td><td>Lets the satellite drift</td><td></td></tr>
+      <tr><td>B-dot</td><td>Drives the coils against the measured change of the magnetic field, which slows any tumble. The coils rest for one step in five so that the magnetometer can be read.</td><td>Coils, magnetometer</td></tr>
+      <tr><td>Learned detumble (PPO)</td><td>A trained network. Faster than B-dot, with more power.</td><td>Coils, magnetometer, gyro</td></tr>
+      <tr><td>Point at the Sun</td><td>Turns z to the Sun. Without wheels, the satellite spins at 6° per second about z and the coils steer the spin, which takes much longer.</td><td>Wheels or coils, and an attitude method</td></tr>
+      <tr><td>Point at the Earth</td><td>Turns z to the Earth and keeps it there around the orbit</td><td>Wheels, and an attitude method</td></tr>
+      <tr><td>Turn 90° and hold</td><td>Makes one quarter turn and stays there</td><td>Wheels, and an attitude method</td></tr>
+    </tbody>
+  </table></div>
+  <p>With wheels, the coils also slowly empty the momentum that the wheels collect. If a pointing controller has no attitude yet, it turns slowly until a sensor finds something.</p>
+</section>
+
+<section id="sensors">
+  <h2>Sensors</h2>
+  <p>The values are those of the <code>demo</code> satellite. They are typical parts, not measurements.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>In the app</th><th>Sensor</th><th>Measures</th><th>Rate</th><th>Errors</th></tr></thead>
+    <tbody>
+      <tr><td>gyro</td><td>Gyroscope</td><td>How fast it turns</td><td>100 Hz</td><td>Offset about 0.06°/s, noise 0.006°/s/√Hz</td></tr>
+      <tr><td>accel</td><td>Accelerometer</td><td>Pushes on the satellite, which are tiny in orbit</td><td>100 Hz</td><td>Noise 1 mm/s²/√Hz</td></tr>
+      <tr><td>mag</td><td>Magnetometer</td><td>The Earth's magnetic field. The satellite's own coils disturb it.</td><td>20 Hz</td><td>Noise 50 nT, offset 500 nT</td></tr>
+      <tr><td>css</td><td>Coarse Sun sensors</td><td>Light on each face, so roughly where the Sun is</td><td>20 Hz</td><td>Noise 1%. The sunlit Earth adds light.</td></tr>
+      <tr><td>fss</td><td>Fine Sun sensor</td><td>Where the Sun is, within 60° of +z</td><td>20 Hz</td><td>Noise 0.1°</td></tr>
+      <tr><td>horizon</td><td>Horizon sensor</td><td>Where the Earth is</td><td>5 Hz</td><td>Noise 0.2°</td></tr>
+      <tr><td>gnss</td><td>GNSS receiver</td><td>Position, speed and time</td><td>1 Hz</td><td>Noise 5 m</td></tr>
+      <tr><td>star_tracker</td><td>Star tracker</td><td>The full attitude</td><td>5 Hz</td><td>Noise 10″</td></tr>
+      <tr><td>camera</td><td>Star camera</td><td>A raw image of the sky</td><td>5 Hz</td><td>See <a href="#camera">Star camera</a></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="faults">
+  <h2>Faults</h2>
+  <p>The <b>severity</b> slider sets the size in proportion: 50% gives half of the value below. <b>Grows over</b> makes a fault creep in, which is harder to notice. <b>Lasts</b> repairs it after that many seconds. Leave it empty for a permanent fault. Several faults can act at once.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Fault</th><th>What happens</th><th>At 100%</th></tr></thead>
+    <tbody>
+      <tr><td>Extra noise</td><td>Readings jump around (1σ)</td><td>gyro 1.1°/s, mag 5 µT, Sun and horizon sensors 5°, star tracker 0.5°, GNSS 500 m, camera 200 counts</td></tr>
+      <tr><td>Offset</td><td>Readings are wrong by a fixed amount</td><td>gyro 2.9°/s, mag 20 µT, Sun and horizon sensors 5°, star tracker 1°, GNSS 5 km, camera 500 counts</td></tr>
+      <tr><td>Coarse steps</td><td>Readings are rounded roughly</td><td>gyro 2.9°/s, mag 10 µT, camera 256 counts</td></tr>
+      <tr><td>Scale error</td><td>Too large or too small on each axis</td><td>30%</td></tr>
+      <tr><td>Knocked out of line</td><td>The sensor no longer points where it was mounted</td><td>10°</td></tr>
+      <tr><td>Weakened</td><td>Less light, or a weaker coil or wheel</td><td>Nothing gets through</td></tr>
+      <tr><td>Coil interference</td><td>The coils disturb the magnetometer more than usual</td><td>10 times the normal coil field</td></tr>
+      <tr><td>Lost samples</td><td>Readings go missing</td><td>Every one. The severity is the chance for each.</td></tr>
+      <tr><td>Garbage samples</td><td>Readings are random</td><td>Every one. The severity is the chance for each.</td></tr>
+      <tr><td>Hot pixels</td><td>Radiation turns pixels of the star camera bright, for good</td><td>1% of the pixels</td></tr>
+      <tr><td>Frozen</td><td>Repeats its last reading or command</td><td>Any severity does this</td></tr>
+      <tr><td>Dead</td><td>Stops working</td><td>Any severity does this</td></tr>
+    </tbody>
+  </table></div>
+  <p>These sizes are estimates of a severe failure, not measurements. On the star camera, half of "Extra noise" is a fixed pattern that stays in place from image to image, as with failing electronics.</p>
+</section>
+
+<section id="camera">
+  <h2>Star camera</h2>
+  <p>A stand-in with a 20° field, 512 × 512 pixels, f/1.3, 0.1 s exposures and 5 images a second. Each pixel is computed from the stars in view, the motion during the exposure, the Earth, Moon and Sun, the lens and the detector. Press <b>Camera settings</b> to change it.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Group</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td>Lens</td><td>Image size, focal length, pixel size, aperture, blur, defocus, corner darkening, distortion, glare near the Sun</td></tr>
+      <tr><td>Detector</td><td>Exposure, frame rate, delay, bit depth, quantum efficiency, full well, read, column and row noise, blinking, hot and dead pixels, dark current, temperature, radiation hits, shot noise</td></tr>
+      <tr><td>Scene</td><td>Faintest star, missing and false stars, lost images, and switches for stars, bodies and aberration</td></tr>
+      <tr><td>Defects</td><td>A moved lens, comet-shaped corners, haze, dust, streaks of sunlight, rolling shutter, blooming, smear, charge trails, afterimages, bad columns, electrical bands, readout glow, satellite trails, flakes near the lens. All but the moved lens start at zero.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The image shown in the app is brightened so that faint stars show. The line under it gives the background level and how many pixels are saturated.</p>
+</section>
+
+<section id="cubesats">
+  <h2>CubeSat values</h2>
+  <p>A CubeSat is a short file with what you know about it. Everything else is estimated.</p>
+  <pre># cubesats/my_6u.yaml
+about: Our 6U
+form: 6U
+mass_kg: 9
+wheels: {torque_mnm: 0.5}
+sensors:
+  star_tracker: {noise_arcsec: 8}
+  horizon: false          # not fitted</pre>
+  <div class="scroll"><table>
+    <thead><tr><th>Part</th><th>Values</th></tr></thead>
+    <tbody>
+      <tr><td>Body</td><td><code>form</code> (1U to 16U), <code>size_mm</code>, <code>mass_kg</code>, <code>center_of_mass_mm</code>, <code>inertia_kg_m2</code>, <code>residual_dipole_a_m2</code>, <code>control_hz</code></td></tr>
+      <tr><td>coils</td><td><code>max_dipole_a_m2</code>, <code>drive</code> (proportional or on_off), <code>power_w</code></td></tr>
+      <tr><td>wheels</td><td><code>count</code> (3 or 4), <code>momentum_mnms</code>, <code>torque_mnm</code>, <code>max_rpm</code></td></tr>
+      <tr><td>sensors</td><td><code>gyro</code>, <code>accel</code>, <code>mag</code>, <code>css</code>, <code>fss</code>, <code>horizon</code>, <code>star_tracker</code>, <code>gnss</code>: each <code>true</code>, <code>false</code>, or its noise, offset, rate and place</td></tr>
+      <tr><td>advanced</td><td>Anything else, written as in the <code>spacecraft</code> part of a scenario, such as thrusters</td></tr>
+    </tbody>
+  </table></div>
+  <div class="scroll"><table>
+    <thead><tr><th>If you leave out</th><th>It is estimated from</th></tr></thead>
+    <tbody>
+      <tr><td>Size</td><td>The form factor, or mass and inertia as a uniform box</td></tr>
+      <tr><td>Mass</td><td>Size and inertia, or else 1.33 kg for each unit</td></tr>
+      <tr><td>Inertia</td><td>A uniform box of this size and mass</td></tr>
+      <tr><td>Centre of mass</td><td>2% of each side off centre</td></tr>
+      <tr><td>Coil strength</td><td>Enough to stop 5°/s in 10 minutes if coils could push in every direction. A real detumble takes longer.</td></tr>
+      <tr><td>Wheel momentum</td><td>Turning the satellite at 4°/s</td></tr>
+      <tr><td>Sensors fitted</td><td>Gyro, accelerometer, magnetometer and coarse Sun sensors. With wheels, also a fine Sun sensor and a star tracker.</td></tr>
+      <tr><td>Sensor errors</td><td>A typical part, scaled by the errors you did give</td></tr>
+    </tbody>
+  </table></div>
+  <p>Shipped: <code>demo</code> (a made-up 3U with everything), <code>lg_3u</code> (coils only, much of it estimated), <code>small_1u</code> and <code>large_12u</code>.</p>
+</section>
+
+<section id="scenarios">
+  <h2>Scenario files</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Name</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td>demo_detumble</td><td>Tumbling at 6° per second after launch, for 50 minutes</td></tr>
+      <tr><td>demo_faults</td><td>The same for 25 minutes, with faults that come and go by themselves</td></tr>
+      <tr><td>demo_training</td><td>One random flight of the kind the networks train on</td></tr>
+      <tr><td>leo_all_sensors</td><td>Turning slowly with every sensor, for 10 minutes. The best one for trying methods.</td></tr>
+      <tr><td>star_camera</td><td>The same, with a star camera</td></tr>
+      <tr><td>failing_sensors</td><td>The star camera, gyro and magnetometers fail, lie and return, for 5 minutes</td></tr>
+    </tbody>
+  </table></div>
+  <p>Files are in <code>configs/scenarios</code>. Here is a complete one:</p>
+  <pre>cubesat: demo
+name: my_scenario
+epoch: 2026-03-20T12:00:00Z       # between 2025 and 2029
+duration_s: 600
+orbit:
+  type: keplerian                 # or cartesian, or tle with line1 and line2
+  altitude_km: {dist: uniform, low: 400, high: 650}
+  eccentricity: 0.001
+  inclination_deg: 51.6
+  raan_deg: {dist: uniform, low: 0, high: 360}
+  true_anomaly_deg: 0
+attitude:
+  q_BN: {dist: attitude}          # any direction
+  omega_rad_s: {dist: normal, std: 0.01, size: 3}
+faults:
+  - {type: failure, targets: [star_tracker], start_s: 60, duration_s: 30}</pre>
+  <h3>Random values</h3>
+  <p>Any value can be replaced by a distribution: <code>uniform</code> and <code>loguniform</code> (<code>low</code>, <code>high</code>), <code>normal</code> (<code>mean</code>, <code>std</code>, optional <code>low</code> and <code>high</code>), <code>choice</code> (<code>values</code>, optional <code>weights</code>), <code>attitude</code>, <code>direction</code> (<code>magnitude</code>) and <code>time</code> (<code>low</code>, <code>high</code>). <code>size: 3</code> draws three numbers.</p>
+  <h3>Fault fields</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>type</code></td><td><code>noise</code>, <code>bias</code> (the app's "Offset"), <code>quantization</code>, <code>scale</code>, <code>misalignment</code>, <code>sensitivity</code>, <code>interference</code>, <code>dropout</code>, <code>corruption</code>, <code>frozen</code>, <code>failure</code>, <code>hot_pixels</code></td></tr>
+      <tr><td><code>targets</code></td><td>Sensor names or types, groups, <code>sensors</code>, <code>actuators</code>, <code>magnetorquers</code>, <code>wheels</code>, or one of them such as <code>wheels.2</code></td></tr>
+      <tr><td><code>severity</code></td><td>0 to 1. <code>size</code> gives the amount at severity 1 in the sensor's own units.</td></tr>
+      <tr><td><code>start_s</code>, <code>duration_s</code>, <code>ramp_s</code></td><td>When it starts, how long it lasts, and how long it takes to reach full size</td></tr>
+      <tr><td><code>intermittent</code></td><td><code>{on_s: 8, off_s: 20}</code> switches it on and off for random times with these averages</td></tr>
+      <tr><td><code>when</code></td><td>Active only while conditions hold, such as <code>[{quantity: illumination, above: 0.99}]</code>. Quantities: <code>illumination</code>, <code>body_rate_deg_s</code>, <code>altitude_km</code>, <code>latitude_deg</code>, <code>longitude_deg</code>, <code>sun_angle_deg</code>, <code>moon_angle_deg</code>, <code>nadir_angle_deg</code>, <code>coil_dipole_a_m2</code></td></tr>
+      <tr><td><code>latch</code></td><td>Starts the first time the conditions hold, and then runs for <code>duration_s</code></td></tr>
+      <tr><td><code>probability</code></td><td>The fault happens in only this share of seeds</td></tr>
+    </tbody>
+  </table></div>
+  <p>To change a scenario in the app, press <b>Edit scenario</b>, change the text, and press <b>Load</b>. To keep it, save the text as a new <code>.yaml</code> file in <code>configs/scenarios</code> and reload the page. Unknown keys and impossible values are reported in a red box.</p>
+</section>
+
+<section id="results">
+  <h2>Results page</h2>
+  <p>The second tab of the app shows what has been measured.</p>
+  <ul>
+    <li><b>Validation:</b> comparisons of the physics and sensors with independent references. <em>Run checks</em> repeats them in a few minutes.</li>
+    <li><b>Spiking networks:</b> how they learned, and how they did on flights and images they had never seen.</li>
+    <li><b>Benchmark:</b> every method on every task. Each cell gives the median error and the share that failed, from normal conditions to faults that the networks never trained on.</li>
+  </ul>
+</section>
+
+<section id="terminal">
+  <h2>Terminal</h2>
+  <p>Use the terminal for many satellites at once, for saving data and for training. Add <code>--help</code> to any command to see its options.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>To</th><th>Run</th></tr></thead>
+    <tbody>
+      <tr><td>Save a flight</td><td><code>satgym simulate configs/scenarios/demo_detumble.yaml --controller bdot</code></td></tr>
+      <tr><td>Fly 100 versions of it</td><td><code>satgym simulate configs/scenarios/demo_detumble.yaml --controller bdot --count 100</code></td></tr>
+      <tr><td>Fly thousands on a GPU</td><td><code>satgym simulate configs/scenarios/demo_detumble.yaml --count 4096 --physics gpu --device cuda</code></td></tr>
+      <tr><td>Save camera images</td><td><code>satgym simulate configs/scenarios/star_camera.yaml --duration 10 --frames</code></td></tr>
+      <tr><td>List CubeSats, see one</td><td><code>satgym cubesat list</code>, <code>satgym cubesat show demo</code></td></tr>
+      <tr><td>Create a CubeSat</td><td><code>satgym cubesat new ours --set form=6U --set mass_kg=9 --set wheels=true</code></td></tr>
+      <tr><td>Record training data</td><td><code>satgym record configs/scenarios/star_camera.yaml --count 200 --duration 60 --out runs/stars</code></td></tr>
+      <tr><td>Export images with labels</td><td><code>satgym export runs/stars --split test --count 1000 --out runs/stars_png</code></td></tr>
+      <tr><td>Train a detumbling policy</td><td><code>satgym train detumble --minutes 12</code></td></tr>
+      <tr><td>Train an attitude filter</td><td><code>satgym train filter --cell spiking --minutes 30</code></td></tr>
+      <tr><td>Train the chip systems</td><td><code>satgym train chips --out runs/models</code></td></tr>
+      <tr><td>Export a network to ONNX</td><td><code>satgym onnx runs/models/fusion_gru.pt</code></td></tr>
+      <tr><td>Repeat the checks</td><td><code>satgym validate</code></td></tr>
+      <tr><td>Repeat the benchmark</td><td><code>satgym bench</code></td></tr>
+      <tr><td>Measure speed</td><td><code>satgym benchmark</code>, <code>satgym scaling --gpu</code></td></tr>
+      <tr><td>Fly real flight software</td><td><code>satgym flight-software configs/scenarios/demo_detumble.yaml --source path/to/FlightSoftwareV1.1</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>If <code>satgym</code> is not found, use <code>python -m satgym.cli</code> in its place. Training needs more packages: <code>pip install -e .[gpu,neural]</code>, and an NVIDIA GPU to be quick. New networks go to <code>runs/models</code>. Set the environment variable <code>SATGYM_MODELS</code> to a folder of networks to use them in place of the shipped ones.</p>
+</section>
+
+<section id="python">
+  <h2>Python</h2>
+  <h3>Fly with your own control law</h3>
+  <p><code>Simulation</code> flies a batch of satellites. Each step takes one command per satellite and returns what the sensors report. This law damps the turn rate with the coils:</p>
+  <pre>import torch
+from satgym.config import ScenarioTemplate
+from satgym.simulation import Simulation
+
+def damp(obs):
+    rate, field = obs["gyro"].value, obs["mag"].value         # rad/s and T
+    dipole = 1e-4 * torch.cross(rate, field, dim=-1) / field.square().sum(-1, keepdim=True)
+    wheels = torch.zeros(len(rate), 4, dtype=rate.dtype)
+    return torch.cat([dipole.clamp(-0.2, 0.2), wheels], -1)  # A m², then N m
+
+if __name__ == "__main__":  # worker processes import this file
+    template = ScenarioTemplate.load("configs/scenarios/demo_detumble.yaml")
+    scenarios = [template.sample(seed) for seed in range(8)]
+    with Simulation(scenarios) as sim:
+        for _ in range(50 * 600):                           # ten minutes
+            sim.step(damp(sim.observation))
+        print(sim.truth.omega_B[-1].norm(dim=-1))           # rad/s, for scoring</pre>
+  <p>Each entry of the observation has <code>value</code>, <code>timestamp</code>, <code>age</code> and <code>valid</code>, one row per satellite. Commands are in physical units, in the order coils (A·m²), wheels (N·m), thrusters (seconds open).</p>
+  <h3>Break something from code</h3>
+  <pre>from satgym.config.faults import Fault
+
+sim.inject(Fault(type="bias", targets=["gyro"], severity=0.5), craft=0)
+sim.clear_faults(craft=0)</pre>
+  <h3>Truth</h3>
+  <p><code>sim.truth</code> holds the true state of the last control step, shaped [time, satellite, …]: <code>q_BN</code>, <code>omega_B</code>, <code>position_N</code>, <code>velocity_N</code>, <code>field_B</code>, <code>illumination</code>, <code>wheel_speed</code> and more. Use it to score and to train with supervision, never as an input.</p>
+</section>
+
+<section id="rl">
+  <h2>Reinforcement learning</h2>
+  <pre>import gymnasium
+import satgym.envs   # registers the environments
+
+if __name__ == "__main__":
+    env = gymnasium.make_vec("SatGym/Detumble-v0", num_envs=16)   # or thousands with physics="gpu"
+    obs, info = env.reset(seed=0)
+    obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+    env.close()</pre>
+  <div class="scroll"><table>
+    <thead><tr><th>Environment</th><th>Goal</th><th>Reward each second</th></tr></thead>
+    <tbody>
+      <tr><td>SatGym/Detumble-v0</td><td>Below 0.5°/s for 10 s</td><td>Minus rate (in units of 0.1 rad/s), minus 0.05 × mean action². Bonus of 10 on success, which ends the episode.</td></tr>
+      <tr><td>SatGym/SunPointing-v0</td><td>Body +z at the Sun</td><td rowspan="3">Minus error/180°, minus rate and effort, plus 1 while within 5°. Turning faster than 30°/s costs 10 and ends the episode.</td></tr>
+      <tr><td>SatGym/NadirPointing-v0</td><td>Body +z at the Earth</td></tr>
+      <tr><td>SatGym/InertialPointing-v0</td><td>A given random attitude</td></tr>
+    </tbody>
+  </table></div>
+  <p><b>Action:</b> one number in [-1, 1] for each actuator. The demo satellite has 7: three coils, then four wheels.</p>
+  <p><b>Observation:</b> a flat vector (55 numbers for the demo). For each sensor: its newest reading, scaled to about 1, its valid flag and how many samples it has missed. Then the last command, and the goal for inertial pointing. Readings are turned into body axes by the designed mounting, not the true one.</p>
+  <p><b>Options:</b> <code>scenario</code>, <code>cubesat</code>, <code>task</code>, <code>sensors</code> (which readings the agent gets), <code>observation="dict"</code> (needed for camera images), <code>output="torch"</code>, <code>device="cuda"</code>, <code>physics="gpu"</code>, <code>workers</code> (physics processes, by default one for each spacecraft up to one fewer than your processor cores).</p>
+  <p><code>info</code> holds the task's metrics, such as <code>rate_deg_s</code> or <code>error_deg</code>, for evaluation.</p>
+</section>
+
+<section id="data">
+  <h2>Saved data</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>File</th><th>Written by</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>truth.npz</code></td><td>simulate</td><td>True states and the resolved scenarios. Read with <code>satgym.truth.load_truth</code>.</td></tr>
+      <tr><td><code>observations.npz</code></td><td>simulate</td><td><code>time</code>, and for each sensor <code>name.value</code>, <code>name.timestamp</code>, <code>name.valid</code></td></tr>
+      <tr><td><code>faults.json</code></td><td>simulate</td><td>Which fault acted on what, and when</td></tr>
+      <tr><td><code>frames/…/*.png</code></td><td>simulate --frames</td><td>16-bit camera images, named by time in milliseconds</td></tr>
+      <tr><td>a recording folder</td><td>record</td><td>Motion at every physics step, every sensor sample, commands, scenarios and the split. No images: they are drawn again from the motion when needed.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Recordings load as PyTorch datasets:</p>
+  <pre>from satgym.data import FrameDataset, SequenceDataset, TrajectoryStore
+
+store = TrajectoryStore("runs/stars")
+frames = FrameDataset(store, "train", reorient=True)    # images, with a new view each epoch
+windows = SequenceDataset(store, "train", steps=100)    # sensor readings over time
+for batch in frames.loader(64):
+    image, attitude = batch["inputs"]["image"], batch["targets"]["q_SN"]
+    break</pre>
+  <p>Splits are by whole flight, so no flight appears in two of <code>train</code>, <code>validation</code> and <code>test</code>.</p>
+</section>
+
+<section id="extend">
+  <h2>Add your own</h2>
+  <dl>
+    <dt>An attitude method</dt>
+    <dd>Write a class with <code>reset(index, mission)</code> and <code>__call__(obs, command)</code> that returns an <code>Estimate(q_BN, omega_B, valid, covariance)</code>. The interface is in <code>algorithms/base.py</code>. Add it to <code>estimators()</code> in <code>algorithms/library.py</code> to see it in the app.</dd>
+    <dt>A memory cell for the learned filters</dt>
+    <dd>Register a class with <code>@register("name")</code> from <code>satgym.algorithms.neural.cells</code>. It can then be trained, exported and benchmarked by that name.</dd>
+    <dt>A scenario or a CubeSat</dt>
+    <dd>A YAML file in <code>configs/scenarios</code> or <code>cubesats</code>.</dd>
+    <dt>A task for reinforcement learning</dt>
+    <dd>Subclass <code>Task</code> from <code>satgym.envs</code>, define <code>judge</code>, and pass it as <code>task=</code>.</dd>
+  </dl>
+</section>
+
+<section id="chip">
+  <h2>AKD1500 chip</h2>
+  <p>Two complete spiking systems, star tracker and attitude estimator, are built for BrainChip's AKD1500: one for a single chip and one for two. One command packs them and compares every number with BrainChip's own software. You don't need the chip for this.</p>
+  <pre>pip install -e .[akida]
+satgym akida runs/akida</pre>
+  <p>On a computer with the chip, <code>deploy/akd1500.py</code> finds the stars in raw images. It needs only Akida, NumPy and Pillow:</p>
+  <pre>python deploy/akd1500.py run runs/akida/star_picker.npz image.png</pre>
+  <p>Add <code>--simulate</code> to try it without the chip. It has not run on a real chip yet, so its speed and power there are unknown.</p>
+</section>
+
+<section id="conventions">
+  <h2>Frames and units</h2>
+  <ul>
+    <li><code>q_BN</code> is scalar-first and turns inertial (J2000) components into body components.</li>
+    <li>The body origin is the centre of the box. On the shipped CubeSats, z is the long axis.</li>
+    <li>A sensor looks along +z of its own frame. On the demo satellite the fine Sun sensor and horizon sensor look along body +z, and the star tracker and camera along +x.</li>
+    <li>Units are SI unless a name says otherwise (<code>altitude_km</code>, <code>inclination_deg</code>).</li>
+    <li>Orbits are low Earth orbits, 150 to 2000 km.</li>
+  </ul>
+</section>
+
+<section id="limits">
+  <h2>What is not modelled</h2>
+  <ul>
+    <li>The star images have not been compared with a real camera, and the strengths of faults and defects are estimates.</li>
+    <li>The Earth has one brightness everywhere: no clouds, oceans or city lights. Planets appear only as general false stars.</li>
+    <li>No thermal model. Each sensor has a temperature that you can set.</li>
+    <li>No battery or solar panels, only the power that sensors and actuators draw.</li>
+    <li>Magnetometers feel the coils but not wheels or other electronics.</li>
+    <li>A fault never causes another fault by itself. Put parts in a group to make them fail together.</li>
+    <li>Satellites flown in one batch must have the same sensors and actuators.</li>
+  </ul>
+</section>
+
+<section id="trouble">
+  <h2>If something goes wrong</h2>
+  <dl>
+    <dt>"Connecting" or "Disconnected" stays at the top right</dt>
+    <dd>The app isn't running. Start it again. The page reconnects by itself.</dd>
+    <dt>The scenario list is empty</dt>
+    <dd>The app was started from another folder. Start it from the project folder.</dd>
+    <dt>A red box says that the simulator was updated while running</dt>
+    <dd>Press Ctrl+C in its terminal and start it again.</dd>
+    <dt>"An older version of the app is still running"</dt>
+    <dd>Another terminal window still has it open. Stop that one first, or use <code>--port</code>.</dd>
+    <dt>It runs slower than the speed I chose</dt>
+    <dd>The computer can't go faster. The star camera, the Kalman filter and the learned filters take the most time. Training at the same time slows it too.</dd>
+    <dt>"No estimate yet"</dt>
+    <dd>The method doesn't have enough sensors yet. Without a star tracker, it needs the Sun and the magnetic field, or some minutes in eclipse.</dd>
+    <dt>A method or controller is missing from the list</dt>
+    <dd>This CubeSat lacks a part that it needs. The <code>demo</code> CubeSat has nearly everything. The star camera comes with the <code>star_camera</code> and <code>failing_sensors</code> scenarios.</dd>
+    <dt>The flight stopped by itself</dt>
+    <dd>It reached the end of the scenario. Press Load to start over, or raise <code>duration_s</code> under Edit scenario.</dd>
+    <dt>"The paging file is too small"</dt>
+    <dd>Each physics process loads PyTorch, which takes memory. Ask for fewer, with <code>workers=4</code> in Python or <code>--workers 4</code> in a terminal.</dd>
+    <dt>The first start takes long</dt>
+    <dd>It downloads star and gravity data once. Later starts take seconds.</dd>
+  </dl>
+</section>
+
+<section id="words">
+  <h2>Words</h2>
+  <dl>
+    <dt>Attitude</dt><dd>Which way the satellite points and how it's rolled.</dd>
+    <dt>Body rate</dt><dd>How fast it turns, in degrees per second.</dd>
+    <dt>Detumble</dt><dd>To stop the spin a satellite has after launch.</dd>
+    <dt>Nadir</dt><dd>Straight down, towards the centre of the Earth.</dd>
+    <dt>Magnetic coils (magnetorquers)</dt><dd>Electromagnets that push against the Earth's field. Weak, but without moving parts.</dd>
+    <dt>Reaction wheels</dt><dd>Wheels that spin one way so that the satellite turns the other way.</dd>
+    <dt>Kalman filter</dt><dd>A method that keeps a best guess and how sure it is, and corrects both with every new reading.</dd>
+    <dt>3σ</dt><dd>A limit that the error should almost never exceed if the method judges itself correctly.</dd>
+    <dt>Eclipse</dt><dd>When the Earth hides the Sun. Sun sensors go blind.</dd>
+    <dt>Arcsecond (″)</dt><dd>One 3600th of a degree.</dd>
+    <dt>Spiking neurons</dt><dd>Neurons that stay silent until they have collected enough input, then send a short pulse. Few pulses mean little power on the right chip.</dd>
+  </dl>
+</section>
+</main>
+<script>
+// Links to a run open the app, wherever this page came from.
+const app = location.protocol === "file:" ? "http://127.0.0.1:8050/" : "/";
+for (const a of document.querySelectorAll("a.run")) {
+  a.href = app + a.getAttribute("href");
+  a.target = "simulator";
+}
+// Show in the contents which part is being read.
+const links = new Map([...document.querySelectorAll("nav a")].map((a) => [a.getAttribute("href").slice(1), a]));
+const seen = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) {
+    links.forEach((a) => a.removeAttribute("aria-current"));
+    links.get(e.target.id)?.setAttribute("aria-current", "true");
+  }
+}, { rootMargin: "0px 0px -75% 0px" });
+document.querySelectorAll("main section").forEach((s) => seen.observe(s));
+</script>
+</body>
+</html>
