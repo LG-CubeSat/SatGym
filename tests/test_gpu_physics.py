@@ -158,3 +158,10 @@ def test_training_on_the_gpu_makes_a_policy_that_flies(tmp_path):
     assert set(flights) == {("bdot", 2.0), ("gyro", 2.0), ("ppo", 2.0)}
     rate = np.array(flights["ppo", 2.0]["rate_deg_s"])
     assert rate.shape == (2, 2) and np.allclose(rate[0], 2.0)
+
+
+def test_coil_cores_keep_magnetism_as_on_the_cpu():
+    coils = {"remanence": 0.02, "rod_length_m": 0.07}
+    changes = {"spacecraft": {"actuators": {"magnetorquers": coils}}}
+    worst = against_basilisk("train_3u", 2, 10, DEVICE, changes)
+    assert worst["dipole_a_m2"] < 1e-12 and worst["torque_%"] < 0.01

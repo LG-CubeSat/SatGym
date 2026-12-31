@@ -251,12 +251,12 @@ class GpuPool:
             "switches": (n, 6), "residual": (n, 3), "sensor_power": (n,), "drag_coefficient": (n,),
             "facet_area": (n, f), "facet_normal": (n, f, 3), "facet_position": (n, f, 3),
             "facet_specular": (n, f), "facet_diffuse": (n, f), "field_g": (n, terms),
-            "field_h": (n, terms), "coil_axis": (n, c, 3), "coil": (n, 5), "wheel_axis": (n, w, 3),
+            "field_h": (n, terms), "coil_axis": (n, c, 3), "coil": (n, 6), "wheel_axis": (n, w, 3),
             "wheel_gain": (n, w), "wheel": (n, 6 * w),
         }  # fmt: skip
         state = {
             "tick": (n,), "r": (n, 3), "v": (n, 3), "q": (n, 4), "w": (n, 3), "speed": (n, w),
-            "dipole": (n, c), "field": (n, 3), "sun": (n, 3), "sun_velocity": (n, 3),
+            "dipole": (n, c), "core": (n, c), "field": (n, 3), "sun": (n, 3), "sun_velocity": (n, 3),
             "moon": (n, 3), "light": (n,), "density": (n,), "air": (n, 3), "basis": (n, 3, 3),
         }  # fmt: skip
         self.constants = {k: self._new(K.Craft, k, shape) for k, shape in constants.items()}
@@ -361,6 +361,7 @@ class GpuPool:
                 m.deadband,
                 m.drive == "on_off",
                 m.power_w,
+                m.remanence,
             ]
         if w := act.wheels:
             axes = w.true_axes()
@@ -385,6 +386,7 @@ class GpuPool:
         rows = [self._describe(i, s) for i, s in scenarios.items()]
         at = torch.tensor(index, device=self.device)
         self.state["dipole"][at] = 0
+        self.state["core"][at] = 0
         for name in rows[0]:
             target = self.constants.get(name, self.state.get(name))
             values = torch.from_numpy(np.stack([np.asarray(r[name], float) for r in rows]))

@@ -521,7 +521,7 @@ class SpacecraftSim:
         power, torque = np.full(n, float(self._sensor_power)), np.zeros((n, 3))
         if self._torquers:
             out[:, col["dipole"]] = dipoles
-            power += self._torquers.power(dipoles)
+            power += self._torquers.power(self._torquers.current)  # cores need none
             field_B = rotate(q, out[:, col["field_N"]])
             torque += cross(self._torquers.body_dipole(dipoles), field_B)
         if self._wheels:

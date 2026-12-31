@@ -18,7 +18,7 @@ import torch
 from torch import Tensor
 
 from satgym.config import ScenarioTemplate
-from satgym.config.schema import Scenario
+from satgym.config.schema import Magnetorquers, Scenario
 
 ARCSEC = math.pi / 180 / 3600
 VECTOR = ("gyroscope", "accelerometer", "magnetometer")
@@ -55,6 +55,7 @@ class Design:
     wheel_inertia: float
     wheel_speed: float  # rad/s, the most
     thrusters: int
+    coils: Magnetorquers | None = None  # as designed
 
     @classmethod
     def from_template(cls, template: ScenarioTemplate, samples: int = 64) -> Design:
@@ -78,6 +79,7 @@ class Design:
             wheel_inertia=wheels.inertia_kg_m2 if wheels else 0.0,
             wheel_speed=wheels.max_speed_rpm * 2 * math.pi / 60 if wheels else 0.0,
             thrusters=a.thrusters.count if a.thrusters else 0,
+            coils=coils,
         )
 
     @property
@@ -90,15 +92,21 @@ class Design:
 
     def coil_field(self, name: str) -> np.ndarray:
         """Field at a magnetometer per unit coil dipole [3, coils], body axes, nominal geometry."""
-        coils = len(self.coil_axes)
-        if self.coil_positions_m is None or not coils:
-            return np.zeros((3, coils))
+        if self.coils is None:
+            return np.zeros((3, 0))
         s = self.sensors[name]
-        r = s.position_m - self.coil_positions_m
-        d = np.linalg.norm(r, axis=1, keepdims=True)
-        r, m = r / d, self.coil_axes
-        out = 1e-7 * (3 * r * (r * m).sum(1, keepdims=True) - m) / d**3
-        return s.config.torquer_coupling * out.T
+        return s.config.torquer_coupling * self.coils.field_at(s.position_m, true=False)
+
+    def coil_dipole(self, command: Tensor) -> Tensor:
+        """The dipoles [..., coils] that the driver makes of a command [..., width]: nothing inside
+        its dead band, full strength if it only switches, and never more than the coils can."""
+        u = command[..., : len(self.coil_axes)].double()
+        if self.coils is None:
+            return u
+        u = torch.where(u.abs() <= self.coils.deadband, 0.0, u)
+        if self.coil_drive == "on_off":
+            return u.sign() * self.coil_limit
+        return u.clamp(-self.coil_limit, self.coil_limit)
 
 
 def _rms(values) -> float:

@@ -175,7 +175,7 @@ class Hub:
                 b = F.matvec(self.C_BS[name], r.value)
                 if command is not None:
                     u = torch.as_tensor(command, dtype=torch.float64, device=self.device)
-                    b = b - u[:, : self.coil[name].shape[1]] @ self.coil[name].T
+                    b = b - self.design.coil_dipole(u) @ self.coil[name].T
                 size = b.norm(dim=-1).clamp_min(1e-9)
                 strength = torch.log(size / ref.field.norm(dim=-1))
                 b, target = b / size[:, None], F.normalize(ref.field)

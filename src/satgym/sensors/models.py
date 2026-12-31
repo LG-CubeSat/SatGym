@@ -73,6 +73,12 @@ class Accelerometer(SensorModel):
 
 
 class Magnetometer(SensorModel):
+    """The Earth's field and the coils' own, which flight software has to take off again.
+
+    The coils' part can be averaged over the time a reading takes, and can jitter with the
+    ripple of their drive.
+    """
+
     dim, normals = 3, VectorErrorModel.normals
     garbage = 1e-3  # T
 
@@ -84,29 +90,63 @@ class Magnetometer(SensorModel):
         if coils[0] is not None:
             m = [self._coupling(c, cfg) for c, cfg in zip(coils, self.configs, strict=True)]
             self.interference = self.tensor(np.stack(m))
+            self.ripple = self.tensor([c.ripple for c in coils])
+            self.tau = self.tensor([c.time_constant_s for c in coils])
+            self.window = self.param("integration_s")
+            if self.interference.any():
+                longest = float(self.window.max()) * self.dynamics_hz
+                self.history = math.ceil(longest - 1e-9)
 
     @staticmethod
     def _coupling(coils, cfg) -> np.ndarray:
-        """Body field at the sensor per unit coil dipole [3, coils], from the dipole formula."""
-        if coils.positions_m is None or cfg.torquer_coupling == 0:
+        """Body field at the sensor per unit coil dipole [3, coils], for the coils as built."""
+        if cfg.torquer_coupling == 0:
             return np.zeros((3, coils.count))
-        r = np.asarray(cfg.mounting.position_m) - np.asarray(coils.positions_m)
-        d = np.linalg.norm(r, axis=1, keepdims=True)
-        if d.min() < 0.005:
-            raise ValueError("a magnetometer is less than 5 mm from a magnetorquer")
-        m = coils.true_axes() * coils.gains()[:, None]
-        r = r / d
-        field = 1e-7 * (3 * r * (r * m).sum(1, keepdims=True) - m) / d**3
-        return cfg.torquer_coupling * field.T
+        return cfg.torquer_coupling * coils.field_at(cfg.mounting.position_m)
+
+    def _averaged(self, dipole: Tensor) -> Tensor:
+        """Mean dipole over the measurement time before each sample, [K, N, coils], from the
+        dipoles [K, H + 1, N, coils] at the ticks up to it. Between two ticks the current goes
+        exponentially towards its goal, which the two values give away."""
+        dt, ticks = 1 / self.dynamics_hz, dipole.shape[1] - 1
+        # Rows from before the episode began repeat its first one.
+        age = torch.round(self.now.time * self.dynamics_hz).long()
+        row = torch.arange(ticks + 1, device=self.device)[None, :, None]
+        row = torch.maximum(row, (ticks - age).clamp_min(0)[:, None])
+        dipole = dipole.gather(1, row[..., None].expand_as(dipole))
+        before, after = dipole[:, :-1], dipole[:, 1:]
+        # How much of the end of each interval is inside the window.
+        later = torch.arange(ticks - 1, -1, -1, dtype=DTYPE, device=self.device) * dt
+        inside = (self.window - later[:, None]).clamp(0, dt)  # [H, N]
+        lag = self.tau > 0
+        tau = torch.where(lag, self.tau, 1.0)
+        decay = torch.where(lag, torch.exp(-dt / tau), 0.0)
+        tail = torch.where(lag, tau * (torch.exp(-(dt - inside) / tau) - decay), 0.0)
+        decay = decay[:, None]
+        goal = (after - before * decay) / (1 - decay)
+        total = (goal * inside[..., None] + (before - goal) * tail[..., None]).sum(1)
+        time = inside.sum(0)[:, None]
+        return torch.where(time > 0, total / time, after[:, -1])
 
     def measure(self, truth):
+        if self.history:
+            truth, dipole = truth[:, -1], self._averaged(truth.dipole)
+        else:
+            dipole = truth.dipole
         field = truth.field_B
         if self.interference is not None:
-            coils = F.matvec(self.interference, truth.dipole)
+            if self.ripple.any():
+                jitter = self.random("ripple", dipole.shape[-1])[0]
+                dipole = dipole * (1 + self.ripple[:, None] * jitter)
+            coils = F.matvec(self.interference, dipole)
             if self.faults is not None and self.faults.coupling is not None:
                 coils = coils * (1 + self.faults.coupling)[..., None]
             field = field + coils
         return self.errors(self, self.to_sensor(field)), yes(truth)
+
+    def absorb(self, index, other):
+        super().absorb(index, other)
+        self.history = max(self.history, other.history)
 
 
 def earth_albedo(

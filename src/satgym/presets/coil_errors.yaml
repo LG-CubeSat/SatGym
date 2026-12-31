@@ -1,0 +1,17 @@
+# What a real set of magnetorquers does that the bare dipole formula does not. Include it after a
+# preset with magnetorquers, such as actuators_generic. The sizes are typical guesses, not
+# measurements of any part. Averaging over the measurement time belongs to each magnetometer:
+# spacecraft.sensors.NAME.integration_s.
+spacecraft:
+  actuators:
+    magnetorquers:
+      # How this build differs from the design that flight software works with.
+      gain_error: {dist: normal, std: 0.05, size: 3}
+      misalignment_deg: {dist: normal, std: 1.0, size: [3, 3]}
+      position_error_m: {dist: normal, std: 0.002, size: [3, 3]}
+      # A rod is not a point: this long, with its field worked out from two poles.
+      rod_length_m: 0.07
+      # Cores keep some magnetism. Rod datasheets for 0.2 A m^2 give limits of 0.5 to 2.5%.
+      remanence: {dist: uniform, low: 0.001, high: 0.025}
+      # What is left of the drive's ripple in one magnetometer sample.
+      ripple: {dist: uniform, low: 0.005, high: 0.02}
