@@ -157,6 +157,18 @@ def test_a_free_body_needs_no_gyro():
         assert error["free"].mean() < 1.2 * error["gyro"].mean()
 
 
+def test_star_attitudes_have_at_least_the_floor_as_error(monkeypatch):
+    stated = torch.tensor([[5e-6, 5e-6, 5e-5], [2e-3, 2e-3, 2e-3]], dtype=torch.float64)
+    fix = torch.zeros(2, 4), torch.ones(2, dtype=torch.bool), stated
+    monkeypatch.setattr(MEKF, "_track", lambda *_: fix)
+    mission = Mission.from_scenarios([CLEAN.sample(i) for i in (3, 4)])
+    plain = FreeBodyMEKF(DESIGN, mission)
+    careful = FreeBodyMEKF(DESIGN, mission, star_floor=1e-3)
+    assert torch.equal(plain._track("camera", None, None, None)[2], stated)
+    sigma = careful._track("camera", None, None, None)[2]
+    assert torch.allclose(sigma, (stated**2 + 1e-6).sqrt()) and (sigma >= 1e-3).all()
+
+
 def test_estimators_follow_the_interface_and_restart_alone():
     scenarios = [CLEAN.sample(i) for i in (3, 4, 5)]
     for make in (MEKF, FreeBodyMEKF, SingleFrame):

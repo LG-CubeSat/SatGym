@@ -78,13 +78,14 @@ PASSING = {
 RANDOM = {"random faults": None}  # those of preset:train_robust, on new spacecraft
 CASES = {**MISSING, **PASSING, **RANDOM}
 TITLES = {
-    "free_catalog": "Fair Kalman filter, star catalogue",
+    "fair_catalog": "Fair Kalman filter, star catalogue",
     **{
         f"free_{k}": f"Fair Kalman filter, star tracker of {v.split(', ')[1]}"
         for k, v in SYSTEMS.items()
     },
     **SYSTEMS,
     **{f"plain_{k}": f"{v}, without the estimator's network" for k, v in SYSTEMS.items()},
+    "free_catalog": "First fair filter, trusts the catalogue too much",
     "mekf_catalog": "Kalman filter, star catalogue",
     "mekf": "Kalman filter, spiking star tracker",
     "free": "Kalman filter, free body",
@@ -175,6 +176,10 @@ def methods(models: Path) -> dict:
         "mekf": ("spiking", MEKF),
         "free": ("spiking", FreeBodyMEKF),
         "free_catalog": ("catalog", FreeBodyMEKF),
+        "fair_catalog": (
+            "catalog",
+            partial(FreeBodyMEKF, star_floor=FreeBodyMEKF.CATALOG_FLOOR),
+        ),
     }
     for k in systems(models):
         ways[f"free_{k}"] = (k, FreeBodyMEKF)
@@ -434,7 +439,9 @@ def main() -> None:
     rows = [r for c in CASES for r in json.loads(file(c).with_suffix(".json").read_text("utf-8"))]
     data = {"craft": a.craft * a.batches, "seconds": a.seconds, "first": a.first, "rows": rows}
     have = {r["method"] for r in rows}
-    pairs = [(k, o) for k in SYSTEMS for o in ("free_catalog", f"free_{k}", f"plain_{k}")]
+    pairs = [
+        (k, o) for k in SYSTEMS for o in ("fair_catalog", "free_catalog", f"free_{k}", f"plain_{k}")
+    ]
     pairs = [p for p in [*pairs, tuple(reversed(SYSTEMS))] if have.issuperset(p)]
     if pairs:
         data["shared"] = shared(parts, pairs)

@@ -3,8 +3,9 @@
 Two complete spiking systems, star tracker and attitude estimator together, that fit BrainChip's AKD1500. Both were compared
 with a Kalman filter that knows the same physics and was tuned on the same kind of flights.
 
-**The spiking systems are as good as the fair Kalman filter most of the time, and their large errors are about half as large.
-They answer less often when the star tracker has to work almost alone.** All results are simulated. Nothing has run on a real chip.
+**The spiking systems do better when the star tracker is missing or knocked out of line, and their large errors are smaller. The fair
+Kalman filter has a good answer more often.** All results are simulated. Nothing has run on a real chip.
+[Every statistic](../results.md) has its own page.
 
 ```
 cubesat-adcs app                                  # scenario failing_sensors, "Spiking, one AKD1500"
@@ -36,11 +37,15 @@ ranges hold 95% of repeats with other spacecraft.
 
 | Mean over the 20 cases | Fair Kalman filter | One AKD1500 | Two AKD1500s |
 |---|---|---|---|
-| Answer within 1° | 72.0% of the time | 70.1% (-4.4 to +0.7 points) | 71.1% (-3.0 to +1.3) |
-| Answer within 5° | 81.1% | 78.1% (-6.2 to +0.2) | 79.8% (-4.1 to +1.4) |
-| Sure of a wrong answer | 4.2% | **2.3%** (-3.0 to -0.8) | **2.4%** (-2.9 to -0.8) |
-| Median error, when both answer | 1 | 0.96 (0.92 to 1.02) | 0.99 (0.93 to 1.04) |
-| 95% error, when both answer | 1 | **0.53** (0.37 to 0.85) | **0.60** (0.41 to 0.93) |
+| Answer within 1° | **74.6%** of the time | 70.1% (-7.7 to -1.4 points) | 71.1% (-6.3 to -0.9) |
+| Answer within 5° | **82.1%** | 78.1% (-7.4 to -0.6) | 79.8% (-5.1 to +0.6) |
+| Sure of a wrong answer | 2.4% | 2.3% (-0.7 to +0.4) | 2.4% (-0.6 to +0.5) |
+| Mean error | 1 | **0.60** (0.42 to 0.93) | **0.63** (0.45 to 0.96) |
+| 95% error | 1 | **0.55** (0.36 to 0.96) | 0.66 (0.43 to 1.10) |
+| Mean error, when both answer | 1 | 0.79 (0.59 to 1.08) | 0.81 (0.62 to 1.10) |
+
+> **Corrected on 2026-12-30.** The first version of this table used a filter that believed the star catalogue's stated errors, which are about
+> 20 times too small. It made the chips look level within 1° and half as often sure of a wrong answer. [What was fixed](../results.md#the-corrected-filter).
 
 **Against the same filter with the same star tracker**, which tests the estimator alone:
 
@@ -51,14 +56,14 @@ ranges hold 95% of repeats with other spacecraft.
 | Sure of a wrong answer | +0.2 (-0.3 to +0.6) | +0.1 (-0.3 to +0.6) |
 
 - **The network is what helps.** Without it, the same filter loses 3 points within 1° and is sure of a wrong answer twice as often.
-- **It is best when a sensor lies or little is on board.** Without a star tracker it is within 1° for 51% of the time, against 41%.
-  With a star tracker knocked by 2°, 80% against 70%.
+- **It is best without a good star tracker.** With none on board it is within 1° for 51% of the time, against 41%. While the star tracker is
+  knocked by 2°, 80% against 73%, and it is sure of a wrong answer for 1% of the time, against 11%.
+- **It starts faster.** After one second, 56 to 57% of spacecraft have been within 1°, against 44%.
 - **It loses where the star tracker must start nearly alone.** Without magnetometers it is within 1° for 61 to 63% of the time, against
-  73%. The small star trackers stay silent on images with few stars, where the catalogue still answers, sometimes wrongly.
+  76%. The small star trackers stay silent on images with few stars, where the catalogue still answers.
 - **Two chips are hardly better than one**: +1.0 point within 1° (-0.1 to +2.3), and the same size of errors. The larger estimator learned
   nothing that the small one had not.
-- **A star tracker that is 5° out of line from the start fools every method.** They are sure of a wrong answer for 24 to 39% of the time,
-  the two-chip system most of all.
+- **A star tracker that is 5° out of line from the start fools every method.** See the [whole table](benchmarks/chips/table.md).
 - **After a long lie, the network takes longer to trust the star tracker again** than the filter does.
 
 ![Error of the median spacecraft while sensors fail](benchmarks/chips/outages.png)
@@ -119,8 +124,9 @@ trust.
 - **The Kalman filter has the same physics**: free-body rotation, the rate as a state, refusal of readings that cannot be right. An
   [earlier comparison](robust_estimator.md) used a filter without them, which made the networks look much better than they are.
 - **Tuning helped it a lot**, on 640 development flights. Noise that adapts did harm, so it is off.
-- **Everything was frozen before the test**: networks, filter, cases, measures and the number of spacecraft. Seeds start at 50,000,000 and were never used before.
-  Added after seeing the results: the rows "when both answer" and the direct comparison of the two systems.
+- **Frozen before the test**: networks, cases, the number of spacecraft, and the measures within 1°, within 5° and sure of a wrong answer. Seeds start at 50,000,000 and were never used before.
+- **Changed after the test, in the filter's favour**: it now assumes at least 0.06° for the star catalogue. The size was chosen on the development flights. The
+  rows about errors and the direct comparison of the two systems were also added later.
 - **The design had seen an older test.** This design was made after the older system failed on other seeds of 18 of these cases. The kinds of fault are
   therefore not a surprise to it, and training contains the same kinds.
 - **Several designs and trainings were tried** on the development flights, and the shipped ones chosen there.

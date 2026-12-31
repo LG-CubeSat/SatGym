@@ -42,8 +42,8 @@ sensor. "Edit CubeSat" changes the satellite itself.
 - **Spiking star tracker:** [integrate-and-fire neurons only](docs/star_spiking.md). As exact as the catalogue on a
   good camera (19 arcsec), and solves 99.7% of very noisy images, where the catalogue solves 14%.
 - **Whole systems for AKD1500 chips:** [star tracker and estimator](docs/akd1500_systems.md) with 1.49 million weights on one
-  chip or 2.99 million on two. When sensors fail, they are as good as a fair Kalman filter most of the time, with large errors about
-  half as large. Simulated, not yet on a real chip.
+  chip or 2.99 million on two. Better than a fair Kalman filter when the star tracker is missing or knocked out of line, but
+  the filter has a good answer more often. [All results](results.md). Simulated, not yet on a real chip.
 - **Control:** B-dot, pointing with wheels or coils, and a policy trained with PPO.
 - **Learning:** Gymnasium environments, datasets, and training on the GPU.
 - **Flight software:** LG's real ADCS code can [fly the simulated satellite](docs/flight_software.md).
@@ -79,7 +79,7 @@ obs, info = env.reset(seed=0)
 | Algorithms and how to add yours | [Phase 4](docs/phase4.md), [benchmark](docs/benchmarks/algorithms/report.md) |
 | PPO, Docker, flight software | [Phase 5](docs/phase5.md) |
 | GPU physics | [GPU](docs/gpu.md) |
-| Spiking networks | [Attitude filter](docs/spiking.md), [star tracker](docs/star_spiking.md), [**systems for one and two AKD1500 chips**](docs/akd1500_systems.md), [first estimator for failing sensors](docs/robust_estimator.md), [first star tracker, all on one chip](docs/star_snn.md) |
+| Spiking networks | [Attitude filter](docs/spiking.md), [star tracker](docs/star_spiking.md), [**systems for one and two AKD1500 chips**](docs/akd1500_systems.md) and [**their results**](results.md), [first estimator for failing sensors](docs/robust_estimator.md), [first star tracker, all on one chip](docs/star_snn.md) |
 
 [RESEARCH_PLAN.md](RESEARCH_PLAN.md) is the earlier plan for a spiking star tracker, kept for reference.
 

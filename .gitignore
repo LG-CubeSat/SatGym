@@ -26,3 +26,4 @@ Thumbs.db
 
 # Trained networks that ship with the package
 !src/cubesat_adcs/models/*.pt
+docs/benchmarks/*/parts/
