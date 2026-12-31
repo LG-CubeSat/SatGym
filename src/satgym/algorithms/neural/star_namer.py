@@ -161,11 +161,16 @@ class StarSpots:
     """Endless made-up lists of spots with their names, for training :class:`StarNamer`.
 
     Every image has its own lens error, noise, blur, missing stars, false stars and junk, and in
-    a quarter of them the Earth covers one side.
+    a quarter of them the Earth covers one side. With ``moving`` the craft turns at up to 11 deg/s,
+    so stars are drawn out into streaks: they stand out less, are placed less exactly along the
+    streak, and are now and then found twice. The sizes of these effects are guesses.
     """
 
-    def __init__(self, camera, names: int, spots: int = 48, lenses: int = 2048, device="cuda"):
+    def __init__(
+        self, camera, names: int, spots: int = 48, lenses: int = 2048, device="cuda", moving=False
+    ):
         self.device, self.spots, self.names, self.camera = device, spots, names, camera
+        self.moving = moving
         table, magnitude = star_table(camera.band_nm)
         keep = magnitude < 7.2
         catalog = StarCatalog.load(9.0)
@@ -202,7 +207,7 @@ class StarSpots:
         magnitude = self.magnitude[star] + even(0.05, 0.3)[frame] * torch.randn(len(star), device=d)
         magnitude = magnitude + even(0, 0.7)[frame] * away / 2
         here = torch.rand(len(star), device=d) > (hard * even(0, 0.4))[frame]
-        frame, star, place, magnitude = (x[here] for x in (frame, star, place, magnitude))
+        frame, star, place, magnitude, u = (x[here] for x in (frame, star, place, magnitude, u))
 
         def extra(most: float, bright: float, faint: float):
             count = torch.poisson(hard * most * torch.rand(n, device=d) ** 2).long()
@@ -226,6 +231,8 @@ class StarSpots:
         pulled = torch.rand(len(frame), device=d) < 0.04
         blur = (blur + pulled).sqrt()[:, None]
         place = place + blur * torch.randn_like(place)
+        if self.moving:
+            frame, place, snr, name = self._streak(u, lens, frame, place, snr, name, n)
         seen = (snr * (1 + 0.15 * torch.randn(len(snr), device=d)) > 6) & (
             (place > 4) & (place < size - 5)
         ).all(-1)
@@ -250,6 +257,42 @@ class StarSpots:
         out = torch.zeros(*shape, 3, dtype=torch.float64, device=d)
         out[frame, rank] = self.belief.unproject(place[order], lens[frame])
         return out, light, found, names, q
+
+    def _streak(self, u, lens, frame, place, snr, name, n: int):
+        """What turning does to the spots of real stars, which come first and point along ``u`` in
+        the camera frame."""
+        d, stars = self.device, len(u)
+
+        def even(low: float, high: float) -> Tensor:
+            return low + (high - low) * torch.rand(n, device=d)
+
+        # As the recordings of moving craft: half up to 4 deg/s, half from there to 11.5 deg/s.
+        slow = torch.exp(even(math.log(0.001), math.log(0.07)))
+        rate = torch.where(torch.rand(n, device=d) < 0.5, slow, even(0.07, 0.2))
+        turn = F.normalize(torch.randn(n, 3, device=d, dtype=torch.float64)) * rate[:, None]
+        who = frame[:stars]
+        half = torch.linalg.cross(turn[who], u) * self.camera.exposure_s / 2
+        start, end = (self.lens.project(F.normalize(u + x), lens[who]) for x in (half, -half))
+        trail = end - start
+        length = trail.norm(dim=-1).float()
+
+        # The light spreads along the streak and stands out less.
+        faded = snr[:stars] / (1 + length / even(2, 5)[who]).sqrt()
+        # The finder may settle anywhere along it.
+        slide = torch.randn(stars, device=d) * even(0.02, 0.2)[who]
+        moved = place[:stars] + trail * slide[:, None]
+        # A long streak can be found twice.
+        twice = torch.rand(stars, device=d) < 0.5 * (1 - torch.exp(-length / 20))
+        side = torch.where(torch.rand(stars, device=d) < 0.5, -1.0, 1.0)
+        along = side * (0.25 + 0.25 * torch.rand(stars, device=d))
+        again = (moved + trail * along[:, None])[twice]
+        weaker = faded[twice] * (0.6 + 0.3 * torch.rand(int(twice.sum()), device=d))
+
+        frame = torch.cat([frame, who[twice]])
+        place = torch.cat([moved, place[stars:], again])
+        snr = torch.cat([faded, snr[stars:], weaker])
+        name = torch.cat([name, name[:stars][twice]])
+        return frame, place, snr, name
 
 
 class NamedStars:

@@ -244,7 +244,7 @@ class Autopilot:
         look = self.estimate.coarse.look if hasattr(self.estimate, "coarse") else self.estimate.look
         field = F.matvec(look.C_BS[name], obs[name].value)
         if self.command is not None and self.field is not None:
-            added = self.command[:, :coils] @ look.coil.mT
+            added = self.control.design.coil_dipole(self.command) @ look.coil.mT
             old = obs.time - obs[name].timestamp > 1 / self.control.design.control_hz - 1e-6
             loud = (added.norm(dim=-1) > look.LOUD) | old
             loud = loud[:, None]

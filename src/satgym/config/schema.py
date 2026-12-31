@@ -229,6 +229,9 @@ class Magnetometer(SensorBase):
     # Fraction of each magnetorquer's dipole field reaching the sensor, computed from the two
     # positions. 1 is the free-space field; 0 disables interference.
     torquer_coupling: NonNegative = 1.0
+    # Time over which one reading is taken. The coils' field is averaged over it, so a reading
+    # just after switching sees some of the old field. 0 takes it in an instant.
+    integration_s: NonNegative = 0.0
 
 
 class CoarseSunSensors(SensorBase):
@@ -513,13 +516,54 @@ class Magnetorquers(ActuatorAxes):
     deadband: NonNegative = 1e-4  # A m^2; smaller commands switch the coil off
     time_constant_s: NonNegative = 0.005
     power_w: NonNegative = 0.2  # per coil at full dipole
-    positions_m: list[Vec3] | None = None
+    positions_m: list[Vec3] | None = None  # middle of each coil, needed for interference
+    # Length of each rod along its axis. It changes the field close by; 0 is a point dipole.
+    rod_length_m: NonNegative = 0.0
+    # The rest describes one build, which flight software cannot know.
+    position_error_m: list[Vec3] | None = None  # where each coil really is, from positions_m
+    # Dipole a rod's core keeps after full drive, as a fraction of max_dipole.
+    remanence: Fraction = 0.0
+    # Random error of a running coil's field in one magnetometer sample, as a fraction of that
+    # field: what is left of the drive's ripple.
+    ripple: NonNegative = 0.0
 
     @model_validator(mode="after")
     def _positions(self):
-        if self.positions_m is not None and len(self.positions_m) != self.count:
-            raise ValueError("positions_m needs one entry per axis")
+        for name in ("positions_m", "position_error_m"):
+            value = getattr(self, name)
+            if value is not None and len(value) != self.count:
+                raise ValueError(f"{name} needs one entry per axis")
         return self
+
+    def field_at(self, point_m, true: bool = True) -> np.ndarray:
+        """Body field (T) at a point for each coil's unit dipole, [3, coils].
+
+        ``true`` uses the coils as built; otherwise as designed, which is all flight software knows.
+        """
+        if self.positions_m is None:
+            return np.zeros((3, self.count))
+        place = np.array(self.positions_m, float)
+        axes = self.nominal_axes()
+        if true:
+            if self.position_error_m is not None:
+                place = place + np.array(self.position_error_m, float)
+            axes = self.true_axes()
+        moments = axes * self.gains()[:, None] if true else axes
+        # A rod is two opposite poles at its ends; a point dipole is their limit.
+        half = 0.5 * self.rod_length_m * axes
+        r = np.asarray(point_m, float) - place
+        near = np.stack([r, r - half, r + half])
+        if np.linalg.norm(near, axis=-1).min() < 0.005:
+            raise ValueError("a magnetometer is less than 5 mm from a magnetorquer")
+        if self.rod_length_m == 0:
+            d = np.linalg.norm(r, axis=1, keepdims=True)
+            u = r / d
+            field = 1e-7 * (3 * u * (u * moments).sum(1, keepdims=True) - moments) / d**3
+        else:
+            pull = near[1:] / np.linalg.norm(near[1:], axis=-1, keepdims=True) ** 3
+            gain = np.linalg.norm(moments, axis=1, keepdims=True)
+            field = 1e-7 * gain / self.rod_length_m * (pull[0] - pull[1])
+        return field.T
 
 
 class ReactionWheels(ActuatorAxes):

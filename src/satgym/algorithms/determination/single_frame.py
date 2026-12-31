@@ -28,7 +28,7 @@ class Directions:
     COARSE = math.radians(8.0)  # albedo and gain errors of coarse Sun sensors, roughly
 
     def __init__(self, design: Design, device="cpu", stale_s: float = 0.6):
-        self.stale, self.device = stale_s, device
+        self.design, self.stale, self.device = design, stale_s, device
         self.fss, self.css = design.named("fine_sun_sensor"), design.named("coarse_sun_sensors")
         self.mag, self.horizon = design.named("magnetometer"), design.named("horizon_sensor")
         self.C_BS, self.sigma = {}, {}
@@ -88,7 +88,7 @@ class Directions:
             b = F.matvec(self.C_BS[self.mag], r.value)
             ok = usable(r)
             if command is not None and self.coil.shape[1]:
-                added = command[:, : self.coil.shape[1]] @ self.coil.mT
+                added = self.design.coil_dipole(command) @ self.coil.mT
                 b, ok = b - added, ok & (added.norm(dim=-1) < self.LOUD)
             size, expected = b.norm(dim=-1), ref.field.norm(dim=-1)
             ok = ok & ((size / expected - 1).abs() < 0.3)

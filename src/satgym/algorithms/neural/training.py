@@ -538,20 +538,30 @@ DEFECTIVE = WORN | {
 }  # fmt: skip
 
 
+# Turn rates (rad/s) of craft whose stars are streaks: as many above 4 deg/s as below it. Half of
+# them follow each law.
+SLOW_TURNS = {"dist": "loguniform", "low": 0.001, "high": 0.07}
+FAST_TURNS = {"dist": "uniform", "low": 0.07, "high": 0.2}
+
+
 def worn_cameras(data, workers: int = 8, say=print, kind: str = "worn"):
     """Recorded flights with a different camera on each, made if they are missing. ``kind`` is new,
-    worn, or defective."""
+    worn, defective, or moving: defective cameras on craft that turn up to 11 deg/s, not 1.7."""
     from satgym.data import TrajectoryStore, record
 
     settings, count, seed, name = {
         "new": ({}, 192, 50_000, "camera"),
         "worn": (WORN, 192, 50_000, "worn_camera"),
         "defective": (DEFECTIVE, 512, 60_000, "defective_camera"),
+        "moving": (DEFECTIVE, 512, 60_000, "moving_camera"),
     }[kind]
     folder = Path(data) / name
     if not folder.exists():
         tree = {"include": ["preset:train_3u", "preset:camera_mock"], "faults": []}
         tree["spacecraft"] = {"sensors": {"camera": settings}}
+        if kind == "moving":
+            turns = [{"dist": "direction", "magnitude": x} for x in (SLOW_TURNS, FAST_TURNS)]
+            tree["attitude"] = {"omega_rad_s": {"dist": "choice", "values": turns}}
         record(ScenarioTemplate(tree | {"duration_s": 30}), folder, count, seed, workers=workers)
     return TrajectoryStore(folder)
 

@@ -334,7 +334,7 @@ class MEKF:
             field_B = F.rotate(q_then, field)
             coil = torch.zeros_like(field_B)
             if command is not None and self.coil[name].shape[1]:
-                coil = command[:, : self.coil[name].shape[1]] @ self.coil[name].mT
+                coil = self.design.coil_dipole(command) @ self.coil[name].mT
                 use = use & (coil.norm(dim=-1) < self.coarse.look.LOUD)
             v = F.matvec(C, field_B + coil)
             H = {f"{name}.tilt": F.skew(v), f"{name}.field": C @ C_BN}

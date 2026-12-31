@@ -251,6 +251,7 @@ def train_namer(
     seed: int = 0,
     device="cuda",
     say: Callable[[str], None] = print,
+    moving: bool = False,
     **settings,
 ) -> StarNamer | StarCoder:
     """Learn the names of stars from made-up spots, then also from ``pictures`` for the last
@@ -259,7 +260,7 @@ def train_namer(
     small = "width" in settings and "lanes" not in settings
     net = (begin or (StarCoder if small else StarNamer)(**settings)).to(device).train()
     small = isinstance(net, StarCoder)
-    made_up = StarSpots(camera, net.names, device=device)
+    made_up = StarSpots(camera, net.names, device=device, moving=moving)
     optimizer = torch.optim.AdamW(net.parameters(), rate, weight_decay=0.02, fused=True)
     writer, start, step, shown = _writer(logs), time.perf_counter(), 0, 0.0
     net.history = []
@@ -356,6 +357,7 @@ def make_namer(
         logs=Path(logs) / "star_namer",
         keep=path.with_suffix(".unfinished.pt"),
         say=say,
+        moving=cameras == "moving",
         **(small or {}),
     )
     save_namer(path, net, minutes=minutes, history=net.history)

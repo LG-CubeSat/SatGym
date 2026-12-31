@@ -56,7 +56,7 @@ class Craft:
     field_g: wp.array2d(dtype=small)  # nT, unnormalised, at the epoch
     field_h: wp.array2d(dtype=small)
     coil_axis: wp.array2d(dtype=vec3)  # dipole per unit command
-    coil: wp.array2d(dtype=real)  # largest dipole, time constant, dead band, on/off, power
+    coil: wp.array2d(dtype=real)  # top dipole, time constant, dead band, on/off, power, remanence
     wheel_axis: wp.array2d(dtype=vec3)
     wheel_gain: wp.array2d(dtype=real)
     wheel: wp.array2d(dtype=real)  # inertia, largest torque, top speed, Coulomb, viscous, idle W
@@ -89,7 +89,8 @@ class State:
     q: wp.array(dtype=vec4)
     w: wp.array(dtype=vec3)
     speed: wp.array2d(dtype=real)  # wheels, rad/s
-    dipole: wp.array2d(dtype=real)  # coils
+    dipole: wp.array2d(dtype=real)  # coils: what the current alone makes
+    core: wp.array2d(dtype=real)  # coils: how each core was last driven, -1 to 1
     field: wp.array(dtype=wp.vec3f)  # the environment, renewed every env_ticks
     sun: wp.array(dtype=vec3)
     sun_velocity: wp.array(dtype=vec3)
@@ -423,6 +424,13 @@ def write3(rows: wp.array3d(dtype=real), k: wp.int32, i: wp.int32, at: wp.int32,
 
 
 @wp.func
+def left(i: wp.int32, k: wp.int32, current: real, craft: Craft, s: State) -> real:
+    """What a coil's core adds to the dipole that its current makes."""
+    top, one = craft.coil[i, 0], real(1.0)
+    return craft.coil[i, 5] * top * s.core[i, k] * wp.max(one - wp.abs(current) / top, real(0.0))
+
+
+@wp.func
 def write(
     rows: wp.array3d(dtype=real),
     row: wp.int32,
@@ -463,10 +471,11 @@ def write(
     dipole = vec3()
     at = 47
     for k in range(world.n_coils):
-        d = s.dipole[i, k]
+        current = s.dipole[i, k]
+        d = current + left(i, k, current, craft, s)
         rows[row, i, at + k] = d
         dipole += d * craft.coil_axis[i, k]
-        share = d / craft.coil[i, 0]
+        share = current / craft.coil[i, 0]
         power += craft.coil[i, 4] * share * share
     torque = wp.cross(dipole, to_body(q, field))
     at += world.n_coils
@@ -496,7 +505,7 @@ def begin(
     motor = units()
     dipole = vec3(craft.residual[i])
     for k in range(world.n_coils):
-        dipole += s.dipole[i, k] * craft.coil_axis[i, k]
+        dipole += (s.dipole[i, k] + left(i, k, s.dipole[i, k], craft, s)) * craft.coil_axis[i, k]
     axes = earth_axes(world, s.basis[i], craft.epoch[i] + wp.float64(s.tick[i]) * world.dt)
     held = hold(i, axes, wp.vec3f(dipole), s)
     d = rates(i, s.r[i], s.v[i], s.q[i], s.w[i], speed, motor, held, craft, world, s)
@@ -528,10 +537,13 @@ def advance(
             u = wp.sign(u) * top
         goal[k] = wp.clamp(u, -top, top) * health[i, k]
         start[k] = s.dipole[i, k]
+        drive = goal[k] / top
+        if drive != zero and (drive * s.core[i, k] <= zero or wp.abs(drive) > wp.abs(s.core[i, k])):
+            s.core[i, k] = drive
         mean = goal[k]
         if tau > zero:
             mean += (start[k] - goal[k]) * (tau / span) * (one - wp.exp(-span / tau))
-        dipole += mean * craft.coil_axis[i, k]
+        dipole += (mean + left(i, k, mean, craft, s)) * craft.coil_axis[i, k]
 
     for row in range(ticks):
         s.tick[i] = s.tick[i] + 1

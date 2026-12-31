@@ -149,3 +149,17 @@ def test_flight_code_gives_the_same_attitude(tmp_path):
     got = torch.tensor([[float(v) for v in row.split()] for row in rows], dtype=torch.float64)
     want = F.to_dcm(NeuralTracker(net)(image).q_SN)[0]
     assert torch.allclose(got, want, atol=2e-4)
+
+
+def test_stars_of_turning_craft_are_fainter_and_misplaced():
+    from satgym.algorithms.neural.star_namer import StarSpots
+    from test_algorithms import CAMERA
+
+    def skies(moving):
+        torch.manual_seed(0)
+        made = StarSpots(CAMERA, 2048, lenses=32, device="cpu", moving=moving)
+        _, light, found, name, _ = made.batch(256)
+        return light[found & (name < 2048)]
+
+    still, turning = skies(False), skies(True)
+    assert turning.median() < 0.85 * still.median()
