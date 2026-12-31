@@ -15,7 +15,7 @@ INK, MUTED, LINE, GRID = "#191919", "#666666", "#c2c2c2", "#e7e7e7"
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 CHIPS = {
     "two_chips": ("Spiking, two AKD1500s (< 3.0M weights)", BLUE),
-    "free_catalog": ("Fair Kalman filter, star catalogue", ORANGE),
+    "fair_catalog": ("Fair Kalman filter, star catalogue", ORANGE),
     "one_chip": ("Spiking, one AKD1500 (< 1.5M weights)", AQUA),
 }
 STARS = {

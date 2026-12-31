@@ -109,7 +109,8 @@ def _robust_ones(design: Design) -> dict[str, Callable]:
             if kinds == list(sensor_kinds(design).values()) and abs(trained - dt) < 1e-6:
                 out[name] = _robust(path)
     # Knows the same physics as they do, so it is the one to compare them with.
-    return out | {"mekf_free": FreeBodyMEKF} if out else out
+    fair = functools.partial(FreeBodyMEKF, star_floor=FreeBodyMEKF.CATALOG_FLOOR)
+    return out | {"mekf_free": fair} if out else out
 
 
 def _learned(path: Path) -> Callable[[Design, Mission], Estimator]:

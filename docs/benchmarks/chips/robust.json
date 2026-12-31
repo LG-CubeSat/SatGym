@@ -114,6 +114,17 @@
    "sure_but_wrong": 0.0
   },
   {
+   "case": "everything",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.049354542046785355,
+   "p95_deg": 5.07688980102539,
+   "available": 0.9400972222222223,
+   "within_1": 0.8577916666666666,
+   "within_5": 0.8920694444444445,
+   "sure_but_wrong": 0.0
+  },
+  {
    "case": "no star tracker",
    "method": "mekf_catalog",
    "span": "flight",
@@ -222,6 +233,17 @@
    "within_1": 0.4538888888888889,
    "within_5": 0.6492638888888889,
    "sure_but_wrong": 0.0
+  },
+  {
+   "case": "no star tracker",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.5399186611175537,
+   "p95_deg": 14.432519340515128,
+   "available": 0.6869722222222222,
+   "within_1": 0.4103611111111111,
+   "within_5": 0.5730277777777778,
+   "sure_but_wrong": 0.004638888888888889
   },
   {
    "case": "no gyro",
@@ -334,6 +356,17 @@
    "sure_but_wrong": 0.014861111111111111
   },
   {
+   "case": "no gyro",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.05065079778432846,
+   "p95_deg": 1.9932325839996323,
+   "available": 0.917625,
+   "within_1": 0.8406527777777778,
+   "within_5": 0.9002222222222223,
+   "sure_but_wrong": 0.009277777777777777
+  },
+  {
    "case": "no Sun sensors",
    "method": "mekf_catalog",
    "span": "flight",
@@ -442,6 +475,17 @@
    "within_1": 0.6502361111111111,
    "within_5": 0.6532638888888889,
    "sure_but_wrong": 0.0
+  },
+  {
+   "case": "no Sun sensors",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.042310670018196106,
+   "p95_deg": 0.27509493827819775,
+   "available": 0.7655277777777778,
+   "within_1": 0.76525,
+   "within_5": 0.76525,
+   "sure_but_wrong": 0.0002777777777777778
   },
   {
    "case": "no magnetometers",
@@ -554,6 +598,17 @@
    "sure_but_wrong": 0.0
   },
   {
+   "case": "no magnetometers",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.04230564087629318,
+   "p95_deg": 0.2652851104736328,
+   "available": 0.7631527777777778,
+   "within_1": 0.7582222222222222,
+   "within_5": 0.7620555555555556,
+   "sure_but_wrong": 0.002
+  },
+  {
    "case": "one magnetometer",
    "method": "mekf_catalog",
    "span": "flight",
@@ -661,6 +716,17 @@
    "available": 0.9045694444444444,
    "within_1": 0.7892083333333333,
    "within_5": 0.8794305555555556,
+   "sure_but_wrong": 0.0
+  },
+  {
+   "case": "one magnetometer",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.04917256534099579,
+   "p95_deg": 4.744180083274841,
+   "available": 0.9396666666666667,
+   "within_1": 0.8391111111111111,
+   "within_5": 0.8972916666666667,
    "sure_but_wrong": 0.0
   },
   {
@@ -774,6 +840,17 @@
    "sure_but_wrong": 0.0
   },
   {
+   "case": "gyro and star tracker only",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.04199574887752533,
+   "p95_deg": 0.3807625263929361,
+   "available": 0.7569861111111111,
+   "within_1": 0.7527083333333333,
+   "within_5": 0.7558888888888889,
+   "sure_but_wrong": 0.002
+  },
+  {
    "case": "star tracker only",
    "method": "mekf_catalog",
    "span": "flight",
@@ -882,6 +959,17 @@
    "within_1": 0.5592083333333333,
    "within_5": 0.5898055555555556,
    "sure_but_wrong": 0.022208333333333333
+  },
+  {
+   "case": "star tracker only",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.03987589105963707,
+   "p95_deg": 2.0829539299011177,
+   "available": 0.7197638888888889,
+   "within_1": 0.6648055555555555,
+   "within_5": 0.7038611111111112,
+   "sure_but_wrong": 0.005083333333333333
   },
   {
    "case": "no gyro, no star tracker",
@@ -994,6 +1082,17 @@
    "sure_but_wrong": 0.011208333333333334
   },
   {
+   "case": "no gyro, no star tracker",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.543356716632843,
+   "p95_deg": 9.125845432281494,
+   "available": 0.6335555555555555,
+   "within_1": 0.39379166666666665,
+   "within_5": 0.5653472222222222,
+   "sure_but_wrong": 0.012055555555555555
+  },
+  {
    "case": "star tracker 5 deg out of line",
    "method": "mekf_catalog",
    "span": "flight",
@@ -1102,6 +1201,17 @@
    "within_1": 0.3219722222222222,
    "within_5": 0.7720416666666666,
    "sure_but_wrong": 0.45472222222222225
+  },
+  {
+   "case": "star tracker 5 deg out of line",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 1.4013268947601318,
+   "p95_deg": 5.867473530769327,
+   "available": 0.9429166666666666,
+   "within_1": 0.426,
+   "within_5": 0.8268194444444444,
+   "sure_but_wrong": 0.2564722222222222
   },
   {
    "case": "all but the gyro silent",
@@ -1431,6 +1541,39 @@
    "available": 0.9097222222222222,
    "within_1": 0.8410185185185185,
    "within_5": 0.8870833333333333,
+   "sure_but_wrong": 0.0
+  },
+  {
+   "case": "all but the gyro silent",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.06362251192331314,
+   "p95_deg": 6.134396910667419,
+   "available": 0.9332777777777778,
+   "within_1": 0.8459027777777778,
+   "within_5": 0.8794166666666666,
+   "sure_but_wrong": 0.00025
+  },
+  {
+   "case": "all but the gyro silent",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.08832690864801407,
+   "p95_deg": 7.303068399429319,
+   "available": 0.9236111111111112,
+   "within_1": 0.8216319444444444,
+   "within_5": 0.8620138888888889,
+   "sure_but_wrong": 0.00010416666666666667
+  },
+  {
+   "case": "all but the gyro silent",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.04866383597254753,
+   "p95_deg": 1.77456727027893,
+   "available": 0.9506944444444444,
+   "within_1": 0.8952777777777777,
+   "within_5": 0.9177314814814815,
    "sure_but_wrong": 0.0
   },
   {
@@ -1764,6 +1907,39 @@
    "sure_but_wrong": 0.0018981481481481482
   },
   {
+   "case": "gyro silent",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.04959873855113983,
+   "p95_deg": 4.697540044784546,
+   "available": 0.9401527777777777,
+   "within_1": 0.8521111111111112,
+   "within_5": 0.8956388888888889,
+   "sure_but_wrong": 0.0020277777777777777
+  },
+  {
+   "case": "gyro silent",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.04991287365555763,
+   "p95_deg": 5.441660976409899,
+   "available": 0.9401736111111111,
+   "within_1": 0.8367708333333334,
+   "within_5": 0.8890972222222222,
+   "sure_but_wrong": 0.004965277777777778
+  },
+  {
+   "case": "gyro silent",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.04979392886161804,
+   "p95_deg": 2.5417715430259604,
+   "available": 0.9513888888888888,
+   "within_1": 0.8931944444444444,
+   "within_5": 0.9254629629629629,
+   "sure_but_wrong": 0.0
+  },
+  {
    "case": "gyro and star tracker silent",
    "method": "mekf_catalog",
    "span": "flight",
@@ -2092,6 +2268,39 @@
    "within_1": 0.8412962962962963,
    "within_5": 0.8878703703703704,
    "sure_but_wrong": 0.0005092592592592592
+  },
+  {
+   "case": "gyro and star tracker silent",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.06951906532049179,
+   "p95_deg": 4.767441749572754,
+   "available": 0.9333472222222222,
+   "within_1": 0.8372916666666667,
+   "within_5": 0.8886111111111111,
+   "sure_but_wrong": 0.004375
+  },
+  {
+   "case": "gyro and star tracker silent",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.12846720218658447,
+   "p95_deg": 5.712070727348322,
+   "available": 0.9236111111111112,
+   "within_1": 0.8072569444444444,
+   "within_5": 0.8720486111111111,
+   "sure_but_wrong": 0.010694444444444444
+  },
+  {
+   "case": "gyro and star tracker silent",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.04889632388949394,
+   "p95_deg": 3.0488285422325134,
+   "available": 0.950925925925926,
+   "within_1": 0.885787037037037,
+   "within_5": 0.925,
+   "sure_but_wrong": 0.0
   },
   {
    "case": "everything silent",
@@ -2424,6 +2633,39 @@
    "sure_but_wrong": 0.01138888888888889
   },
   {
+   "case": "everything silent",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.1008254736661911,
+   "p95_deg": 7.48571579456329,
+   "available": 0.9276388888888889,
+   "within_1": 0.8065138888888889,
+   "within_5": 0.8651666666666666,
+   "sure_but_wrong": 0.013722222222222222
+  },
+  {
+   "case": "everything silent",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.25074517726898193,
+   "p95_deg": 9.800768136978144,
+   "available": 0.9236111111111112,
+   "within_1": 0.7409722222222223,
+   "within_5": 0.8353125,
+   "sure_but_wrong": 0.03329861111111111
+  },
+  {
+   "case": "everything silent",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.048674944788217545,
+   "p95_deg": 2.423120331764191,
+   "available": 0.9368055555555556,
+   "within_1": 0.8788425925925926,
+   "within_5": 0.9077777777777778,
+   "sure_but_wrong": 0.0
+  },
+  {
    "case": "gyro frozen",
    "method": "mekf_catalog",
    "span": "flight",
@@ -2752,6 +2994,39 @@
    "within_1": 0.5043981481481481,
    "within_5": 0.6300925925925925,
    "sure_but_wrong": 0.3524074074074074
+  },
+  {
+   "case": "gyro frozen",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.05358707159757614,
+   "p95_deg": 4.893584251403809,
+   "available": 0.9402916666666666,
+   "within_1": 0.8523888888888889,
+   "within_5": 0.8943055555555556,
+   "sure_but_wrong": 0.0027083333333333334
+  },
+  {
+   "case": "gyro frozen",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.05947647616267204,
+   "p95_deg": 5.8599604606628315,
+   "available": 0.9401736111111111,
+   "within_1": 0.8375347222222222,
+   "within_5": 0.8867708333333333,
+   "sure_but_wrong": 0.006666666666666667
+  },
+  {
+   "case": "gyro frozen",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.05194874852895737,
+   "p95_deg": 2.211039805412288,
+   "available": 0.9513888888888888,
+   "within_1": 0.8934722222222222,
+   "within_5": 0.9251388888888888,
+   "sure_but_wrong": 0.0
   },
   {
    "case": "gyro biased",
@@ -3084,6 +3359,39 @@
    "sure_but_wrong": 0.015370370370370371
   },
   {
+   "case": "gyro biased",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.051628097891807556,
+   "p95_deg": 4.650751066207886,
+   "available": 0.9391944444444444,
+   "within_1": 0.8483888888888889,
+   "within_5": 0.8955277777777778,
+   "sure_but_wrong": 0.005361111111111111
+  },
+  {
+   "case": "gyro biased",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.05204973742365837,
+   "p95_deg": 5.337275290489192,
+   "available": 0.9389583333333333,
+   "within_1": 0.8343402777777778,
+   "within_5": 0.8884027777777778,
+   "sure_but_wrong": 0.012986111111111111
+  },
+  {
+   "case": "gyro biased",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.05165363475680351,
+   "p95_deg": 2.763581395149231,
+   "available": 0.9505092592592592,
+   "within_1": 0.885787037037037,
+   "within_5": 0.9270833333333334,
+   "sure_but_wrong": 0.0
+  },
+  {
    "case": "star tracker knocked by 2 deg",
    "method": "mekf_catalog",
    "span": "flight",
@@ -3412,6 +3720,39 @@
    "within_1": 0.817037037037037,
    "within_5": 0.9071296296296296,
    "sure_but_wrong": 0.041666666666666664
+  },
+  {
+   "case": "star tracker knocked by 2 deg",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.068361796438694,
+   "p95_deg": 5.0935227394104,
+   "available": 0.9360416666666667,
+   "within_1": 0.7678472222222222,
+   "within_5": 0.8880138888888889,
+   "sure_but_wrong": 0.082625
+  },
+  {
+   "case": "star tracker knocked by 2 deg",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.092583566904068,
+   "p95_deg": 5.531155133247372,
+   "available": 0.9329861111111111,
+   "within_1": 0.7250347222222222,
+   "within_5": 0.8773263888888889,
+   "sure_but_wrong": 0.113125
+  },
+  {
+   "case": "star tracker knocked by 2 deg",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.05609351396560669,
+   "p95_deg": 2.174036145210264,
+   "available": 0.95,
+   "within_1": 0.8079166666666666,
+   "within_5": 0.9216666666666666,
+   "sure_but_wrong": 0.0836574074074074
   },
   {
    "case": "star tracker knocked by 5 deg",
@@ -3744,6 +4085,39 @@
    "sure_but_wrong": 0.027777777777777776
   },
   {
+   "case": "star tracker knocked by 5 deg",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.05943990498781204,
+   "p95_deg": 5.304243302345273,
+   "available": 0.9394722222222223,
+   "within_1": 0.8325277777777778,
+   "within_5": 0.8761666666666666,
+   "sure_but_wrong": 0.023375
+  },
+  {
+   "case": "star tracker knocked by 5 deg",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.07515891641378403,
+   "p95_deg": 5.7279815673828125,
+   "available": 0.9401388888888889,
+   "within_1": 0.8083333333333333,
+   "within_5": 0.8619097222222222,
+   "sure_but_wrong": 0.04086805555555555
+  },
+  {
+   "case": "star tracker knocked by 5 deg",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.0491710901260376,
+   "p95_deg": 4.518733263015747,
+   "available": 0.9505092592592592,
+   "within_1": 0.8781944444444445,
+   "within_5": 0.9082870370370371,
+   "sure_but_wrong": 0.013888888888888888
+  },
+  {
    "case": "one magnetometer lies",
    "method": "mekf_catalog",
    "span": "flight",
@@ -4074,6 +4448,39 @@
    "sure_but_wrong": 0.0
   },
   {
+   "case": "one magnetometer lies",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.049237728118896484,
+   "p95_deg": 5.1147481203079215,
+   "available": 0.9400277777777778,
+   "within_1": 0.8577916666666666,
+   "within_5": 0.8915,
+   "sure_but_wrong": 0.0
+  },
+  {
+   "case": "one magnetometer lies",
+   "method": "fair_catalog",
+   "span": "trouble",
+   "median_deg": 0.049084026366472244,
+   "p95_deg": 5.382813072204588,
+   "available": 0.94,
+   "within_1": 0.8510763888888889,
+   "within_5": 0.8872916666666667,
+   "sure_but_wrong": 0.0
+  },
+  {
+   "case": "one magnetometer lies",
+   "method": "fair_catalog",
+   "span": "after",
+   "median_deg": 0.04951351135969162,
+   "p95_deg": 2.44743674993515,
+   "available": 0.9512037037037037,
+   "within_1": 0.8927777777777778,
+   "within_5": 0.9182407407407407,
+   "sure_but_wrong": 0.0
+  },
+  {
    "case": "random faults",
    "method": "mekf_catalog",
    "span": "flight",
@@ -4182,9 +4589,36 @@
    "within_1": 0.645125,
    "within_5": 0.731,
    "sure_but_wrong": 0.02226388888888889
+  },
+  {
+   "case": "random faults",
+   "method": "fair_catalog",
+   "span": "flight",
+   "median_deg": 0.05663793161511421,
+   "p95_deg": 10.591562652587879,
+   "available": 0.7717361111111111,
+   "within_1": 0.6654027777777778,
+   "within_5": 0.7171527777777778,
+   "sure_but_wrong": 0.02413888888888889
   }
  ],
  "shared": [
+  {
+   "method": "one_chip",
+   "against": "fair_catalog",
+   "measure": "Median error",
+   "ratio": 0.9652961393485476,
+   "low": 0.903640618495521,
+   "high": 1.0688746218266316
+  },
+  {
+   "method": "one_chip",
+   "against": "fair_catalog",
+   "measure": "95% error",
+   "ratio": 0.6749273387616799,
+   "low": 0.4417255625247963,
+   "high": 1.1259114471021692
+  },
   {
    "method": "one_chip",
    "against": "free_catalog",
@@ -4232,6 +4666,22 @@
    "ratio": 0.7733317460608969,
    "low": 0.6473748813050401,
    "high": 0.9914245168118944
+  },
+  {
+   "method": "two_chips",
+   "against": "fair_catalog",
+   "measure": "Median error",
+   "ratio": 1.0060871584193363,
+   "low": 0.9312543773692735,
+   "high": 1.093102081407535
+  },
+  {
+   "method": "two_chips",
+   "against": "fair_catalog",
+   "measure": "95% error",
+   "ratio": 0.7894828397516124,
+   "low": 0.5104891982393349,
+   "high": 1.245261455435185
   },
   {
    "method": "two_chips",
@@ -4299,6 +4749,33 @@
   }
  ],
  "versus": [
+  {
+   "method": "one_chip",
+   "against": "fair_catalog",
+   "measure": "Within 1\u00b0",
+   "share": 0.7012576388888889,
+   "other": 0.7464670138888888,
+   "low": -0.07736673150831776,
+   "high": -0.013871113600954414
+  },
+  {
+   "method": "one_chip",
+   "against": "fair_catalog",
+   "measure": "Within 5\u00b0",
+   "share": 0.7812546874999999,
+   "other": 0.820548263888889,
+   "low": -0.07352285580294428,
+   "high": -0.006401425451930203
+  },
+  {
+   "method": "one_chip",
+   "against": "fair_catalog",
+   "measure": "Sure but wrong",
+   "share": 0.022905555555555554,
+   "other": 0.0242,
+   "low": -0.0070339930472792,
+   "high": 0.0042919274143874645
+  },
   {
    "method": "one_chip",
    "against": "free_catalog",
@@ -4379,6 +4856,33 @@
    "other": 0.04390017361111111,
    "low": -0.0268696744758044,
    "high": -0.01566061575665242
+  },
+  {
+   "method": "two_chips",
+   "against": "fair_catalog",
+   "measure": "Within 1\u00b0",
+   "share": 0.7107918402777779,
+   "other": 0.7464670138888888,
+   "low": -0.06286993898937232,
+   "high": -0.00932654810529202
+  },
+  {
+   "method": "two_chips",
+   "against": "fair_catalog",
+   "measure": "Within 5\u00b0",
+   "share": 0.7979295138888889,
+   "other": 0.820548263888889,
+   "low": -0.051444097201531334,
+   "high": 0.0057947531173005665
+  },
+  {
+   "method": "two_chips",
+   "against": "fair_catalog",
+   "measure": "Sure but wrong",
+   "share": 0.02365329861111111,
+   "other": 0.0242,
+   "low": -0.006042534701531337,
+   "high": 0.004931076388888889
   },
   {
    "method": "two_chips",

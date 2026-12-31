@@ -19,7 +19,11 @@ from cubesat_adcs.algorithms.determination.mekf import HISTORY_S, MEKF
 
 
 class FreeBodyMEKF(MEKF):
-    """See the module's description. The rate error is a part of the state, in body axes."""
+    """See the module's description. The rate error is a part of the state, in body axes.
+
+    ``star_floor`` is an error in rad that every attitude from a star tracker has at least, whatever
+    the star tracker says. The star catalogue needs it, see ``CATALOG_FLOOR``.
+    """
 
     RATE_SIGMA = 0.15  # rad/s on each axis, before anything is known
     # Tuned on 640 development flights with missing and failing sensors. Noise that adapts, which
@@ -28,10 +32,14 @@ class FreeBodyMEKF(MEKF):
     GATE = 16.0
     LEARN = 0.0
     MISFIT = 0.05  # how far the inertia is off, as a share: it matters more in a fast tumble
+    # The star catalogue counts only photon noise, and states 1 arcsec where it is off by 20. Tuned on
+    # the same flights, from 0 to 4e-3.
+    CATALOG_FLOOR = 1e-3
     DOUBT_S = 1.0  # after refusing the gyro for this long, its bias becomes uncertain again
 
-    def __init__(self, design, mission, device="cpu", trackers=None):
+    def __init__(self, design, mission, device="cpu", trackers=None, star_floor=0.0):
         super().__init__(design, mission, device, trackers)
+        self.star_floor = star_floor
         J = self._tensor(design.inertia)
         self.J, self.J_inv = J, torch.linalg.inv(J)
         double = {"dtype": torch.float64, "device": device}
@@ -126,6 +134,7 @@ class FreeBodyMEKF(MEKF):
 
     def _track(self, name, reading, fresh, now):
         q, ok, sigma = super()._track(name, reading, fresh, now)
+        sigma = torch.hypot(sigma, torch.full_like(sigma, self.star_floor))
         self.fixes[name] = q
         return q, ok, sigma
 
