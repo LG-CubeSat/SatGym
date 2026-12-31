@@ -97,7 +97,8 @@ def record_faulty_flights(
 
 
 # What does not leak needs smaller steps to stay stable, and a few constants can take larger ones.
-RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 5e-5, "two_chips": 1e-4}
+RATES = {"if": 7e-4, "fixed": 1e-2, "one_chip": 4e-4, "two_chips": 1e-4}
+POLISH = 0.4, 5e-5  # share of the time, and rate, at the end of the estimator for one chip
 # Estimators for AKD1500 chips, as settings of :class:`TrustNet`: one that shares its chip with the
 # star tracker, and one with a chip of its own.
 CHIPS = {
@@ -443,20 +444,29 @@ def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256)
             net.go_on_from(load_estimator(smaller))
         more = {"net": net, "flight": 500, "average": 0.99}
     path.parent.mkdir(parents=True, exist_ok=True)
-    net = train_estimator(
-        [pick(x, ~keep) for x in every],
-        [pick(x, keep) for x in every],
-        names.kinds,
-        names.dt,
-        design.inertia.tolist(),
-        cell,
-        width,
-        minutes,
-        logs=Path(logs) / f"estimator_{cell}",
-        keep=path.with_suffix(".unfinished.pt"),
-        say=say,
-        **more,
-    )
+    stages = [(minutes, None)]
+    if cell == "one_chip":  # large steps find the way, and small ones keep the spikes in check
+        stages = [((1 - POLISH[0]) * minutes, None), (POLISH[0] * minutes, POLISH[1])]
+    history = []
+    for part, rate in stages:
+        net = train_estimator(
+            [pick(x, ~keep) for x in every],
+            [pick(x, keep) for x in every],
+            names.kinds,
+            names.dt,
+            design.inertia.tolist(),
+            cell,
+            width,
+            part,
+            rate=rate,
+            logs=Path(logs) / f"estimator_{cell}",
+            keep=path.with_suffix(".unfinished.pt"),
+            say=say,
+            **more,
+        )
+        history += net.history
+        more |= {"net": net} if more else {}
+    net.history = history
     save_model(path, net, minutes=minutes, flights=n, history=net.history)
     path.with_suffix(".unfinished.pt").unlink(missing_ok=True)
     return path

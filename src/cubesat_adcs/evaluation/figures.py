@@ -13,11 +13,6 @@ import torch
 
 INK, MUTED, LINE, GRID = "#191919", "#666666", "#c2c2c2", "#e7e7e7"
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
-FLIGHTS = {
-    "if": ("Learned, integrate-and-fire", BLUE),
-    "mekf": ("Kalman filter, same star tracker", ORANGE),
-    "fixed": ("Same physics, no network", AQUA),
-}
 CHIPS = {
     "two_chips": ("Spiking, two AKD1500s (< 3.0M weights)", BLUE),
     "free_catalog": ("Fair Kalman filter, star catalogue", ORANGE),
@@ -117,7 +112,7 @@ def outages(parts: Path, path: Path) -> None:
         about, data, names = torch.load(file, weights_only=True)
         time = torch.arange(1, data.shape[1] + 1) * about["dt"]
         ax.axvspan(20, 40, color="#f1f1f1", lw=0)
-        for name, (title, color) in FLIGHTS.items():
+        for name, (title, color) in CHIPS.items():
             if name not in names:
                 continue
             error, _, valid = data[names.index(name)].unbind(-1)
@@ -221,14 +216,14 @@ def defects(source: Path, path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("folder", type=Path, help="Holds robust/ and defects/.")
+    parser.add_argument("folder", type=Path, help="Holds chips/ and defects/.")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = parser.parse_args()
-    if (a.folder / "robust" / "parts").exists():
-        outages(a.folder / "robust" / "parts", a.folder / "robust" / "outages.png")
-    results = a.folder / "robust" / "robust.json"
-    if results.exists() and '"two_chips"' in results.read_text("utf-8"):
-        chips(results, a.folder / "robust" / "chips.png")
+    if (a.folder / "chips" / "parts").exists():
+        outages(a.folder / "chips" / "parts", a.folder / "chips" / "outages.png")
+    results = a.folder / "chips" / "robust.json"
+    if results.exists():
+        chips(results, a.folder / "chips" / "chips.png")
     if (a.folder / "defects" / "defects.json").exists():
         defects(a.folder / "defects" / "defects.json", a.folder / "defects" / "defects.png")
         gallery(a.folder / "defects" / "gallery.png", a.device)
