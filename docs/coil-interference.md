@@ -53,4 +53,24 @@ along it, the averaged reading against the dipole stepped every 0.1 ms, the size
 
 ## Effect on the estimators
 
-The results in [results.md](results.md) were flown with the coils off.
+The results in [results.md](results.md) were flown with the coils off. To see what that leaves out, 32 development spacecraft
+flew 60 s three times: coils off, B-dot running ideal coils, and B-dot running coils with `preset:coil_errors` and magnetometers
+that take 8 ms to read. Share of the time within 1°, and the median error, from 10 s on:
+
+| Sensors | Coils | Fair Kalman filter | One AKD1500 | Two AKD1500s |
+|---|---|---|---|---|
+| All, with random faults | off | 82% (0.05°) | 83% (0.05°) | 86% (0.05°) |
+| | ideal | 82% (0.05°) | 83% (0.05°) | 83% (0.05°) |
+| | with errors | 81% (0.05°) | 83% (0.05°) | 83% (0.05°) |
+| No star tracker | off | 50% (0.41°) | 51% (0.51°) | 50% (0.50°) |
+| | ideal | 49% (0.37°) | 52% (0.45°) | 51% (0.45°) |
+| | with errors | 49% (0.54°) | 52% (0.54°) | 52% (0.53°) |
+
+**The coil errors made no clear difference at this size of test.** Without a star tracker the median error rose by 48% for the
+filter and by 20% for the chips, from ideal to with errors, but the 95% ranges over spacecraft include no change (0.94 to 1.93
+times for the filter, 0.92 to 1.65 for the chips). The share within 1° moved by 1.3 points at most. No network was trained with
+these errors.
+
+```
+python -m satgym.evaluation.coils docs/benchmarks/coils --craft 32
+```
