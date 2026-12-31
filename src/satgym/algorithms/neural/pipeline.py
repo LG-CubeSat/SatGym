@@ -80,16 +80,30 @@ def train_chips(
     namer: float = 34,
     estimator: float = 40,
     say: Callable[[str], None] = print,
+    moving: bool = False,
+    picker: float = 30,
 ) -> None:
     """Both systems for AKD1500 chips, see ``SYSTEMS`` in :mod:`~satgym.algorithms.library`.
 
     The star picker already fits a chip, so it is copied from ``out`` or from the package. Times are
-    in minutes, for each network. What is in ``out`` already is skipped."""
+    in minutes, for each network. What is in ``out`` already is skipped. With ``moving`` the star
+    networks learn from fast-turning craft, so a new picker is trained first."""
     from satgym.algorithms.library import ESTIMATOR, SYSTEMS, models_dir
     from satgym.algorithms.neural.robust_training import make_estimator
-    from satgym.algorithms.neural.star_training import NAMER, PICKER, SMALL, make_namer
+    from satgym.algorithms.neural.star_training import (
+        NAMER,
+        PICKER,
+        SMALL,
+        make_namer,
+        make_picker,
+    )
 
     out = Path(out)
+    cameras = "moving" if moving else "defective"
+    if moving and not (out / PICKER).exists():
+        out.mkdir(parents=True, exist_ok=True)
+        say(f"star picker, {picker:g} min")
+        make_picker(picker, data, out, logs, say=say, cameras=cameras)
     for system, title in SYSTEMS.items():
         folder = out / system
         folder.mkdir(parents=True, exist_ok=True)
@@ -99,7 +113,16 @@ def train_chips(
         if not (folder / NAMER).exists():
             say(f"{title}: star namer, {namer:g} min")
             place = Path(logs) / system
-            make_namer(namer, data, folder, place, say=say, polish=0.6, small=SMALL[system])
+            make_namer(
+                namer,
+                data,
+                folder,
+                place,
+                say=say,
+                polish=0.6,
+                small=SMALL[system],
+                cameras=cameras,
+            )
         if not (folder / ESTIMATOR).exists():
             say(f"{title}: estimator, {estimator:g} min")
             make_estimator(system, estimator, 6, data, out, logs, say)

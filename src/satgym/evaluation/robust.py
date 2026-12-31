@@ -21,6 +21,7 @@ import torch
 from torch import Tensor
 
 from satgym import frames as F
+from satgym.algorithms.control import BDot
 from satgym.algorithms.design import Design, Mission
 from satgym.algorithms.determination import MEKF, CatalogTracker, FreeBodyMEKF
 from satgym.algorithms.determination.star_tracker import StarFix
@@ -120,19 +121,33 @@ class Recorded:
         return StarFix(*(x[camera] for x in vars(self.now).values()))
 
 
-def _crew(case: str, first: int, craft: int):
+# The coils in a flight: off as in the results above, or slowing the rotation with B-dot, on
+# hardware that is as designed or that has the errors of preset:coil_errors.
+COILS = ("off", "ideal", "real")
+INTEGRATION_S = 0.008  # s that one magnetometer reading takes on the real hardware
+
+
+def _crew(case: str, first: int, craft: int, coils: str = "off"):
     tree = dict(FLIGHTS)
     if CASES[case] is not None:
         tree["faults"] = CASES[case]
+    if coils == "real":
+        tree["include"] = [*tree["include"], "preset:coil_errors"]
     template = ScenarioTemplate(tree)
+    if coils == "real":
+        slow = {"integration_s": INTEGRATION_S}
+        sensors = dict.fromkeys(("mag_a", "mag_b", "mag_c"), slow)
+        template = template.override({"spacecraft": {"sensors": sensors}})
     return template, [template.sample(first + i) for i in range(craft)]
 
 
 @torch.no_grad()
-def record(case: str, craft: int, seconds: float, models: Path, device: str, first=FIRST) -> dict:
+def record(
+    case: str, craft: int, seconds: float, models: Path, device: str, first=FIRST, coils="off"
+) -> dict:
     """One flight of every craft: all readings, the truth, and what every star tracker says about
     each image. Any number of estimators can then be tried on exactly the same flights."""
-    template, crew = _crew(case, first, craft)
+    template, crew = _crew(case, first, craft, coils)
     design, mission = Design.from_template(template), Mission.from_scenarios(crew, device=device)
     ((name, cameras),) = mission.cameras.items()
     trackers = {
@@ -143,8 +158,15 @@ def record(case: str, craft: int, seconds: float, models: Path, device: str, fir
     fixes, rows, truth = {k: [] for k in trackers}, [], []
     seen = torch.full((craft,), -math.inf, dtype=torch.float64, device=device)
     with Simulation(crew, workers=6, device=device) as sim:
+        law = None if coils == "off" else BDot(crew, magnetometer="mag_a", device=device)
+        command, commands = None, []
         for i in range(round(seconds / sim.dt)):
-            obs = sim.step()
+            obs = sim.step(command)
+            if law:
+                # What was applied up to now goes with the readings; the law then answers them.
+                applied = torch.zeros(craft, sim.command_width) if command is None else command
+                commands.append(applied.cpu())
+                command = law(obs)
             ref, r = navigate(obs), obs[name]
             who = (r.valid & (r.timestamp > seen + 1e-9)).nonzero()[:, 0]
             if len(who):
@@ -159,7 +181,8 @@ def record(case: str, craft: int, seconds: float, models: Path, device: str, fir
             truth.append(sim.truth.q_BN[-1].cpu())
         dt = sim.dt
     readings = {k: [torch.stack([p[k][j] for _, p in rows]) for j in range(4)] for k in rows[0][1]}
-    return {
+    extra = {"coils": coils, "command": torch.stack(commands)} if commands else {}
+    return extra | {
         "case": case, "first": first, "craft": craft, "dt": dt, "camera": name, "fixes": fixes,
         "time": torch.stack([t for t, _ in rows]), "readings": readings, "truth": torch.stack(truth),
     }  # fmt: skip
@@ -210,7 +233,8 @@ def _without_network(path: Path, design, mission, device, trackers):
 @torch.no_grad()
 def replay(flight: dict, ways: dict) -> tuple[dict, Tensor, list[str]]:
     """Error, own opinion of it and validity [method, step, craft, 3], and the methods."""
-    template, crew = _crew(flight["case"], flight["first"], flight["craft"])
+    crew_of = flight["case"], flight["first"], flight["craft"], flight.get("coils", "off")
+    template, crew = _crew(*crew_of)
     design, mission = Design.from_template(template), Mission.from_scenarios(crew)
     name, craft, log = flight["camera"], flight["craft"], {}
     for way, (source, make) in ways.items():
@@ -219,7 +243,8 @@ def replay(flight: dict, ways: dict) -> tuple[dict, Tensor, list[str]]:
         for i, now in enumerate(flight["time"]):
             tracker.step(i)
             readings = {k: Reading(*(x[i] for x in v)) for k, v in flight["readings"].items()}
-            e = f(Observation(now, readings))
+            command = flight["command"][i] if "command" in flight else None
+            e = f(Observation(now, readings), command)
             if i % 5 == 0:
                 error = torch.rad2deg(F.error_angle(e.q_BN, flight["truth"][i]))
                 spread = torch.rad2deg(e.covariance.diagonal(dim1=-2, dim2=-1).sum(-1).sqrt())

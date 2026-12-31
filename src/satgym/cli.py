@@ -292,6 +292,12 @@ def train(
         bool, typer.Option("--spiking", help="tracker: the small spiking one for an AKD1500.")
     ] = False,
     seed: Annotated[int, typer.Option(help="detumble on the GPU: random seed.")] = 0,
+    moving: Annotated[
+        bool,
+        typer.Option(
+            "--moving", help="picker, namer, chips: stars drawn out by turns of 11 deg/s."
+        ),
+    ] = False,
     begin: Annotated[
         Path | None, typer.Option(help="everything: folder of star networks to go on from.")
     ] = None,
@@ -322,7 +328,7 @@ def train(
         from satgym.algorithms.neural.pipeline import train_chips
 
         torch.cuda.set_per_process_memory_fraction(max(memory, 0.6))
-        train_chips(out, data, logs, say=typer.echo)
+        train_chips(out, data, logs, say=typer.echo, moving=moving)
         return
     if what == "detumble":
         if gpu if gpu is not None else torch.cuda.is_available():
@@ -355,7 +361,8 @@ def train(
         from satgym.algorithms.neural import star_training
 
         make = star_training.make_picker if what == "picker" else star_training.make_namer
-        path = make(minutes, data, out, logs, workers, typer.echo)
+        cameras = "moving" if moving else "defective"
+        path = make(minutes, data, out, logs, workers, typer.echo, cameras=cameras)
     elif what == "estimator":
         from satgym.algorithms.neural.robust_training import make_estimator
 
