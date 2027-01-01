@@ -302,6 +302,13 @@ def train(
         bool,
         typer.Option("--stars-only", help="chips: stop before the estimators."),
     ] = False,
+    usual_finder: Annotated[
+        bool,
+        typer.Option(
+            "--usual-finder",
+            help="chips: try the usual star finder where the picker's spots give no answer.",
+        ),
+    ] = False,
     begin: Annotated[
         Path | None, typer.Option(help="everything: folder of star networks to go on from.")
     ] = None,
@@ -333,7 +340,15 @@ def train(
 
         if torch.cuda.is_available():
             torch.cuda.set_per_process_memory_fraction(max(memory, 0.6))
-        train_chips(out, data, logs, say=typer.echo, moving=moving, stars_only=stars_only)
+        train_chips(
+            out,
+            data,
+            logs,
+            say=typer.echo,
+            moving=moving,
+            stars_only=stars_only,
+            usual_finder=usual_finder,
+        )
         return
     if what == "detumble":
         if gpu if gpu is not None else torch.cuda.is_available():

@@ -376,3 +376,29 @@ class CatalogTracker:
         C_SN = body.flatten(0, 1)[pair[w]] @ A.mT
         best_q[has] = F.from_dcm(C_SN)
         return best_q, top.long()
+
+
+class Fallback:
+    """Two star trackers with one lens calibration: the second looks at the images where the first
+    finds no answer."""
+
+    def __init__(self, first, second):
+        self.first, self.second = first, second
+
+    def reset(self, index: Tensor, cameras: Sequence[StarCamera] | None = None) -> None:
+        self.first.reset(index, cameras)
+        self.second.reset(index, cameras)
+
+    def __call__(self, images, years, motion=None, camera=None, **how) -> StarFix:
+        if camera is None:
+            camera = torch.arange(len(images), device=self.first.device) % self.first.lens.n
+        fix = self.first(images, years, motion, camera, **how)
+        miss = (~fix.valid).nonzero()[:, 0]
+        if not len(miss):
+            return fix
+        part = lambda x: None if x is None else x[miss.to(x.device)]
+        other = self.second(*map(part, (images, years, motion, camera)), **how)
+        out = {f: getattr(fix, f).clone() for f in StarFix.__annotations__}
+        for name, value in out.items():
+            value[miss[other.valid]] = getattr(other, name)[other.valid]
+        return StarFix(**out)

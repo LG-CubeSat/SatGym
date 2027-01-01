@@ -3,8 +3,10 @@
 ``python -m satgym.evaluation.turns docs/benchmarks/turns``
 
 A star tracker first finds spots in the image and then works out which stars they are. Both steps of
-the chip trackers are swapped here, one at a time, with those of the catalogue tracker, and "both
-finders" gives the namer the spots of the two together. Cameras are the normal one and the very noisy
+the chip trackers are swapped here, one at a time, with those of the catalogue tracker. Two ways of
+having both finders are tried too: "both finders" gives the namer the spots of the two together, and
+"usual finder if no fix" runs the usual one only when the chip tracker's own spots give no answer.
+The catalogue tracker gets a second try of the same kind, with looser limits. Cameras are the normal one and the very noisy
 one of the benchmark. Run it again with ``--models`` on newly trained networks before spending time
 on the estimator.
 """
@@ -19,7 +21,12 @@ import torch
 from torch import Tensor
 
 from satgym import frames as F
-from satgym.algorithms.determination.star_tracker import CatalogTracker, SpotFinder, Spots
+from satgym.algorithms.determination.star_tracker import (
+    CatalogTracker,
+    Fallback,
+    SpotFinder,
+    Spots,
+)
 from satgym.algorithms.library import SYSTEMS, models_dir
 from satgym.algorithms.neural.star_namer import NamingTracker, star_table
 from satgym.algorithms.neural.star_picker import PickedSpots
@@ -81,10 +88,11 @@ class Way:
         self.asked = self.found = self.false = self.named = self.nameable = 0
 
     def see(self, image: Tensor, scene, renderer, clear: Tensor) -> None:
-        if isinstance(self.tracker, NamingTracker):
+        if isinstance(self.tracker, NamingTracker | Fallback):
             fix = self.tracker(image, scene.years, scene.velocity, scene.camera, chunk=len(image))
-            spots, scores = self.tracker.spots, self.tracker.scores  # a row for each spot found
-            before = spots.found.sum(1).cumsum(0) - spots.found.sum(1)
+            if isinstance(self.tracker, NamingTracker):
+                spots, scores = self.tracker.spots, self.tracker.scores  # a row for each spot found
+                before = spots.found.sum(1).cumsum(0) - spots.found.sum(1)
         else:
             fix = self.tracker(image, scene.years, scene.velocity, scene.camera)
             spots, scores = self.tracker.finder(image), None
@@ -92,6 +100,8 @@ class Way:
         self.images += int(clear.sum())
         self.solved += int((fix.valid & (error < 1) & clear).sum())
         self.wrong += int((fix.valid & (error >= 1) & clear).sum())
+        if isinstance(self.tracker, Fallback):
+            return  # its spots are those of its two parts
 
         frame, star, start, end = trails(renderer, scene)
         for k in clear.nonzero()[:, 0].tolist():
@@ -124,7 +134,7 @@ class Way:
             "solved": share(self.solved, self.images),
             "wrong": share(self.wrong, self.images),
             "bright_stars_found": share(self.found, self.asked),
-            "false_spots_per_image": share(self.false, self.images),
+            "false_spots_per_image": share(self.false, self.images) if self.asked else None,
             "stars_named": share(self.named, self.nameable),
         }
 
@@ -133,6 +143,8 @@ def ways(cameras, renderer, models: Path, device: str) -> dict[str, Way]:
     """The catalogue tracker, and the chip trackers with and without each of its two steps."""
     out = {"catalogue": Way(CatalogTracker(cameras, device))}
     out["catalogue, limits tripled"] = Way(CatalogTracker(cameras, device, tolerance=3))
+    again = Fallback(out["catalogue"].tracker, out["catalogue, limits tripled"].tracker)
+    out["catalogue, limits tripled if no fix"] = Way(again)
     usual = lambda: SpotFinder(cameras[0], keep=48, device=device)
     for system in SYSTEMS:
         folder = models / system
@@ -152,6 +164,8 @@ def ways(cameras, renderer, models: Path, device: str) -> dict[str, Way]:
         for name, finder in finders.items():
             tracker = NamingTracker(namer, cameras, device, finder=finder)
             out[name] = Way(tracker, namer.names, rank)
+        fallback = Fallback(out[system].tracker, out[f"{system}, usual finder"].tracker)
+        out[f"{system}, usual finder if no fix"] = Way(fallback)
         if system == next(iter(SYSTEMS)):
             matched = CatalogTracker(cameras, device)
             matched.finder = picker()
