@@ -10,25 +10,25 @@ One image, no prior knowledge.
 
 | Level | Method | Mean ° | Median ° | 95% ° | Max ° | Available | Within 1° | Failed | Sure but wrong |
 |---|---|---|---|---|---|---|---|---|---|
-| nominal | catalog | 0.00643 | 0.00616 | 0.0107 | 0.0155 | 72% | 72% | 28% | 0% |
-| nominal | catalog_loose | 0.00652 | 0.00605 | 0.0102 | 0.0228 | 73% | 73% | 27% | 0% |
-| nominal | star_spiking | 0.00659 | 0.00625 | 0.0117 | 0.0272 | 72% | 72% | 28% | 0% |
-| nominal | cnn | 59.9 | 20.9 | 138 | 151 | 1% | 0% | 100% | 1% |
-| nominal | star_snn | 17.1 | 12.2 | 21.5 | 22 | 1% | 0% | 100% | 1% |
-| degraded | catalog | 0.021 | 0.019 | 0.0379 | 0.174 | 59% | 59% | 41% | 0% |
-| degraded | catalog_loose | 0.0211 | 0.0189 | 0.0385 | 0.193 | 70% | 70% | 30% | 0% |
-| degraded | star_spiking | 0.0193 | 0.0184 | 0.0307 | 0.125 | 72% | 72% | 28% | 0% |
-| degraded | cnn | 130 | 130 | 130 | 130 | 0% | 0% | 100% | 0% |
-| degraded | star_snn | – | – | – | – | 0% | 0% | 100% | 0% |
-| severe | catalog | 5.51 | 0.0563 | 5.68 | 109 | 8% | 7% | 93% | 0% |
-| severe | catalog_loose | 12.8 | 0.0642 | 109 | 118 | 15% | 13% | 87% | 2% |
-| severe | star_spiking | 0.0645 | 0.0648 | 0.102 | 0.136 | 67% | 67% | 33% | 0% |
+| nominal | catalog | 0.00717 | 0.00644 | 0.0122 | 0.07 | 72% | 72% | 28% | 0% |
+| nominal | catalog_loose | 0.865 | 0.00631 | 0.0122 | 160 | 73% | 72% | 28% | 0% |
+| nominal | star_spiking | 0.00702 | 0.00673 | 0.0102 | 0.0348 | 71% | 71% | 29% | 0% |
+| nominal | cnn | 20.5 | 20.5 | 20.5 | 20.5 | 0% | 0% | 100% | 0% |
+| nominal | star_snn | 20.5 | 17.3 | 26.2 | 27.2 | 1% | 0% | 100% | 1% |
+| degraded | catalog | 0.0194 | 0.0182 | 0.0347 | 0.0524 | 56% | 56% | 44% | 0% |
+| degraded | catalog_loose | 0.0205 | 0.0189 | 0.0383 | 0.127 | 70% | 70% | 30% | 0% |
+| degraded | star_spiking | 0.0195 | 0.0184 | 0.0313 | 0.145 | 72% | 72% | 28% | 0% |
+| degraded | cnn | – | – | – | – | 0% | 0% | 100% | 0% |
+| degraded | star_snn | 17 | 17 | 17 | 17 | 0% | 0% | 100% | 0% |
+| severe | catalog | 10.6 | 0.0648 | 35.9 | 179 | 7% | 6% | 94% | 0% |
+| severe | catalog_loose | 7.23 | 0.0639 | 0.176 | 179 | 10% | 9% | 91% | 0% |
+| severe | star_spiking | 0.0635 | 0.0638 | 0.0981 | 0.152 | 66% | 66% | 34% | 0% |
 | severe | cnn | – | – | – | – | 0% | 0% | 100% | 0% |
 | severe | star_snn | – | – | – | – | 0% | 0% | 100% | 0% |
-| held_out | catalog | 0.0187 | 0.0179 | 0.0346 | 0.0645 | 48% | 48% | 52% | 0% |
-| held_out | catalog_loose | 1.32 | 0.0179 | 0.0316 | 114 | 61% | 60% | 40% | 1% |
-| held_out | star_spiking | 0.0178 | 0.0174 | 0.0288 | 0.069 | 69% | 69% | 31% | 0% |
-| held_out | cnn | 95.1 | 42.9 | 142 | 147 | 1% | 0% | 100% | 1% |
+| held_out | catalog | 0.0186 | 0.0177 | 0.0318 | 0.062 | 45% | 45% | 55% | 0% |
+| held_out | catalog_loose | 1.26 | 0.0186 | 0.0348 | 119 | 57% | 57% | 43% | 1% |
+| held_out | star_spiking | 0.0184 | 0.0182 | 0.0294 | 0.138 | 69% | 69% | 31% | 0% |
+| held_out | cnn | 5.34 | 5.34 | 5.34 | 5.34 | 0% | 0% | 100% | 0% |
 | held_out | star_snn | – | – | – | – | 0% | 0% | 100% | 0% |
 
 ## Tracking
@@ -283,11 +283,11 @@ How many times larger the 95% error is than at the nominal level. Held-out condi
 
 | Task | Method | degraded | severe | held out |
 |---|---|---|---|---|
-| lost in space | catalog | 3.54 | 531 | 3.24 |
-| lost in space | catalog_loose | 3.76 | 10,646 | 3.08 |
-| lost in space | star_spiking | 2.62 | 8.68 | 2.45 |
-| lost in space | cnn | 0.947 | – | 1.03 |
-| lost in space | star_snn | – | – | – |
+| lost in space | catalog | 2.85 | 2,951 | 2.61 |
+| lost in space | catalog_loose | 3.15 | 14.5 | 2.86 |
+| lost in space | star_spiking | 3.07 | 9.61 | 2.88 |
+| lost in space | cnn | – | – | 0.26 |
+| lost in space | star_snn | 0.648 | – | – |
 | tracking | triad | 1.44 | 2.27 | 4.48 |
 | tracking | quest | 1.43 | 2.2 | 4.48 |
 | tracking | mekf | 0.885 | 7.28 | 1.2 |
