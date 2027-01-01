@@ -27,19 +27,19 @@ A neuron adds up its input for one image, fires up to 15 times, and starts from 
 
 ## Results
 
-> **Turning images on this page had streaks several times too short** (fixed 2026-12-31, tables not yet re-run). Turns here are slow,
-> up to 1.7°/s. For what happens at higher rates, see the [plan for the next training](training-plan.md).
+The images come from craft turning at up to 1.7°/s. For what happens at higher rates, see the
+[plan for the next training](training-plan.md).
 
 **New images that show stars**, 296 for each camera, from 128 new cameras. Each cell gives the share solved to better
 than 1° and the median error of those:
 
 | Method | Normal | Noisier | Much noisier | Other defects |
 |---|---|---|---|---|
-| Star catalogue | 99.7%, 19" | 87%, 58" | 14%, 167" | 75%, 54" |
-| Star catalogue, limits doubled | 99.7%, 20" | 97%, 57" | 26%, 185", **0.3% wrong** | 86%, 54" |
-| Spiking picker + star catalogue | 100%, 18" | 88%, 56" | 35%, 165", **0.7% wrong** | 92%, 53" |
-| Usual star finder + spiking namer | 100%, 19" | 100%, 56" | 37%, 215", **0.7% wrong** | 99.3%, 52", **0.3% wrong** |
-| **Spiking picker + spiking namer** | **100%**, 19" | **100%**, 53" | **99.7%**, 184" | **100%**, 52" |
+| Star catalogue | 99.7%, 19" | 87%, 59" | 13%, 171", **0.3% wrong** | 74%, 55" |
+| Star catalogue, limits doubled | 99.7%, 20" | 98%, 59" | 24%, 172", **1.4% wrong** | 86%, 54", **0.3% wrong** |
+| Spiking picker + star catalogue | 100%, 20" | 88%, 58", **0.3% wrong** | 35%, 168", **1.0% wrong** | 91%, 54" |
+| Usual star finder + spiking namer | 99.7%, 20" | 100%, 59" | 32%, 221", **0.7% wrong** | 99.7%, 53" |
+| **Spiking picker + spiking namer** | **100%**, 20" | **100%**, 56" | **100%**, 190" | **100%**, 53" |
 
 - **Both networks are needed.** With much noise, either one alone solves a third of the images. Together they solve nearly all.
 - **It was never sure of a wrong attitude** in this test. With 296 images for each camera, a rate below about 1% could go unseen.
@@ -52,7 +52,7 @@ than 1° and the median error of those:
 | None | 266 | 100% | 100% |
 | Up to 20% | 30 | 97% | 100% |
 | 20 to 60% | 34 | 79% | 100% |
-| Over 60% | 182 | 15% | 15% |
+| Over 60% | 182 | 15% | 16% |
 
 **In flight, with a gyro and a Kalman filter**, 32 spacecraft for 60 s. "Sure but wrong" is the share of time with an error above
 1° that the filter did not expect:
@@ -68,6 +68,9 @@ With the normal camera, the spiking tracker gave a first attitude on 24 of the 3
 the Earth or into glare.
 
 ## One defect at a time
+
+> **Rolling shutter, afterimages and the random mix** turn the craft, and their streaks were several times too short when this
+> table was made. The generator is fixed, and this table has not been run again.
 
 ![Twelve pictures from the simulated star camera, ten of them with a defect](benchmarks/defects/gallery.png)
 
