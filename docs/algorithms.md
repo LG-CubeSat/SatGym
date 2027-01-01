@@ -91,6 +91,8 @@ conditions (new fault types, faster tumbling, other orbits) were never trained o
 The catalogue tracker answers 72% of nominal benchmark images, with a median error of 22 arcsec. It solves 99.5% of images
 where the Earth, Moon and Sun take less than a fifth of the view. At the severe level it answers 8%, and one of those
 20 answers was 109 degrees wrong.
+These figures are from images with streaks several times too short for craft that turn at up to 1.7°/s (fixed 2026-12-31, not yet
+re-run).
 
 **Pointing with the Kalman filter, 3U with wheels**
 

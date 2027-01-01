@@ -235,6 +235,10 @@ Share of spacecraft within 1° at that moment, over the 9 cases with trouble fro
 
 ## The star trackers alone
 
+> **Too little motion blur, found 2026-12-31.** The images in this section come from craft turning at up to 1.7°/s, but their streaks
+> were several times too short. The generator is fixed and the tables are not yet all re-run. The parts done moved the chip trackers
+> by at most 1.2 points and the catalogue tracker by up to 9. The flight results on this page were not affected.
+
 About 290 new images with stars in view for each kind of camera. Solved means better than 1°. Errors are the median and the 95% error.
 
 <!-- table: images -->

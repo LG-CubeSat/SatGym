@@ -26,6 +26,7 @@ The app has its own illustrated guide: start it with `satgym app` and press **Gu
 | [Spiking star tracker](star-tracker.md) | Attitude from one image with integrate-and-fire neurons |
 | [Spiking attitude filter](attitude-filter.md) | A learned filter with leaky neurons |
 | [PPO detumbling](detumbling.md) | A policy against B-dot |
+| [Plan for the next training](training-plan.md) | Why the chips fail in fast turns, and what to train |
 
 ## Checks
 

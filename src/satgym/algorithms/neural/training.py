@@ -19,6 +19,10 @@ from satgym.config import ScenarioTemplate
 from satgym.simulation import Simulation
 
 
+def default_device() -> str:
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
 def save_model(path: str | Path, model: torch.nn.Module, half: bool = False, **about) -> None:
     """Save weights and settings. ``half`` stores 16-bit weights, which load as 32-bit ones."""
     path = Path(path)
@@ -129,7 +133,7 @@ def train_fusion(
     ``steps`` replaces ``minutes`` by a number of updates, the same on a fast and a slow computer.
     The result has ``history``: minutes, median and 95% error in degrees of every check.
     """
-    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    device = device or default_device()
     torch.manual_seed(seed)
     evidence, truth = data[0].map(lambda t: t.to(device)), data[1].to(device)
     held = check[0].map(lambda t: t.to(device)), check[1].to(device)

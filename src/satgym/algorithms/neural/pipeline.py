@@ -82,12 +82,15 @@ def train_chips(
     say: Callable[[str], None] = print,
     moving: bool = False,
     picker: float = 30,
+    stars_only: bool = False,
 ) -> None:
     """Both systems for AKD1500 chips, see ``SYSTEMS`` in :mod:`~satgym.algorithms.library`.
 
     The star picker already fits a chip, so it is copied from ``out`` or from the package. Times are
     in minutes, for each network. What is in ``out`` already is skipped. With ``moving`` the star
-    networks learn from fast-turning craft, so a new picker is trained first."""
+    networks learn from fast-turning craft, so a new picker is trained first. The star networks of
+    both systems come before the estimators, and with ``stars_only`` it stops there, so that they
+    can be checked first."""
     from satgym.algorithms.library import ESTIMATOR, SYSTEMS, models_dir
     from satgym.algorithms.neural.robust_training import make_estimator
     from satgym.algorithms.neural.star_training import (
@@ -123,6 +126,7 @@ def train_chips(
                 small=SMALL[system],
                 cameras=cameras,
             )
-        if not (folder / ESTIMATOR).exists():
+    for system, title in {} if stars_only else SYSTEMS.items():
+        if not (out / system / ESTIMATOR).exists():
             say(f"{title}: estimator, {estimator:g} min")
             make_estimator(system, estimator, 6, data, out, logs, say)

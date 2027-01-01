@@ -28,7 +28,7 @@ from satgym.algorithms.determination.star_tracker import StarFix
 from satgym.algorithms.library import ESTIMATOR, SYSTEMS, models_dir
 from satgym.algorithms.neural.estimator import RobustEstimator
 from satgym.algorithms.neural.robust_training import FLIGHTS, load_estimator
-from satgym.algorithms.neural.star_training import spiking_star_tracker
+from satgym.algorithms.neural.star_training import NAMER, spiking_star_tracker
 from satgym.algorithms.neural.trust import TrustNet
 from satgym.algorithms.onboard import Navigator
 from satgym.config import ScenarioTemplate
@@ -150,8 +150,10 @@ def record(
     template, crew = _crew(case, first, craft, coils)
     design, mission = Design.from_template(template), Mission.from_scenarios(crew, device=device)
     ((name, cameras),) = mission.cameras.items()
+    # A folder of newly trained chip systems has no large star networks: those of the package fly.
+    large = models if (models / NAMER).exists() else models_dir()
     trackers = {
-        "spiking": spiking_star_tracker(models, cameras, device),
+        "spiking": spiking_star_tracker(large, cameras, device),
         "catalog": CatalogTracker(cameras, device),
     } | {k: spiking_star_tracker(models / k, cameras, device) for k in systems(models)}
     navigate = Navigator(design, mission, device)

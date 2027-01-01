@@ -48,6 +48,14 @@ def test_each_defect_changes_the_image_and_repeats(name, plain):
     assert not torch.equal(a, plain[1])
 
 
+def test_turning_images_are_smeared_over_the_whole_exposure():
+    stream = sky_images({"rate_deg_s": 11} | SMALL, 32, first=4_000_000)
+    exposure = next(stream).configs[0].exposure_s
+    want = math.radians(11) * exposure
+    for _, scene in stream:  # the first batch and a later one
+        assert torch.allclose(scene.turn, torch.full_like(scene.turn, want), rtol=0.02)
+
+
 def test_blooming_keeps_charge_and_fills_the_column():
     charge = torch.zeros(1, 40, 3)
     charge[0, 20, 1] = 950.0

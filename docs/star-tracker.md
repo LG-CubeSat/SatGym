@@ -27,6 +27,9 @@ A neuron adds up its input for one image, fires up to 15 times, and starts from 
 
 ## Results
 
+> **Turning images on this page had streaks several times too short** (fixed 2026-12-31, tables not yet re-run). Turns here are slow,
+> up to 1.7°/s. For what happens at higher rates, see the [plan for the next training](training-plan.md).
+
 **New images that show stars**, 296 for each camera, from 128 new cameras. Each cell gives the share solved to better
 than 1° and the median error of those:
 

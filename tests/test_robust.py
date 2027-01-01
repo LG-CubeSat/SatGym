@@ -1,5 +1,7 @@
+import pytest
 import torch
 
+from satgym.algorithms.neural import robust_training
 from satgym.evaluation import results, robust
 
 
@@ -58,3 +60,30 @@ def test_tables_go_between_their_marks():
     once = results.fill(text, {"x y": "| new |"})
     assert "old" not in once and "| new |" in once and once.endswith("\nb")
     assert results.fill(once, {"x y": "| new |"}) == once
+
+
+def test_each_star_tracker_has_flights_of_its_own(tmp_path, monkeypatch):
+    out, data = tmp_path / "out", tmp_path / "data"
+    stars = {"one_chip": b"small", "two_chips": b"large"}
+    for system, weights in stars.items():
+        (out / system).mkdir(parents=True)
+        for name in ("star_picker.pt", "star_namer.pt"):
+            (out / system / name).write_bytes(weights)
+    asked = []
+
+    def record(shards, data, models, say):
+        asked.append((shards, models, robust_training.flights_folder(data, models)))
+        raise InterruptedError
+
+    monkeypatch.setattr(robust_training, "record_faulty_flights", record)
+    for system in stars:
+        with pytest.raises(InterruptedError):
+            robust_training.make_estimator(system, 1, 6, data, out, tmp_path)
+    assert [(n, m) for n, m, _ in asked] == [(6, out / "one_chip"), (6, out / "two_chips")]
+    assert asked[0][2] != asked[1][2]
+    asked[0][2].mkdir(parents=True)  # a run that stopped after two parts goes on to six
+    (asked[0][2] / "flights_0.pt").touch()
+    (asked[0][2] / "flights_1.pt").touch()
+    with pytest.raises(InterruptedError):
+        robust_training.make_estimator("one_chip", 1, 6, data, out, tmp_path)
+    assert asked[2][0] == 6

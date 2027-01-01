@@ -21,7 +21,7 @@ from satgym.algorithms.neural.star_namer import (
     star_table,
 )
 from satgym.algorithms.neural.star_picker import PickedSpots, StarPicker, picker_loss
-from satgym.algorithms.neural.training import _writer, save_model, worn_cameras
+from satgym.algorithms.neural.training import _writer, default_device, save_model, worn_cameras
 from satgym.optics.catalog import StarCatalog
 from satgym.optics.geometry import Lens
 
@@ -249,7 +249,7 @@ def train_namer(
     logs=None,
     keep=None,
     seed: int = 0,
-    device="cuda",
+    device=None,
     say: Callable[[str], None] = print,
     moving: bool = False,
     **settings,
@@ -257,6 +257,7 @@ def train_namer(
     """Learn the names of stars from made-up spots, then also from ``pictures`` for the last
     ``polish`` of the time. With ``width`` and no ``lanes``, trains one for the chip."""
     torch.manual_seed(seed)
+    device = device or default_device()
     small = "width" in settings and "lanes" not in settings
     net = (begin or (StarCoder if small else StarNamer)(**settings)).to(device).train()
     small = isinstance(net, StarCoder)
@@ -341,7 +342,7 @@ def make_namer(
 
     store, path = worn_cameras(data, workers, say, cameras), Path(out) / NAMER
     first = path.with_name(PICKER)
-    picker = load_picker(first if first.exists() else models_dir() / PICKER, "cuda")
+    picker = load_picker(first if first.exists() else models_dir() / PICKER, default_device())
     old = load_namer(begin) if begin else None
     names = old.names if old else (small or {}).get("names", 8192)
     pictures = PictureSpots(_Pictures(store, "train", 96), picker, names)
