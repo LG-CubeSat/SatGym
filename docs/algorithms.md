@@ -88,9 +88,10 @@ conditions (new fault types, faster tumbling, other orbits) were never trained o
 - **The star CNN does not work on the default camera**, which has lasting defects like a real one. The CNN learned on a cleaner
   camera, where its error was about 3 degrees. It is kept for comparison.
 
-The catalogue tracker answers 72% of nominal benchmark images, with a median error of 22 arcsec. It solves 99.5% of images
-where the Earth, Moon and Sun take less than a fifth of the view. At the severe level it answers 8%, and one of those
-20 answers was 109 degrees wrong.
+The catalogue tracker answers 72% of nominal benchmark images, with a median error of 23 arcsec. It solves 96% of images
+where the Earth, Moon and Sun take less than a fifth of the view. At the severe level it answers 7%, and one of those
+17 answers was 179 degrees wrong. The single-image rows were run again on 2026-12-31, after the streaks of turning stars
+were found to be several times too short.
 
 **Pointing with the Kalman filter, 3U with wheels**
 

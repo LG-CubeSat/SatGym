@@ -3,9 +3,11 @@
 import dataclasses
 import importlib.util
 import math
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,7 +16,13 @@ import torch
 from satgym import frames as F
 from satgym.algorithms.design import Design, Mission
 from satgym.algorithms.determination import MEKF
-from satgym.algorithms.determination.star_tracker import CatalogTracker, Spots, calibration
+from satgym.algorithms.determination.star_tracker import (
+    CatalogTracker,
+    Fallback,
+    Spots,
+    StarFix,
+    calibration,
+)
 from satgym.algorithms.library import has_spiking_tracker, models_dir
 from satgym.algorithms.neural.star_namer import NamedStars, StarNamer, StarSpots
 from satgym.algorithms.neural.star_picker import PickedSpots, StarPicker, picker_loss
@@ -23,6 +31,7 @@ from satgym.algorithms.neural.star_training import (
     load_picker,
     save_namer,
     spiking_star_tracker,
+    use_usual_finder_too,
 )
 from satgym.config import ScenarioTemplate
 from satgym.evaluation.bench import CAMERA, sky_images
@@ -140,6 +149,54 @@ def test_packed_weights_change_no_spike(tmp_path, made_up):
     want = net(seen, light, found)
     assert all(torch.equal(a, b) for a, b in zip(net.fired, again.fired, strict=True))
     assert torch.allclose(scores, want, atol=0.05)
+
+
+class Knows:
+    """A star tracker that solves the images it is told to, and gives its own number as the
+    attitude. Each image holds its index."""
+
+    device, lens = "cpu", SimpleNamespace(n=1)
+
+    def __init__(self, solves, number):
+        self.solves, self.number, self.asked = torch.tensor(solves), number, []
+
+    def __call__(self, images, years, motion=None, camera=None):
+        index = images[:, 0].long()
+        self.asked += index.tolist()
+        n = len(index)
+        q = torch.full((n, 4), float(self.number))
+        return StarFix(q, q[:, :3], self.solves[index], torch.full((n,), self.number))
+
+
+def test_the_second_tracker_sees_only_what_the_first_could_not_solve():
+    first = Knows([True, False, True, False], 1)
+    second = Knows([True, True, True, False], 2)
+    fix = Fallback(first, second)(torch.arange(4.0)[:, None], torch.zeros(4))
+    assert second.asked == [1, 3]
+    assert fix.valid.tolist() == [True, True, True, False]
+    assert fix.matched.tolist() == [1, 2, 1, 1] and fix.q_SN[:, 0].tolist() == [1, 2, 1, 1]
+
+
+@shipped
+def test_a_marked_namer_brings_the_usual_finder_for_fast_turns(tmp_path):
+    for name in ("star_picker.pt", "star_namer.pt"):
+        shutil.copy(models_dir() / "one_chip" / name, tmp_path)
+    stream = sky_images(CAMERA["nominal"] | {"rate_deg_s": 8}, 32, first=3_000_000)
+    cameras = next(stream).configs
+    images = list(stream)
+    solved = {}
+    for marked in (False, True):
+        if marked:
+            use_usual_finder_too(tmp_path / "star_namer.pt")
+        track = spiking_star_tracker(tmp_path, cameras)
+        assert isinstance(track, Fallback) == marked
+        solved[marked] = 0
+        for image, scene in images:
+            fix = track(image, scene.years, scene.velocity, scene.camera)
+            error = torch.rad2deg(F.error_angle(fix.q_SN, scene.middle))
+            assert (error[fix.valid] < 1).all()
+            solved[marked] += int(fix.valid.sum())
+    assert solved[True] > 1.5 * solved[False]
 
 
 def test_picker_learns_from_the_right_pixels():

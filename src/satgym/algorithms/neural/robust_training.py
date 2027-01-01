@@ -7,6 +7,7 @@ removes sensors, interrupts them and makes them lie, differently each time.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from torch import Tensor, nn
 from satgym import frames as F
 from satgym.algorithms.design import Design, Mission
 from satgym.algorithms.neural.estimator import FIELD, EstimatorNet, Hub, Readings
-from satgym.algorithms.neural.training import _writer, fusion_loss, save_model
+from satgym.algorithms.neural.training import _writer, default_device, fusion_loss, save_model
 from satgym.algorithms.neural.trust import TrustNet
 from satgym.config import ScenarioTemplate
 from satgym.simulation import Simulation
@@ -30,12 +31,13 @@ SHARD, FIRST = 1024, 10_000_000  # flights at a time, and the first seed
 
 
 def fly(
-    template: ScenarioTemplate, seeds, seconds: float, folder: Path, law=None, device="cuda"
+    template: ScenarioTemplate, seeds, seconds: float, folder: Path, law=None, device=None
 ) -> tuple[Readings, Tensor, Tensor]:
     """Readings [craft, decision, ...], and the true attitude and rate at each decision. The star
     attitudes come from the spiking networks in ``folder``."""
     from satgym.algorithms.neural.star_training import spiking_star_tracker
 
+    device = device or default_device()
     crew = [template.sample(s) for s in seeds]
     mission = Mission.from_scenarios(crew, device=device)
     trackers = {k: spiking_star_tracker(folder, c, device) for k, c in mission.cameras.items()}
@@ -57,12 +59,23 @@ def fly(
     return e, torch.stack(attitude, 1), torch.stack(rate, 1)
 
 
+def flights_folder(data: Path, models: Path) -> Path:
+    """Where the flights are that the star networks in ``models`` took part in. Flights hold the
+    star tracker's answers, so each tracker has flights of its own."""
+    from satgym.algorithms.neural.star_training import NAMER, PICKER
+
+    mark = hashlib.sha256()
+    for name in (PICKER, NAMER):
+        mark.update((Path(models) / name).read_bytes())
+    return Path(data) / f"robust_{mark.hexdigest()[:12]}"
+
+
 def record_faulty_flights(
     shards: int,
     data: Path,
     models: Path,
     say=print,
-    device="cuda",
+    device=None,
     size=SHARD,
     seconds=60,
     limit=math.inf,
@@ -72,7 +85,7 @@ def record_faulty_flights(
     minutes."""
     from satgym.algorithms.control import BDot
 
-    template, folder, parts = ScenarioTemplate(FLIGHTS), Path(data) / "robust", []
+    template, folder, parts = ScenarioTemplate(FLIGHTS), flights_folder(data, models), []
     folder.mkdir(parents=True, exist_ok=True)
     start, longest = time.perf_counter(), 0.0
     for k in range(shards):
@@ -302,7 +315,7 @@ def train_estimator(
     rate: float | None = None,
     logs=None,
     keep=None,
-    device: str = "cuda",
+    device: str | None = None,
     seed: int = 0,
     say: Callable[[str], None] = print,
     begin: EstimatorNet | TrustNet | None = None,
@@ -318,6 +331,7 @@ def train_estimator(
     If the score falls far behind the best one, training goes back to the best weights with half
     the step size. A network of neurons that do not leak does not recover on its own."""
     torch.manual_seed(seed)
+    device = device or default_device()
     rate = rate or RATES.get(cell, 2e-3)
     move = lambda x: x.map(lambda t: t.to(device)) if isinstance(x, Readings) else x.to(device)
     e, true_q, true_w = (move(x) for x in data)
@@ -419,16 +433,22 @@ def load_estimator(path: str | Path, device="cpu") -> EstimatorNet | TrustNet:
 
 
 def make_estimator(cell, minutes, shards, data, out, logs, say=print, width=256) -> Path:
-    """Train on the flights recorded in ``data``. If there are none, make ``shards`` parts with the
-    star networks in ``out`` or those that ship with the package. ``cell`` can also be one of
-    ``CHIPS``, whose files go into a folder of its own."""
+    """Train on flights with the star networks in ``out``, or with those that ship with the package.
+    ``cell`` can also be one of ``CHIPS``, whose networks are in a folder of its own, and which
+    learns from flights with its own star tracker.
+
+    Flights that are in ``data`` for these star networks are used again. If there are none,
+    ``shards`` parts are made, and for a chip there are never fewer than that."""
     from satgym.algorithms.library import ESTIMATOR, models_dir
     from satgym.algorithms.neural.star_training import NAMER, PICKER
 
     out = Path(out)
-    own = (out / PICKER).exists() and (out / NAMER).exists()
-    ready = len(list((Path(data) / "robust").glob("flights_*.pt")))
-    every = record_faulty_flights(ready or shards, data, out if own else models_dir(), say)
+    stars, shipped = (out / cell, models_dir() / cell) if cell in CHIPS else (out, models_dir())
+    if not ((stars / PICKER).exists() and (stars / NAMER).exists()):
+        stars = shipped
+    ready = len(list(flights_folder(data, stars).glob("flights_*.pt")))
+    shards = max(ready, shards) if cell in CHIPS else ready or shards
+    every = record_faulty_flights(shards, data, stars, say)
     n = len(every[1])
     keep = torch.arange(n) % 16 == 0
     pick = lambda x, m: x.map(lambda t: t[m]) if isinstance(x, Readings) else x[m]

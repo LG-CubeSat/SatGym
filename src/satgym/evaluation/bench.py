@@ -315,12 +315,15 @@ def sky_images(level: str | dict, count: int, device: str = "cpu", first: int = 
     g = torch.Generator().manual_seed(first)
     noise = torch.Generator(device).manual_seed(first)
     with Simulation(scenarios, workers=0, draw=False) as sim:
+        history, recent = model.history + 1, []  # physics ticks that an exposure spans
         for _ in range(math.ceil(count / 16)):
-            for _ in range(4):
+            steps = 0
+            while steps < 4 or len(recent) < history:  # a step holds only a few ticks
                 sim.step()
-            rows = sim.truth
-            history = model.history + 1
-            data = rows.data[-history:].movedim(0, 1).clone().to(device)  # [craft, tick, ...]
+                steps += 1
+                rows = sim.truth
+                recent = [*recent, *rows.data][-history:]
+            data = torch.stack(recent, 1).to(device)  # [craft, tick, ...]
             turn = F.normalize(torch.randn(16, 1, 4, generator=g, dtype=torch.float64)).to(device)
             part = rows.layout.slices["q_BN"]
             data[..., part] = F.mul(turn, data[..., part])

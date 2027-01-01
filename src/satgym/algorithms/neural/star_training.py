@@ -11,7 +11,7 @@ import numpy as np
 import torch
 from torch import Tensor, nn
 
-from satgym.algorithms.determination.star_tracker import calibration
+from satgym.algorithms.determination.star_tracker import Fallback, calibration
 from satgym.algorithms.neural.spiking_tracker import IFLayer, _whole
 from satgym.algorithms.neural.star_coder import StarCoder
 from satgym.algorithms.neural.star_namer import (
@@ -21,7 +21,7 @@ from satgym.algorithms.neural.star_namer import (
     star_table,
 )
 from satgym.algorithms.neural.star_picker import PickedSpots, StarPicker, picker_loss
-from satgym.algorithms.neural.training import _writer, save_model, worn_cameras
+from satgym.algorithms.neural.training import _writer, default_device, save_model, worn_cameras
 from satgym.optics.catalog import StarCatalog
 from satgym.optics.geometry import Lens
 
@@ -52,17 +52,29 @@ def save_namer(path: str | Path, net: StarNamer | StarCoder, **about) -> None:
     torch.save({"settings": net.settings, "state": state, "about": about}, path)
 
 
+USUAL_FINDER_TOO = "usual_finder_too"
+
+
+def use_usual_finder_too(path: str | Path) -> None:
+    """Mark the namer in ``path``: where the picker's spots give no answer, its tracker also tries
+    the spots of the usual star finder."""
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    saved["about"] = saved.get("about", {}) | {USUAL_FINDER_TOO: True}
+    torch.save(saved, path)
+
+
 def load_namer(path: str | Path, device="cpu") -> StarNamer | StarCoder:
     saved = torch.load(path, map_location="cpu", weights_only=True)
     if saved["settings"].get("net") == "coder":
         net = StarCoder(**{k: v for k, v in saved["settings"].items() if k != "net"})
         net.load_state_dict(saved["state"])
-        return net.to(device).eval()
-    state = {k: v.float() for k, v in saved["state"].items()}
-    if "name.unit" in state:
-        state["name.weight"] = state["name.weight"] * state.pop("name.unit")
-    net = StarNamer(**saved["settings"])
-    net.load_state_dict(state)
+    else:
+        state = {k: v.float() for k, v in saved["state"].items()}
+        if "name.unit" in state:
+            state["name.weight"] = state["name.weight"] * state.pop("name.unit")
+        net = StarNamer(**saved["settings"])
+        net.load_state_dict(state)
+    net.usual_finder_too = saved.get("about", {}).get(USUAL_FINDER_TOO, False)
     return net.to(device).eval()
 
 
@@ -73,11 +85,15 @@ def load_picker(path: str | Path, device="cpu") -> StarPicker:
     return net.to(device).eval()
 
 
-def spiking_star_tracker(folder: str | Path, cameras, device="cpu") -> NamingTracker:
+def spiking_star_tracker(folder: str | Path, cameras, device="cpu") -> NamingTracker | Fallback:
     """Both networks from ``folder``, ready to turn images into attitudes."""
     folder = Path(folder)
     finder = PickedSpots(load_picker(folder / PICKER), cameras[0], device=device)
-    return NamingTracker(load_namer(folder / NAMER), cameras, device, finder=finder)
+    namer = load_namer(folder / NAMER)
+    tracker = NamingTracker(namer, cameras, device, finder=finder)
+    if not namer.usual_finder_too:
+        return tracker
+    return Fallback(tracker, NamingTracker(namer, cameras, device))  # which finds spots as usual
 
 
 def _rate(optimizer, top: float, step: int, done: float) -> None:
@@ -249,7 +265,7 @@ def train_namer(
     logs=None,
     keep=None,
     seed: int = 0,
-    device="cuda",
+    device=None,
     say: Callable[[str], None] = print,
     moving: bool = False,
     **settings,
@@ -257,6 +273,7 @@ def train_namer(
     """Learn the names of stars from made-up spots, then also from ``pictures`` for the last
     ``polish`` of the time. With ``width`` and no ``lanes``, trains one for the chip."""
     torch.manual_seed(seed)
+    device = device or default_device()
     small = "width" in settings and "lanes" not in settings
     net = (begin or (StarCoder if small else StarNamer)(**settings)).to(device).train()
     small = isinstance(net, StarCoder)
@@ -341,7 +358,7 @@ def make_namer(
 
     store, path = worn_cameras(data, workers, say, cameras), Path(out) / NAMER
     first = path.with_name(PICKER)
-    picker = load_picker(first if first.exists() else models_dir() / PICKER, "cuda")
+    picker = load_picker(first if first.exists() else models_dir() / PICKER, default_device())
     old = load_namer(begin) if begin else None
     names = old.names if old else (small or {}).get("names", 8192)
     pictures = PictureSpots(_Pictures(store, "train", 96), picker, names)

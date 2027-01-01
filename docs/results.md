@@ -235,16 +235,20 @@ Share of spacecraft within 1° at that moment, over the 9 cases with trouble fro
 
 ## The star trackers alone
 
+The images come from craft turning at up to 1.7°/s. Their tables were run again on 2026-12-31, after the streaks of turning stars
+were found to be several times too short. That moved the chip trackers by at most 1.2 points and the catalogue tracker by up to 12.
+The flight results on this page were not affected.
+
 About 290 new images with stars in view for each kind of camera. Solved means better than 1°. Errors are the median and the 95% error.
 
 <!-- table: images -->
 
 | Images | Solved, star catalogue | Solved, one AKD1500 | Solved, two AKD1500s | Error, star catalogue | Error, one AKD1500 | Error, two AKD1500s | Wrong |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Normal | 99.3% | 100.0% | 100.0% | 21 / 37″ | 20 / 36″ | 20 / 36″ | 0.0% / 0.0% / 0.0% |
-| Noisier | 86.1% | 100.0% | 100.0% | 59 / 117″ | 56 / 105″ | 56 / 106″ | 0.0% / 0.0% / 0.0% |
-| Much noisier | 11.1% | 97.6% | 99.0% | 170 / 338″ | 189 / 364″ | 189 / 365″ | 0.0% / 0.0% / 0.0% |
-| Other defects | 70.0% | 98.6% | 99.7% | 52 / 101″ | 53 / 102″ | 52 / 102″ | 0.0% / 0.0% / 0.0% |
+| Normal | 99.7% | 100.0% | 100.0% | 20 / 40″ | 21 / 41″ | 21 / 40″ | 0.0% / 0.0% / 0.0% |
+| Noisier | 87.1% | 100.0% | 100.0% | 59 / 125″ | 58 / 104″ | 57 / 105″ | 0.0% / 0.0% / 0.0% |
+| Much noisier | 11.8% | 98.3% | 99.7% | 183 / 360″ | 195 / 378″ | 197 / 389″ | 0.0% / 0.0% / 0.0% |
+| Other defects | 63.4% | 99.0% | 99.3% | 53 / 102″ | 54 / 103″ | 54 / 103″ | 0.0% / 0.0% / 0.0% |
 
 <!-- end -->
 
@@ -254,29 +258,29 @@ With one defect at a time, 247 images each. The errors are in the order star cat
 
 | One defect at a time | Star catalogue | One AKD1500 | Points | Two AKD1500s | Points | Median error |
 | --- | --- | --- | --- | --- | --- | --- |
-| Lens moved | 29.6% | 93.1% | +63.6 | 94.3% | +64.8 | 286 / 249 / 250″ |
-| Random mix of all | 39.3% | 89.9% | +50.6 | 90.7% | +51.4 | 46 / 69 / 69″ |
-| Satellite trails | 80.2% | 95.5% | +15.4 | 95.5% | +15.4 | 21 / 20 / 20″ |
-| Radiation storm | 83.4% | 95.5% | +12.1 | 95.5% | +12.1 | 20 / 20 / 20″ |
-| Bad columns | 85.8% | 95.5% | +9.7 | 95.5% | +9.7 | 27 / 19 / 19″ |
-| False and missing stars | 87.4% | 93.1% | +5.7 | 94.7% | +7.3 | 20 / 20 / 20″ |
-| Blooming and smear | 90.3% | 95.1% | +4.9 | 94.7% | +4.5 | 20 / 20 / 19″ |
-| Dust | 93.1% | 95.5% | +2.4 | 95.5% | +2.4 | 21 / 20 / 20″ |
-| Flakes near the lens | 93.1% | 95.5% | +2.4 | 95.5% | +2.4 | 20 / 20 / 20″ |
-| Hot, dead and blinking pixels | 93.5% | 95.5% | +2.0 | 95.5% | +2.0 | 29 / 22 / 22″ |
-| Out of focus | 95.5% | 95.5% | +0.0 | 95.5% | +0.0 | 25 / 26 / 26″ |
-| Streaks of sunlight | 89.1% | 89.1% | +0.0 | 90.3% | +1.2 | 21 / 20 / 20″ |
-| Charge trails | 95.5% | 95.5% | +0.0 | 95.5% | +0.0 | 30 / 28 / 28″ |
-| None | 96.0% | 95.5% | -0.4 | 95.5% | -0.4 | 21 / 20 / 20″ |
-| Noise and stripes | 96.0% | 95.5% | -0.4 | 95.5% | -0.4 | 27 / 27 / 28″ |
-| Comet-shaped corners | 96.0% | 95.5% | -0.4 | 95.5% | -0.4 | 21 / 20 / 20″ |
-| Afterimages, 1 deg/s | 96.0% | 95.5% | -0.4 | 95.5% | -0.4 | 21 / 21 / 21″ |
-| Electrical bands | 96.0% | 95.5% | -0.4 | 95.5% | -0.4 | 21 / 20 / 20″ |
-| Readout glow | 96.0% | 95.5% | -0.4 | 95.5% | -0.4 | 20 / 20 / 20″ |
-| Haze | 95.5% | 95.1% | -0.4 | 95.1% | -0.4 | 22 / 23 / 23″ |
-| Rolling shutter, 2 deg/s | 96.4% | 95.5% | -0.8 | 95.5% | -0.8 | 52 / 54 / 53″ |
-| Strong glare | 86.6% | 78.9% | -7.7 | 79.8% | -6.9 | 22 / 21 / 21″ |
-| **Mean** | 86.8% | 94.0% | +7.2 | 94.2% | +7.4 |  |
+| Lens moved | 27.5% | 92.7% | +65.2 | 94.3% | +66.8 | 273 / 247 / 246″ |
+| Random mix of all | 37.2% | 89.9% | +52.6 | 90.3% | +53.0 | 58 / 78 / 78″ |
+| Satellite trails | 68.8% | 95.5% | +26.7 | 95.5% | +26.7 | 21 / 21 / 21″ |
+| Radiation storm | 74.1% | 96.0% | +21.9 | 96.0% | +21.9 | 19 / 21 / 21″ |
+| Bad columns | 80.2% | 95.1% | +15.0 | 95.5% | +15.4 | 27 / 20 / 19″ |
+| Rolling shutter, 2 deg/s | 84.2% | 95.5% | +11.3 | 95.5% | +11.3 | 352 / 443 / 425″ |
+| False and missing stars | 85.8% | 94.3% | +8.5 | 94.7% | +8.9 | 21 / 22 / 22″ |
+| Blooming and smear | 90.3% | 94.7% | +4.5 | 95.1% | +4.9 | 20 / 20 / 20″ |
+| Hot, dead and blinking pixels | 91.5% | 95.5% | +4.0 | 95.5% | +4.0 | 31 / 23 / 23″ |
+| Flakes near the lens | 91.5% | 95.5% | +4.0 | 95.5% | +4.0 | 20 / 20 / 20″ |
+| Dust | 92.7% | 95.5% | +2.8 | 95.5% | +2.8 | 21 / 21 / 21″ |
+| Streaks of sunlight | 88.7% | 89.9% | +1.2 | 89.9% | +1.2 | 21 / 21 / 21″ |
+| Noise and stripes | 95.1% | 95.5% | +0.4 | 95.5% | +0.4 | 27 / 26 / 26″ |
+| Out of focus | 95.1% | 95.5% | +0.4 | 95.1% | +0.0 | 26 / 28 / 28″ |
+| Haze | 94.7% | 95.1% | +0.4 | 95.1% | +0.4 | 22 / 23 / 24″ |
+| Readout glow | 95.5% | 96.0% | +0.4 | 95.5% | +0.0 | 20 / 20 / 20″ |
+| None | 95.5% | 95.5% | +0.0 | 95.5% | +0.0 | 21 / 21 / 21″ |
+| Comet-shaped corners | 95.5% | 95.5% | +0.0 | 95.5% | +0.0 | 20 / 20 / 20″ |
+| Charge trails | 96.0% | 95.5% | -0.4 | 95.5% | -0.4 | 32 / 29 / 30″ |
+| Afterimages, 1 deg/s | 96.4% | 95.5% | -0.8 | 95.5% | -0.8 | 26 / 24 / 24″ |
+| Electrical bands | 96.4% | 95.5% | -0.8 | 95.5% | -0.8 | 22 / 20 / 20″ |
+| Strong glare | 86.2% | 78.9% | -7.3 | 79.4% | -6.9 | 23 / 22 / 23″ |
+| **Mean** | 84.5% | 94.1% | +9.6 | 94.2% | +9.7 |  |
 
 <!-- end -->
 

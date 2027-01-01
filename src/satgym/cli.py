@@ -298,6 +298,17 @@ def train(
             "--moving", help="picker, namer, chips: stars drawn out by turns of 11 deg/s."
         ),
     ] = False,
+    stars_only: Annotated[
+        bool,
+        typer.Option("--stars-only", help="chips: stop before the estimators."),
+    ] = False,
+    usual_finder: Annotated[
+        bool,
+        typer.Option(
+            "--usual-finder",
+            help="chips: try the usual star finder where the picker's spots give no answer.",
+        ),
+    ] = False,
     begin: Annotated[
         Path | None, typer.Option(help="everything: folder of star networks to go on from.")
     ] = None,
@@ -310,7 +321,7 @@ def train(
     "estimator" is the full spiking estimator that survives failing sensors, on flights recorded
     with the star networks in --out. "everything" trains all three, one after the other, in about
     four hours. It goes on where it stopped. "chips" trains the small star namers and estimators
-    for one or two BrainChip AKD1500s, on the same flights.
+    for one or two BrainChip AKD1500s, each estimator on flights with its own star tracker.
 
     Set SATGYM_MODELS to the --out folder to try the result.
     """
@@ -327,8 +338,17 @@ def train(
     if what == "chips":
         from satgym.algorithms.neural.pipeline import train_chips
 
-        torch.cuda.set_per_process_memory_fraction(max(memory, 0.6))
-        train_chips(out, data, logs, say=typer.echo, moving=moving)
+        if torch.cuda.is_available():
+            torch.cuda.set_per_process_memory_fraction(max(memory, 0.6))
+        train_chips(
+            out,
+            data,
+            logs,
+            say=typer.echo,
+            moving=moving,
+            stars_only=stars_only,
+            usual_finder=usual_finder,
+        )
         return
     if what == "detumble":
         if gpu if gpu is not None else torch.cuda.is_available():
